@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, StrictMode, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -9,7 +9,7 @@ let container: HTMLDivElement;
 let originalFetch: typeof fetch;
 let dom: JSDOM;
 beforeEach(() => {
-  dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+  dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true, url: "http://localhost/" });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, IS_REACT_ACT_ENVIRONMENT: true });
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
   originalFetch = globalThis.fetch;
@@ -50,6 +50,16 @@ test("failed migration stays blocked and offers a deliberate retry", async () =>
   expect(container.textContent).toContain("backup verification failed");
   expect(container.textContent).not.toContain("workspace"); expect(posts).toBe(0);
   await click("重试升级"); expect(posts).toBe(1);
+});
+
+for (const state of ["pending", "failed"]) test(`idle migration state ${state} schedules no progress poll`, async () => {
+  const timer = spyOn(dom.window, "setTimeout");
+  globalThis.fetch = (async () => response(false, state)) as unknown as typeof fetch;
+  try {
+    await act(async () => root.render(<MigrationGate><p>workspace</p></MigrationGate>));
+    expect(container.textContent).toContain(state === "pending" ? "备份并开始升级" : "重试升级");
+    expect(timer.mock.calls.some(([, delay]) => delay === 1000)).toBe(false);
+  } finally { timer.mockRestore(); }
 });
 
 test("already migrated installations enter directly", async () => {

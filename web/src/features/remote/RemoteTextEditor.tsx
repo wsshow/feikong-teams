@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 interface Snapshot { content: string; version: string; can_edit: boolean }
 
-export function RemoteTextEditor({ workspace, path }: { workspace: string; path: string }) {
+export function RemoteTextEditor({ workspace, path, onJobSubmitted }: { workspace: string; path: string; onJobSubmitted?: () => void }) {
   const [base, setBase] = useState<Snapshot>();
   const [latest, setLatest] = useState<Snapshot>();
   const [draft, setDraft] = useState("");
@@ -64,7 +64,7 @@ export function RemoteTextEditor({ workspace, path }: { workspace: string; path:
           try {
             submission.current = jobRequest(submission.current, JSON.stringify(spec));
             await request("/api/fkteams/remote/jobs",{method:"POST",signal:controller.signal,body:JSON.stringify({key:submission.current.key,...spec})});
-            if(!controller.signal.aborted){submission.current={body:"",key:""};setMessage("已提交，可在工作空间作业中查看");}
+            if(!controller.signal.aborted){submission.current={body:"",key:""};onJobSubmitted?.();setMessage("已提交，可在工作空间作业中查看");}
           } catch(e){if(!controller.signal.aborted)setMessage(e instanceof Error?e.message:String(e));}
           finally{active.current=null;if(!controller.signal.aborted)setBusy(false);}
         }}>提交版本核验作业</Button>

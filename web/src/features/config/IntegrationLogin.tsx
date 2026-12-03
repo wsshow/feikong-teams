@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { useEffect, useState } from "react";
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
@@ -22,39 +23,43 @@ export function IntegrationLogin({provider}: {provider: Provider}) {
   const weixin = provider === "weixin";
   useEffect(() => {
     if (!open) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    function expire() {
-      controller.abort(); setOpen(false); setStatus(undefined); setError(""); setIntent("status");
-    }
-    window.addEventListener(authExpiredEvent,expire);
-    async function read(action: string) {
+    let nextAction: typeof intent | "check" = intent;
+    // 已发出的设备授权请求可能正在保存凭据，切换标签页时允许它完成。
+    const stop = pollWhileVisible(async (signal) => {
+      const action = nextAction;
+      nextAction = "status";
       const check = action === "check";
       if (!check) setBusy(true);
       try {
         const suffix = action === "start" || check ? `/${action}` : "";
         const method = action === "logout" ? "DELETE" : suffix ? "POST" : "GET";
         const next = await request<LoginState>(`/api/fkteams/integration-login/${provider}${suffix}`, {
-          method, signal: controller.signal, cache: "no-store", authFailure: "ignore",
+          method, signal, cache: "no-store", authFailure: "ignore",
         });
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         setStatus(next); setError("");
-        if (weixin && ["inactive","starting","pending","scanned","expired"].includes(next.state)) {
-          timer=setTimeout(() => void read("status"),3000);
-        } else if (!weixin && next.state === "pending") {
-          timer=setTimeout(() => void read("check"),5000);
+        if (weixin && ["starting", "pending", "scanned", "expired"].includes(next.state)) return 3000;
+        if (!weixin && next.state === "pending") {
+          nextAction = "check";
+          return 5000;
         }
-      } catch(cause) {
-        if (controller.signal.aborted) return;
-        if (cause instanceof APIError && [401,403].includes(cause.status)) setStatus(undefined);
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (cause instanceof APIError && [401, 403].includes(cause.status)) setStatus(undefined);
         setError(errorMessage(cause));
-        if (check && cause instanceof APIError && cause.status === 409) timer=setTimeout(() => void read("check"),5000);
+        if (check && cause instanceof APIError && cause.status === 409) {
+          nextAction = "check";
+          return 5000;
+        }
       } finally {
-        if (!controller.signal.aborted) setBusy(false);
+        if (!signal.aborted) setBusy(false);
       }
+    }, { finishInBackground: true });
+    function expire() {
+      stop(); setOpen(false); setStatus(undefined); setError(""); setIntent("status");
     }
-    void read(intent);
-    return () => { clearTimeout(timer); controller.abort(); window.removeEventListener(authExpiredEvent,expire); };
+    window.addEventListener(authExpiredEvent, expire);
+    return () => { stop(); window.removeEventListener(authExpiredEvent, expire); };
   },[provider,weixin,open,intent,revision]);
   function perform(action: typeof intent) { setIntent(action); reload(x=>x+1); }
   return <Panel><PanelBody className="space-y-3">

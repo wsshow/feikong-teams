@@ -1,5 +1,6 @@
+import { pollWhileVisible } from "@/lib/pollWhileVisible";
 import { useEffect, useState } from "react";
-import { get, post } from "@/api/client";
+import { APIError, get, post } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { BatchJobs } from "./BatchJobs";
 
@@ -25,7 +26,7 @@ const states: Record<string, string> = {
   denied: "授权已失效", unconfirmed: "结果未确认", timed_out: "已超时", cancelled: "已取消", interrupted: "服务中断", skipped: "依赖未通过",
 };
 
-export function WorkspaceJobs() {
+export function WorkspaceJobs({ refreshKey = 0 }: { refreshKey?: number }) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [events, setEvents] = useState<Completion[]>([]);
   const [detail, setDetail] = useState("");
@@ -33,30 +34,36 @@ export function WorkspaceJobs() {
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    async function refresh() {
+    let retryDelay = 2500;
+    let trackingJobs = false;
+    return pollWhileVisible(async (signal) => {
       try {
-        const options = { signal: controller.signal };
-        const [rows, inbox, records] = await Promise.all([
-          get<Job[]>("/api/fkteams/remote/jobs", options),
+        const options = { signal };
+        const rows = await get<Job[]>("/api/fkteams/remote/jobs", options);
+        if (signal.aborted) return;
+        // 先读作业，再读完成通知，保证最后一次刷新也能收到刚结束的作业。
+        const [inbox, records] = await Promise.all([
           get<Completion[]>("/api/fkteams/remote/jobs/events", options),
           detail ? get<Transition[]>(`/api/fkteams/remote/jobs/${encodeURIComponent(detail)}/history`, options) : Promise.resolve([]),
         ]);
-        if (!controller.signal.aborted) {
-          setJobs(rows);
-          setEvents(inbox);
-          setHistory(records);
-          setError("");
-        }
+        if (signal.aborted) return;
+        setJobs(rows);
+        setEvents(inbox);
+        setHistory(records);
+        setError("");
+        trackingJobs = rows.some(job => ["queued", "running", "cancelling"].includes(job.state));
+        retryDelay = 2500;
+        if (trackingJobs) return 2500;
       } catch (e) {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+        if (signal.aborted) return;
+        setError(e instanceof Error ? e.message : String(e));
+        if (trackingJobs && (!(e instanceof APIError) || e.status >= 500)) {
+          retryDelay = Math.min(30000, retryDelay * 2);
+          return retryDelay;
+        }
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(refresh, 2500);
-    }
-    void refresh();
-    return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [revision, detail]);
+    });
+  }, [refreshKey, revision, detail]);
 
   async function change(path: string) {
     try {

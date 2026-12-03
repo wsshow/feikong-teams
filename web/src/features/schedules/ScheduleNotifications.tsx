@@ -1,25 +1,23 @@
-import { useEffect } from "react";
-import { useAppDispatch } from "@/app/hooks";
+import { pollWhileVisible } from "@/lib/pollWhileVisible";
+import { useEffect, useRef } from "react";
+import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import { appActions } from "@/app/store";
 import { deliverScheduleNotifications } from "./notifications";
 
 export function ScheduleNotifications() {
   const dispatch = useAppDispatch();
+  const authExpired = useAppSelector(state => state.app.authExpired);
+  const shown = useRef(new Set<string>());
   useEffect(() => {
-    const controller = new AbortController();
-    const shown = new Set<string>();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function poll() {
+    if (authExpired) return;
+    return pollWhileVisible(async (signal) => {
       try {
-        if (!document.hidden) await deliverScheduleNotifications(shown, (message) => dispatch(appActions.showToast(message)), controller.signal);
+        await deliverScheduleNotifications(shown.current, message => dispatch(appActions.showToast(message)), signal);
       } catch {
-        // 断线或服务未启动时等待下一次轮询，待送达状态保留在服务端。
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 30000);
+        // 未送达的通知留在服务端，下次再试。
       }
-    }
-    void poll();
-    return () => { controller.abort(); if (timer) clearTimeout(timer); };
-  }, [dispatch]);
+      return 30000;
+    });
+  }, [dispatch, authExpired]);
   return null;
 }

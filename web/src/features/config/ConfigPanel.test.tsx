@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -22,7 +22,7 @@ const success = (data: unknown) => Response.json({ code: 0, data });
 beforeEach(async () => {
   originalFetch = globalThis.fetch;
   originalGlobals = Object.fromEntries(["window", "document", "location", "history", "localStorage", "Element", "CustomEvent"].map((key) => [key, Reflect.get(globalThis, key)]));
-  dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/config" });
+  dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true, url: "http://localhost/config" });
   installDialogStub(dom);
   Object.assign(dom.window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location,
@@ -277,9 +277,29 @@ test("Copilot device authorization opens the provider verification step", async 
   await click("开始设备授权");
   expect(container.querySelector<HTMLAnchorElement>('a[href="https://github.com/login/device"]')).not.toBeNull();
   expect(container.textContent).toContain("fixture");
-  expect(paths).toContain("POST /api/fkteams/integration-login/copilot/start");
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  await act(async () => { document.dispatchEvent(new dom.window.Event("visibilitychange")); });
+  expect(paths).toHaveLength(2);
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  await act(async () => { document.dispatchEvent(new dom.window.Event("visibilitychange")); });
+  expect(paths).toEqual([
+    "GET /api/fkteams/integration-login/copilot",
+    "POST /api/fkteams/integration-login/copilot/start",
+    "POST /api/fkteams/integration-login/copilot/check",
+  ]);
   await click("收起");
   expect(container.textContent).not.toContain("fixture");
+});
+
+test("inactive WeChat login leaves no status timer", async () => {
+  await click("通道");
+  const timer = spyOn(dom.window, "setTimeout");
+  globalThis.fetch = (async () => success({state: "inactive"})) as unknown as typeof fetch;
+  try {
+    await click("查看登录状态");
+    expect(container.textContent).toContain("尚未连接");
+    expect(timer.mock.calls.some(([, delay]) => delay === 3000)).toBe(false);
+  } finally { timer.mockRestore(); }
 });
 
 test("WeChat sign-in renders the QR issued by this instance", async () => {

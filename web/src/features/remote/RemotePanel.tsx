@@ -19,7 +19,7 @@ interface Workspace {
   root: string;
 }
 
-function WorkspaceFiles({ workspace, setup, needsIdentity }: { workspace: Workspace; setup: () => void; needsIdentity: boolean }) {
+function WorkspaceFiles({ workspace, setup, needsIdentity, onJobSubmitted }: { workspace: Workspace; setup: () => void; needsIdentity: boolean; onJobSubmitted: () => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -76,7 +76,7 @@ function WorkspaceFiles({ workspace, setup, needsIdentity }: { workspace: Worksp
         <Button type="button" variant="outline" disabled={busy} onClick={() => void download()}><Download className="size-4"/>{busy ? "正在读取…" : "下载文件"}</Button>
       </header>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <RemoteTextEditor key={name} workspace={workspace.id} path={name}/>
+      <RemoteTextEditor key={name} workspace={workspace.id} path={name} onJobSubmitted={onJobSubmitted}/>
     </section>}
   </div>;
 }
@@ -87,6 +87,8 @@ export function RemotePanel() {
   const [selected, setSelected] = useState("");
   const [result, setResult] = useState<Result>(null);
   const [authenticated, setAuthenticated] = useState(false);
+  const [jobsRevision, setJobsRevision] = useState(0);
+  const refreshJobs = () => setJobsRevision(value => value + 1);
   const [view, setView] = useState<"files" | "jobs">("files");
   const [managing, setManaging] = useState(false);
   const [identityHost, setIdentityHost] = useState("");
@@ -127,7 +129,7 @@ export function RemotePanel() {
         <PanelHeader className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-xl font-semibold">{managing ? "远程设置" : "远程"}</h1>
           <div className="flex flex-wrap gap-2">
-            {!managing && <Button variant="outline" disabled={result === null} onClick={() => setRevision((value) => value + 1)}>
+            {!managing && <Button variant="outline" disabled={result === null} onClick={authenticated && view === "jobs" ? refreshJobs : () => setRevision((value) => value + 1)}>
               <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新
             </Button>}
             {authenticated && (managing || (result && "items" in result && result.items.length > 0)) && <Button variant="outline" onClick={() => {setIdentityHost(""); setManaging(!managing);}}>
@@ -151,12 +153,12 @@ export function RemotePanel() {
               </div>
             : activeSpace && !managing && <div className="space-y-5">
                 <div className="max-w-sm"><Choice label="当前工作空间" options={spaces.map(w => w.id)} value={activeSpace.id} onChange={setSelected}/></div>
-                <WorkspaceFiles key={activeSpace.id} workspace={activeSpace} needsIdentity={activeSpace.host_id === missingIdentity}
+                <WorkspaceFiles key={activeSpace.id} workspace={activeSpace} onJobSubmitted={refreshJobs} needsIdentity={activeSpace.host_id === missingIdentity}
                   setup={() => {setIdentityHost(activeSpace.host_id); setManaging(true);}}/>
               </div>}
         {result && !managing && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
           </div>
-        {authenticated && !managing && view === "jobs" && <WorkspaceJobs />}
+        {authenticated && !managing && view === "jobs" && <WorkspaceJobs refreshKey={jobsRevision} />}
         </PanelBody>
         {authenticated && managing && <PanelBody><OwnerManager initialHost={identityHost} onIdentitySaved={host => setMissingIdentity(previous => previous === host ? "" : previous)} onOpen={(id, missingHost) => {setView("files"); setMissingIdentity(missingHost || ""); setSelected(id); setManaging(false); setRevision(value => value + 1);}} onChanged={() => setRevision(value => value + 1)} /></PanelBody>}
       </Panel>
