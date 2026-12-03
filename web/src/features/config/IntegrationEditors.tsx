@@ -624,7 +624,7 @@ function MCPServerEditor({
       <div className="grid gap-3 md:grid-cols-2">
         <TextField label="ID" value={server.id} onChange={(value) => update({ id: value })} />
         <TextField label="名称" value={server.name} onChange={(value) => update({ name: value })} />
-        <SelectField label="传输" value={server.transport} options={["http", "stdio"]} onChange={(value) => update({ transport: value })} />
+        <SelectField label="传输" value={server.transport} options={["http", "sse", "stdio"]} onChange={(value) => update({ transport: value })} />
         <ToggleField label="启用" checked={Boolean(server.enabled)} onChange={(value) => update({ enabled: value })} />
         <TextField label="超时" value={server.timeout} placeholder="30s" onChange={(value) => update({ timeout: value })} />
       </div>

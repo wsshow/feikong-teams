@@ -24,10 +24,8 @@ export interface AgentInfo {
 }
 
 export interface ProviderInfo {
+  id: string;
   name: string;
-  display_name?: string;
-  base_url?: string;
-  models?: string[];
 }
 
 export interface ModelInfo {

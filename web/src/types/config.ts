@@ -9,6 +9,7 @@ export interface ModelConfig {
   base_url?: string;
   extra_headers?: string;
   has_api_key?: boolean;
+  clear_api_key?: boolean;
   original_id?: string;
 }
 

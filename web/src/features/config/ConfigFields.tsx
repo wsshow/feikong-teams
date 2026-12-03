@@ -352,11 +352,12 @@ export function TextField({
   );
 }
 
-export function ModelAPIKeyField({ model, onChange }: { model: ModelConfig; onChange: (value: string) => void }) {
+export function ModelAPIKeyField({ model, onChange, onClear }: { model: ModelConfig; onChange: (value: string) => void; onClear: () => void }) {
   return <Field label="API Key">
     <Input aria-label="API Key" type="password" value={model.api_key || ""}
-      placeholder={model.has_api_key ? "已配置，留空不修改" : "输入 API Key"}
+      placeholder={model.clear_api_key ? "保存后清除密钥" : model.has_api_key ? "已配置，留空不修改" : "输入 API Key"}
       autoComplete="new-password" spellCheck={false} onChange={(event) => onChange(event.target.value)} />
+    {model.has_api_key && <Button type="button" variant="ghost" onClick={onClear}>{model.clear_api_key ? "保留已存密钥" : "清除已存密钥"}</Button>}
   </Field>;
 }
 

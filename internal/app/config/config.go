@@ -49,6 +49,7 @@ type ModelConfig struct {
 	SupportsVision *bool    `toml:"supports_vision,omitempty" json:"supports_vision,omitempty"` // nil 沿用供应商行为
 	ExtraHeaders   string   `toml:"extra_headers,omitempty" json:"extra_headers"`               // 格式: Key1:Value1,Key2:Value2
 	HasAPIKey      bool     `toml:"-" json:"has_api_key,omitempty"`                             // 是否已配置 APIKey（前端展示用）
+	ClearAPIKey    bool     `toml:"-" json:"clear_api_key,omitempty"`                           // 仅用于显式清除已保存的模型密钥
 	OriginalID     string   `toml:"-" json:"original_id,omitempty"`                             // 前端加载时的原始 ID，用于 APIKey 还原匹配
 }
 
@@ -305,7 +306,7 @@ type Deep struct {
 	Delegation    DeepDelegation `toml:"delegation" json:"delegation"`
 	Context       DeepContext    `toml:"context" json:"context"`
 	Output        DeepOutput     `toml:"output" json:"output"`
-	ExtraTools    []string       `toml:"extra_tools,omitempty" json:"extra_tools,omitempty"`
+	ExtraTools    *[]string      `toml:"extra_tools,omitempty" json:"extra_tools,omitempty"`
 }
 
 func DefaultDeep() Deep {
@@ -328,7 +329,7 @@ func DefaultDeep() Deep {
 			Summary:  true,
 			AgentsMD: true,
 		},
-		ExtraTools: []string{"doc", "search", "fetch", "ask"},
+		ExtraTools: &[]string{"doc", "search", "fetch", "ask"},
 	}
 }
 
@@ -362,7 +363,7 @@ func (d Deep) isZero() bool {
 		!d.Context.Summary &&
 		!d.Context.AgentsMD &&
 		d.Output.Key == "" &&
-		len(d.ExtraTools) == 0
+		d.ExtraTools == nil
 }
 
 // MCPServer MCP 服务配置，支持 HTTP 和 stdio 两种传输方式
@@ -754,7 +755,10 @@ func cloneConfig(cfg *Config) *Config {
 		}
 	}
 	cloned.Roundtable.Members = append([]TeamMember(nil), cfg.Roundtable.Members...)
-	cloned.Deep.ExtraTools = append([]string(nil), cfg.Deep.ExtraTools...)
+	if tools := cfg.Deep.ExtraTools; tools != nil {
+		values := append([]string{}, (*tools)...)
+		cloned.Deep.ExtraTools = &values
+	}
 	cloned.Tools.MCPServers = append([]MCPServer(nil), cfg.Tools.MCPServers...)
 	for i := range cloned.Tools.MCPServers {
 		cloned.Tools.MCPServers[i].Args = append([]string(nil), cfg.Tools.MCPServers[i].Args...)

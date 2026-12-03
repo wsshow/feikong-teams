@@ -41,3 +41,28 @@ func TestRuntimeWebOverridesRoundTrip(t *testing.T) {
 		t.Fatal("clearing override did not restore environment fallback")
 	}
 }
+
+func TestExplicitlyEmptyDeepToolsSurviveSaveAndReload(t *testing.T) {
+	resetConfigForTest(t)
+	defer globalConfig.Store(nil)
+	cfg := &Config{}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if tools := Get().Deep.WithDefaults().ExtraTools; tools == nil || len(*tools) == 0 {
+		t.Fatal("unspecified tools lost defaults")
+	}
+	cfg.Deep.ExtraTools = &[]string{}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if tools := Get().Deep.WithDefaults().ExtraTools; tools == nil || len(*tools) != 0 {
+		t.Fatal("explicit empty tools restored defaults")
+	}
+}

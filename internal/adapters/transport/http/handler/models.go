@@ -32,6 +32,7 @@ func (rt *Runtime) GetProviderModelsHandler() gin.HandlerFunc {
 			BaseURL      string `json:"base_url"`
 			APIKey       string `json:"api_key"`
 			ModelID      string `json:"model_id"`
+			ClearAPIKey  bool   `json:"clear_api_key"`
 			OriginalID   string `json:"original_id"`
 			ExtraHeaders string `json:"extra_headers"`
 		}
@@ -45,7 +46,7 @@ func (rt *Runtime) GetProviderModelsHandler() gin.HandlerFunc {
 		}
 
 		apiKey := req.APIKey
-		if apiKey == "" {
+		if apiKey == "" && !req.ClearAPIKey {
 			apiKey = restoredModelAPIKey(config.Get(), req.ModelID, req.OriginalID)
 		}
 		extraHeaders := req.ExtraHeaders

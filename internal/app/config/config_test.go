@@ -211,7 +211,7 @@ func TestSnapshotDeepCopiesMutableConfiguration(t *testing.T) {
 		Agents: Agents{Items: []AgentConfig{{
 			ID: "agent", Tools: []string{"search"}, SSH: &AgentSSH{Password: "password"},
 		}}},
-		Deep: Deep{ExtraTools: []string{"fetch"}},
+		Deep: Deep{ExtraTools: &[]string{"fetch"}},
 		Tools: ToolSettings{MCPServers: []MCPServer{{
 			ID: "mcp", Args: []string{"serve"}, Env: map[string]string{"TOKEN": "secret"},
 		}}, Approval: ToolApprovalSettings{AutoApprove: []string{"search"}}},
@@ -225,7 +225,7 @@ func TestSnapshotDeepCopiesMutableConfiguration(t *testing.T) {
 	snapshot.OpenAIAPI.APIKeys[0] = "changed"
 	snapshot.Agents.Items[0].Tools[0] = "changed"
 	snapshot.Agents.Items[0].SSH.Password = "changed"
-	snapshot.Deep.ExtraTools[0] = "changed"
+	(*snapshot.Deep.ExtraTools)[0] = "changed"
 	snapshot.Tools.MCPServers[0].Args[0] = "changed"
 	snapshot.Tools.MCPServers[0].Env["TOKEN"] = "changed"
 	snapshot.Tools.Approval.AutoApprove[0] = "changed"
@@ -236,7 +236,7 @@ func TestSnapshotDeepCopiesMutableConfiguration(t *testing.T) {
 		original.OpenAIAPI.APIKeys[0] != "secret" ||
 		original.Agents.Items[0].Tools[0] != "search" ||
 		original.Agents.Items[0].SSH.Password != "password" ||
-		original.Deep.ExtraTools[0] != "fetch" ||
+		(*original.Deep.ExtraTools)[0] != "fetch" ||
 		original.Tools.MCPServers[0].Args[0] != "serve" ||
 		original.Tools.MCPServers[0].Env["TOKEN"] != "secret" ||
 		original.Tools.Approval.AutoApprove[0] != "search" {

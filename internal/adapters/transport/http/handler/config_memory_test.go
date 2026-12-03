@@ -491,3 +491,15 @@ func TestRuntimeProxyRoundTripsWithoutExposingCredentials(t *testing.T) {
 		t.Fatalf("proxy round trip status %d", rec.Code)
 	}
 }
+
+func TestModelKeyClearRequiresExplicitIntent(t *testing.T) {
+	old := &config.Config{Models: []config.ModelConfig{{ID: "model", APIKey: t.TempDir()}}}
+	next := &config.Config{Models: []config.ModelConfig{{ID: "model", HasAPIKey: true, ClearAPIKey: true}}}
+	if err := restoreModelSecrets(next, old); err != nil || next.Models[0].APIKey != "" || next.Models[0].ClearAPIKey {
+		t.Fatal("did not clear explicit key")
+	}
+	next.Models[0] = config.ModelConfig{ID: "model"}
+	if err := restoreModelSecrets(next, old); err != nil || next.Models[0].APIKey != old.Models[0].APIKey {
+		t.Fatal("implicit blank erased stored key")
+	}
+}

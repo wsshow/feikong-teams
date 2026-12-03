@@ -40,6 +40,7 @@ beforeEach(async () => {
   writes = [];
   respondToSave = (next) => { config = structuredClone(next); return success({ auth_changed: false }); };
   globalThis.fetch = (async (path: unknown, init?: RequestInit) => {
+    if (String(path).endsWith("/providers")) return success([{id:"openai",name:"OpenAI"},{id:"custom_factory",name:"测试供应商"}]);
     if (String(path).endsWith("/tool-catalog")) return success([]);
     if (init?.method === "PUT") {
       const next = JSON.parse(init.body as string) as AppConfig;
@@ -294,4 +295,27 @@ test("runtime editor saves an explicit unlimited iteration cap and restores inhe
   await click("确认并保存",dialog());
   expect(writes[1].runtime?.max_iterations).toBeUndefined();
   expect(writes[1].runtime?.summary_tokens).toBe(70000);
+});
+
+test("clearing a stored model key is explicit and survives the save boundary", async () => {
+  await click("编辑示例模型");
+  await click("清除已存密钥",dialog());
+  expect(writes).toHaveLength(0);
+  await click("确认并保存",dialog());
+  expect(writes[0].models?.[0]).toMatchObject({clear_api_key:true,api_key:""});
+});
+
+test("provider registry and SSE transport are selectable in their editors", async () => {
+  await click("编辑示例模型");
+  await click("提供商",dialog());
+  await click("测试供应商",dialog());
+  await click("确认并保存",dialog());
+  expect(writes.at(-1)?.models?.[0].provider).toBe("custom_factory");
+  await click("工具");
+  await click("编辑示例 MCP");
+  await click("传输",dialog());
+  await click("sse",dialog());
+  await change("URL","https://example.org/sse");
+  await click("确认并保存",dialog());
+  expect(writes.at(-1)?.tools?.mcp_servers?.[0]).toMatchObject({transport:"sse",url:"https://example.org/sse"});
 });

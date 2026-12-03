@@ -34,6 +34,7 @@ const sensitivePassword = "***"
 func GetConfigHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		resp := config.Snapshot()
+		resp.Deep = resp.Deep.WithDefaults()
 		cfg := resp
 		if resp.Runtime.ProxyURL != "" {
 			resp.Runtime.ProxyURL = sensitivePassword
@@ -213,7 +214,11 @@ func restoreModelSecrets(newCfg *config.Config, oldCfg *config.Config) error {
 		if model.OriginalID != "" && !exists {
 			return fmt.Errorf("model original_id does not exist: %s", model.OriginalID)
 		}
-		if model.APIKey == "" && exists {
+		if model.ClearAPIKey {
+			if model.APIKey != "" {
+				return fmt.Errorf("cannot set and clear model api key together")
+			}
+		} else if model.APIKey == "" && exists {
 			model.APIKey = oldModel.APIKey
 		} else if model.APIKey == "" && model.HasAPIKey {
 			return fmt.Errorf("model api key cannot be restored: %s", model.ID)
@@ -224,6 +229,7 @@ func restoreModelSecrets(newCfg *config.Config, oldCfg *config.Config) error {
 			}
 			model.ExtraHeaders = oldModel.ExtraHeaders
 		}
+		model.ClearAPIKey = false
 		model.HasAPIKey = false
 		model.OriginalID = ""
 	}

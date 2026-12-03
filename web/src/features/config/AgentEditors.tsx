@@ -2,7 +2,8 @@ import { Bot, Brain, ChevronDown, Copy, ListPlus, Plus, RefreshCcw, Sparkles } f
 import { useEffect, useMemo, useRef, useState } from "react";
 import { generateAgentDrafts } from "@/api/ai";
 import { isAbortError } from "@/api/client";
-import { listProviderModels } from "@/api/providers";
+import type { ProviderInfo } from "@/types/api";
+import { listProviderModels, listProviders } from "@/api/providers";
 import { useAppSelector } from "@/app/hooks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +24,18 @@ export function ModelsTab({ draft, updateDraft }: EditorProps) {
   const [modelLookup, setModelLookup] = useState<Record<number, ModelLookupState>>({});
   const editing = useConfigEditing();
 
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [providerError, setProviderError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void listProviders(controller.signal).then(setProviders).catch(() => {
+      if (!controller.signal.aborted) setProviderError("未能读取供应商目录，请刷新页面重试。");
+    });
+    return () => controller.abort();
+  }, []);
+  const providerLabels = Object.fromEntries(providers.map(p => [p.id,p.name]));
+  providerLabels[""] = "自动识别";
+
   function removeModel(index: number) {
     editing.remove(models[index].name || models[index].id || "模型", (next) => {
       next.models = (next.models || []).filter((_, itemIndex) => itemIndex !== index);
@@ -40,6 +53,7 @@ export function ModelsTab({ draft, updateDraft }: EditorProps) {
         provider: model.provider,
         base_url: model.base_url,
         api_key: model.api_key,
+        clear_api_key: model.clear_api_key,
         model_id: model.id,
         original_id: model.original_id,
         extra_headers: model.extra_headers,
@@ -93,6 +107,7 @@ export function ModelsTab({ draft, updateDraft }: EditorProps) {
         </Button>
       </SectionHeader>
       <PanelBody className="grid gap-4 xl:grid-cols-2">
+        {providerError && <p role="alert">{providerError}</p>}
         {models.map((model, index) => {
           return (
             <ModelConfigCard
@@ -107,7 +122,8 @@ export function ModelsTab({ draft, updateDraft }: EditorProps) {
                 <SelectField
                   label="提供商"
                   value={model.provider}
-                  options={["openai", "deepseek", "claude", "ollama", "ark", "gemini", "qwen", "openrouter", "copilot"]}
+                  options={[...new Set(["", ...providers.map(p => p.id), model.provider || ""])]}
+                  optionLabels={providerLabels}
                   onChange={(value) => updateModel(updateDraft, index, { provider: value })}
                 />
                 <ModelNameField
@@ -118,7 +134,9 @@ export function ModelsTab({ draft, updateDraft }: EditorProps) {
                   onLoad={() => void loadProviderModels(model, index)}
                 />
                 <TextField label="Base URL" value={model.base_url} onChange={(value) => updateModel(updateDraft, index, { base_url: value })} />
-                <ModelAPIKeyField model={model} onChange={(value) => updateModel(updateDraft, index, { api_key: value })} />
+                <ModelAPIKeyField model={model}
+                  onChange={(value) => updateModel(updateDraft, index, { api_key: value, clear_api_key: undefined })}
+                  onClear={() => updateModel(updateDraft, index, { api_key: "", clear_api_key: !model.clear_api_key })} />
                 <div className="space-y-2 md:col-span-2">
                   <SelectField
                     label="视觉输入"
