@@ -53,18 +53,6 @@ func (p ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, p
 		steps[i] = domain.ProbeStep{ID: n.ID, Status: "skipped"}
 	}
 	result := domain.ProbeResult{Prefix: steps[:prefix], Targets: steps[prefix:]}
-	identities := map[string]gossh.Signer{}
-	if len(logins) < len(nodes) {
-		sock, closeAgent, err := openReadAgent(ctx)
-		if err == nil {
-			defer closeAgent()
-			signers, _ := agent.NewClient(sock).Signers()
-
-			for _, s := range signers {
-				identities[gossh.FingerprintSHA256(s.PublicKey())] = s
-			}
-		}
-	}
 	links := make([]probeLink, len(nodes))
 	roots := make([]*probeRoot, 0, 2)
 	defer func() {
@@ -82,12 +70,6 @@ func (p ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, p
 		timeout = 8 * time.Second
 	}
 	for i, n := range nodes {
-		var auth gossh.AuthMethod
-		if login, ok := logins[n.ID]; ok {
-			auth = managedAuth(login)
-		} else if s := identities[n.Identity]; s != nil {
-			auth = gossh.PublicKeys(s)
-		}
 		parent := min(i, prefix) - 1
 		var upstream probeLink
 		if parent >= 0 {
@@ -97,7 +79,7 @@ func (p ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, p
 			}
 		}
 		hop, done := context.WithTimeout(ctx, timeout)
-		l, status := connectProbeHop(hop, n, upstream, auth)
+		l, status := authenticateProbeHop(hop, n, upstream, logins[n.ID])
 		done()
 		links[i] = l
 		if l.client != nil && parent < 0 {
@@ -140,6 +122,27 @@ func (p ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, p
 		}
 	}
 	return result
+}
+
+func authenticateProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream probeLink, login port.ProbeLogin) (probeLink, string) {
+	if login.Kind != "" {
+		return connectProbeHop(ctx, n, upstream, managedAuth(login))
+	}
+	// 枚举与签名共用本跳的截止时间，等待硬件确认的 Agent 也能被取消。
+	sock, closeAgent, err := openReadAgent(ctx)
+	if err == nil {
+		defer closeAgent()
+		identities, _ := agent.NewClient(sock).Signers()
+		for _, s := range identities {
+			if gossh.FingerprintSHA256(s.PublicKey()) == n.Identity {
+				return connectProbeHop(ctx, n, upstream, gossh.PublicKeys(s))
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return probeLink{}, "timeout"
+	}
+	return probeLink{}, "identity_unavailable"
 }
 
 func connectProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream probeLink, auth gossh.AuthMethod) (probeLink, string) {
