@@ -54,7 +54,7 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中的托管凭证共用同一个随机解锁文件，密钥由管理员保管。锁定管理、刷新页面或重启服务后，使用托管凭证须重新选择文件。丢失解锁文件时，移除全部托管凭证再重新登记。轮换或移除会中断正在使用该主机的实连验证。管理员可在 **路线检查** 中直接加载解锁文件并验证。
 
-每台主机可单独配置手动实连凭证。存在托管凭证时实连优先使用该配置；移除后可使用已经登记的 SSH Agent 身份。工作空间文件读取继续使用其独立授权及读取身份。
+每台主机可单独配置手动实连凭证。存在托管凭证时实连优先使用该配置；移除后可使用已经登记的 SSH Agent 身份。工作空间文件读取使用独立的读取授权和签名身份。Web 登录用户下载绑定到路线的工作空间文件时，每一跳都需要配置读取身份，文件内容只从目标上的已发布目录读取。独立 API 凭据与 Agent 的文件读取限于直连工作空间。
 
 ## 查询操作审计
 
@@ -82,7 +82,7 @@ SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中
 | --- | --- | --- |
 | 主机、工作空间、读取权限、审计 | Web 实例管理与 CLI 均可管理，授权管理员可单独维护读取授权 | SQLite 升级、回滚、重启、删除重建、Web 管理生命周期、管理权与读权分离测试 |
 | 两个用户访问不同工作空间 | 通过独立只读凭据验证 HTTP 列表隔离，单独注销一个凭据后另一个仍有效。Web 应用交互登录沿用现有实例账号 | [路由测试](../internal/adapters/transport/http/router/remote_test.go) |
-| Web 下载与直接选中的 Agent 读取 | 已实现单目标直连、固定指纹、有界读取和应用层撤权。Agent 工具按用户与 Agent 取交集 | [本地真实 SSH/SFTP 协议及工具调用测试](../internal/adapters/tools/builtin/ssh/workspace_reader_test.go)、[撤权和持久化测试](../internal/adapters/storage/sqlite/remote_test.go) |
+| Web 下载与直接选中的 Agent 读取 | Web 交互下载覆盖直连和三跳受限 SFTP。Agent 从直连工作空间读取时取用户与 Agent 授权的交集。两者均校验主机指纹、路径和读取上限 | [本地真实 SSH/SFTP 协议及工具调用测试](../internal/adapters/tools/builtin/ssh/workspace_reader_test.go)、[撤权和持久化测试](../internal/adapters/storage/sqlite/remote_test.go) |
 | 在途操作及应用关闭 | 已验证撤权后丢弃返回数据，以及 HTTP 停止时取消并排空读取和审计 | [HTTP 测试](../internal/adapters/transport/http/handler/remote_test.go) |
 | 平台覆盖 | 远程读取相关 Go 包已对 Linux、macOS、Windows 的 AMD64 与 ARM64 交叉编译。真实协议测试运行在开发机上的临时 SSH/SFTP 服务 | 尚无六平台真实登录验收、第三方 SSH 服务兼容矩阵或吞吐数据 |
 | SSH Agent 凭证引用 | 已实现 Web 与 CLI 登记、绑定、轮换和撤销，保留 v6 直连配置 | 真实 SSH/SFTP 认证、共享身份在途读取、过期版本、重启与迁移测试 |

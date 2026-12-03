@@ -122,16 +122,43 @@ func (d *Database) ReadTarget(ctx context.Context, id string, chain []remote.Pri
 	if len(chain) == 0 {
 		return t, port.ErrDenied
 	}
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return t, err
+	}
+	defer tx.Rollback()
 	var q strings.Builder
-	q.WriteString(`SELECT w.id,w.host_id,w.root,h.address,p.username,p.host_key,COALESCE(c.fingerprint,p.identity),COALESCE(p.credential_id,'')
- FROM remote_workspaces w JOIN remote_hosts h ON h.id=w.host_id JOIN remote_read_profiles p ON p.host_id=h.id LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id
+	q.WriteString(`SELECT w.id,w.host_id,w.root,h.address,p.username,p.host_key,COALESCE(c.fingerprint,p.identity),COALESCE(p.credential_id,''),COALESCE(m.route_id,'')
+ FROM remote_workspaces w JOIN remote_hosts h ON h.id=w.host_id JOIN remote_read_profiles p ON p.host_id=h.id
+ LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id LEFT JOIN remote_route_members m ON m.host_id=h.id AND m.role='target'
  WHERE w.id=? AND (p.credential_id IS NULL OR c.revoked=0)`)
 	args := append([]any{id}, appendGrantFilter(&q, chain)...)
-	err := d.db.QueryRowContext(ctx, q.String(), args...).Scan(&t.Workspace.ID, &t.Workspace.HostID, &t.Workspace.Root, &t.Address, &t.Profile.Username, &t.Profile.HostKey, &t.Profile.Identity, &t.Profile.CredentialID)
+	err = tx.QueryRowContext(ctx, q.String(), args...).Scan(&t.Workspace.ID, &t.Workspace.HostID, &t.Workspace.Root, &t.Address, &t.Profile.Username, &t.Profile.HostKey, &t.Profile.Identity, &t.Profile.CredentialID, &t.RouteID)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = port.ErrDenied
+		return t, port.ErrDenied
 	}
-	return t, err
+	if err != nil || t.RouteID == "" {
+		return t, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.address,COALESCE(p.username,''),COALESCE(p.host_key,''),COALESCE(c.fingerprint,p.identity,''),COALESCE(c.revoked,0),COALESCE(p.credential_id,'')
+ FROM remote_route_members m JOIN remote_hosts h ON h.id=m.host_id
+ LEFT JOIN remote_read_profiles p ON p.host_id=h.id LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id
+ WHERE m.route_id=? AND m.role='jump' ORDER BY m.position`, t.RouteID)
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n remote.RouteNodeFacts
+		if err := rows.Scan(&n.ID, &n.Address, &n.Username, &n.HostKey, &n.Identity, &n.Revoked, &n.CredentialID); err != nil {
+			return t, err
+		}
+		if n.Username == "" || n.HostKey == "" || n.Identity == "" || n.Revoked {
+			return t, port.ErrDenied
+		}
+		t.Prefix = append(t.Prefix, n)
+	}
+	return t, rows.Err()
 }
 
 // ManagedGrants 在同一快照中验证管理权并列出工作空间授权。

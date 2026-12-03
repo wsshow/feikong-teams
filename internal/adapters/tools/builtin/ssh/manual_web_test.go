@@ -44,7 +44,7 @@ func startProbeWeb(t *testing.T) *probeWeb {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	c := appremote.NewCatalog(db, nil)
+	c := appremote.NewCatalog(db, WorkspaceReader{})
 	rt := handler.NewRuntime(handler.RuntimeOptions{RemoteOwnerDigest: sha256.Sum256([]byte(w.owner)), ManualProbe: appremote.NewManualProbe(c, NewSharedManualProbe(), db), Dependencies: execution.Dependencies{RemoteCatalog: c}})
 	t.Cleanup(rt.Close)
 	r, err := router.InitWithRuntime(nil, rt)

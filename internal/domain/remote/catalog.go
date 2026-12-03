@@ -30,6 +30,8 @@ type ReadProfile struct {
 
 // ReadTarget 是一次经授权的文件读取所需的固定目标。
 type ReadTarget struct {
+	RouteID   string
+	Prefix    []RouteNodeFacts
 	Workspace Workspace
 	Address   string
 	Profile   ReadProfile

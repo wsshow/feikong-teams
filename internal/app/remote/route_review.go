@@ -110,7 +110,7 @@ func (c *Catalog) SaveRoute(ctx context.Context, r domain.Route) error {
 	if err := c.store.SaveRoute(ctx, r, expected); err != nil {
 		return err
 	}
-	c.cancelRoute(r.ID)
+	c.cancelRoute(r.ID, r.Targets)
 	return nil
 }
 
@@ -124,10 +124,15 @@ func (c *Catalog) DeleteRoute(ctx context.Context, id, rev string) error {
 	if err := c.store.DeleteRoute(ctx, id, rev); err != nil {
 		return err
 	}
-	c.cancelRoute(id)
+	c.cancelRoute(id, nil)
 	return nil
 }
-func (c *Catalog) cancelRoute(id string) {
+func (c *Catalog) cancelRoute(id string, targets []string) {
+	for read := range c.active {
+		if read.route == id || slices.Contains(targets, read.host) {
+			read.cancel(port.ErrDenied)
+		}
+	}
 	for active := range c.probes {
 		if active.route == id {
 			active.cancel(port.ErrDenied)

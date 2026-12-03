@@ -10,7 +10,9 @@ import (
 	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/app/tools/remotefiles"
 	rt "fkteams/internal/ports/runtime"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -146,6 +148,44 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 	if err != nil || string(data) != "published" {
 		t.Fatalf("read %q: %v", data, err)
 	}
+	t.Run("browser download follows an owner-bound two-bastion route", func(t *testing.T) {
+		w := startProbeWeb(t)
+		w.request(t, "POST", "login", map[string]any{"username": "operator", "password": w.password, "cookie_only": true}, 200)
+		middle := startProbeHost(t, "middle", identity, []string{target.Address}, nil)
+		entry := startProbeHost(t, "entry", identity, []string{middle.node.Address}, nil)
+		const admin = "remote/admin/"
+		for _, n := range []domain.RouteNodeFacts{entry.node, middle.node, {ID: "end", Address: target.Address, Username: target.Profile.Username, HostKey: target.Profile.HostKey, Identity: target.Profile.Identity}} {
+			w.request(t, "POST", admin+"hosts", domain.Host{ID: n.ID, Address: n.Address}, 200)
+			w.request(t, "PUT", admin+"hosts/"+n.ID+"/profile", domain.ReadProfile{Username: n.Username, Identity: n.Identity, HostKey: n.HostKey}, 200)
+		}
+		w.request(t, "POST", admin+"workspaces", domain.Workspace{ID: "docs", HostID: "end", Root: root}, 200)
+		w.request(t, "PUT", admin+"routes/r", map[string]any{"max_jumps": 2, "prefix": []string{"entry", "middle"}, "targets": []string{"end"}}, 200)
+		download := func(want int) {
+			t.Helper()
+			res, err := w.client.Get(w.url + "/api/fkteams/remote/workspaces/docs/file?path=doc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != want {
+				t.Fatal("unexpected response", res.StatusCode)
+			}
+			if want == http.StatusOK {
+				data, err := io.ReadAll(res.Body)
+				if err != nil || string(data) != "published" {
+					t.Fatal("wrong workspace content")
+				}
+			}
+		}
+		download(403)
+		w.request(t, "PUT", admin+"workspaces/docs/grants", map[string]any{"subject": domain.Principal{Kind: "user", ID: "operator"}, "allow": true}, 200)
+		download(200)
+		if entry.accepts.Load() != 1 || middle.accepts.Load() != 1 {
+			t.Fatal("workspace bypassed route")
+		}
+		w.request(t, "PUT", admin+"hosts/middle/profile", domain.ReadProfile{Username: middle.node.Username, HostKey: entry.node.HostKey, Identity: middle.node.Identity}, 200)
+		download(502)
+	})
 	t.Run("authorized agent reads through real SFTP", func(t *testing.T) {
 		db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "catalog.db"))
 		if err != nil {

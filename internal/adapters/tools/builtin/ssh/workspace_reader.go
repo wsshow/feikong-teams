@@ -3,12 +3,15 @@ package ssh
 import (
 	"context"
 	"errors"
+	port "fkteams/internal/ports/remote"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path"
+	"slices"
 	"strings"
+	"time"
 
 	domain "fkteams/internal/domain/remote"
 	"github.com/pkg/sftp"
@@ -54,6 +57,9 @@ func (WorkspaceReader) InspectSigner(ctx context.Context, fp string) (domain.Sig
 
 // ReadFile 从远端工作空间中读取至多 1 MiB 的普通文件。
 func (WorkspaceReader) ReadFile(ctx context.Context, t domain.ReadTarget, name string) ([]byte, error) {
+	if len(t.Prefix) > 0 {
+		return readRoutedWorkspace(ctx, t, name)
+	}
 	conn, closeAgent, err := openReadAgent(ctx)
 	if err != nil {
 		return nil, err
@@ -96,6 +102,38 @@ func (WorkspaceReader) ReadFile(ctx context.Context, t domain.ReadTarget, name s
 	files, err := sftp.NewClient(client)
 	if err != nil {
 		return nil, fmt.Errorf("open SFTP subsystem: %w", err)
+	}
+	defer files.Close()
+	return readWorkspaceFile(files, t.Workspace.Root, name)
+}
+
+// 已发布的工作空间使用逐跳登记的只读签名身份，连接随本次读取释放。
+func readRoutedWorkspace(ctx context.Context, t domain.ReadTarget, name string) ([]byte, error) {
+	nodes := append(slices.Clone(t.Prefix), domain.RouteNodeFacts{ID: t.Workspace.HostID, Address: t.Address, Username: t.Profile.Username, HostKey: t.Profile.HostKey, Identity: t.Profile.Identity})
+	var upstream probeLink
+	var root *probeRoot
+	defer func() {
+		if root != nil {
+			_ = root.conn.Close()
+		}
+	}()
+	for i, n := range nodes {
+		hop, done := context.WithTimeout(ctx, 8*time.Second)
+		l, status := authenticateProbeHop(hop, n, upstream, port.ProbeLogin{})
+		done()
+		if status != "verified" {
+			return nil, errors.New("workspace route authentication failed")
+		}
+		if i == 0 {
+			root = l.root
+			stop := context.AfterFunc(ctx, func() { _ = root.conn.Close() })
+			defer stop()
+		}
+		upstream = l
+	}
+	files, err := sftp.NewClient(upstream.client)
+	if err != nil {
+		return nil, err
 	}
 	defer files.Close()
 	return readWorkspaceFile(files, t.Workspace.Root, name)

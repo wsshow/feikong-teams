@@ -72,7 +72,13 @@ func (rt *Runtime) RemoteFileHandler() gin.HandlerFunc {
 		readCtx, cancel := rt.newTaskContext(c.Request.Context())
 		defer cancel()
 		name := c.Query("path")
-		data, err := rt.RemoteCatalog.ReadFile(readCtx, chain, c.Param("workspaceID"), name)
+		var data []byte
+		var err error
+		if _, cookieErr := c.Cookie(authCookieName); cookieErr == nil && c.GetHeader("Authorization") == "" {
+			data, err = rt.RemoteCatalog.ReadBrowserFile(readCtx, chain[0], c.Param("workspaceID"), name)
+		} else {
+			data, err = rt.RemoteCatalog.ReadFile(readCtx, chain, c.Param("workspaceID"), name)
+		}
 		if err != nil {
 			switch {
 			case errors.Is(err, port.ErrDenied):

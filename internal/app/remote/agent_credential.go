@@ -5,6 +5,7 @@ import (
 	"errors"
 	domain "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
+	"slices"
 	"time"
 )
 
@@ -47,7 +48,7 @@ func (c *Catalog) RevokeAgentCredential(ctx context.Context, id string, version 
 func (c *Catalog) cancelCredentialReads(id string) {
 	c.invalidateProbe("", id)
 	for r := range c.active {
-		if r.credential == id {
+		if r.credential == id || slices.ContainsFunc(r.prefix, func(n domain.RouteNodeFacts) bool { return n.CredentialID == id }) {
 			r.cancel(port.ErrDenied)
 		}
 	}

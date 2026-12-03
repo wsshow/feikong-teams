@@ -17,9 +17,10 @@ import (
 )
 
 type fileRead struct {
-	workspace, host, credential string
-	chain                       []domain.Principal
-	cancel                      context.CancelCauseFunc
+	workspace, host, credential, route string
+	prefix                             []domain.RouteNodeFacts
+	chain                              []domain.Principal
+	cancel                             context.CancelCauseFunc
 }
 
 // ErrReadCapacity 表示实例的并发读取名额已满。
@@ -56,7 +57,7 @@ func (c *Catalog) SetReadProfile(ctx context.Context, host string, p domain.Read
 	}
 	c.invalidateProbe(host, "")
 	for r := range c.active {
-		if r.host == host {
+		if r.host == host || slices.ContainsFunc(r.prefix, func(n domain.RouteNodeFacts) bool { return n.ID == host }) {
 			r.cancel(port.ErrDenied)
 		}
 	}
@@ -65,6 +66,18 @@ func (c *Catalog) SetReadProfile(ctx context.Context, host string, p domain.Read
 
 // ReadFile 在固定工作空间和已验证的主体链下读取有限大小的普通文件。
 func (c *Catalog) ReadFile(ctx context.Context, chain []domain.Principal, id, name string) (data []byte, err error) {
+	return c.readFile(ctx, chain, id, name, false)
+}
+
+// ReadBrowserFile 从交互登录用户已获授权的工作空间读取文件，允许使用目录固定的读取路线。
+func (c *Catalog) ReadBrowserFile(ctx context.Context, user domain.Principal, id, name string) ([]byte, error) {
+	if user.Kind != "user" {
+		return nil, port.ErrDenied
+	}
+	return c.readFile(ctx, []domain.Principal{user}, id, name, true)
+}
+
+func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, name string, browser bool) (data []byte, err error) {
 	if !validChain(chain) || !resourceID.MatchString(id) {
 		return nil, port.ErrDenied
 	}
@@ -100,11 +113,15 @@ func (c *Catalog) ReadFile(ctx context.Context, chain []domain.Principal, id, na
 		c.mu.Unlock()
 		return nil, err
 	}
+	if len(target.Prefix) > 0 && !browser {
+		c.mu.Unlock()
+		return nil, port.ErrDenied
+	}
 	if len(c.active) >= 32 {
 		c.mu.Unlock()
 		return nil, ErrReadCapacity
 	}
-	active = &fileRead{credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
+	active = &fileRead{route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
 	c.active[active] = struct{}{}
 	c.mu.Unlock()
 	data, err = c.reader.ReadFile(ctx, target, name)

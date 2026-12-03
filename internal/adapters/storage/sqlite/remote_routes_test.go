@@ -96,3 +96,56 @@ func TestRoutePersistenceAndVersionFence(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRoutedReadDropsBytesAfterChangingJumpIdentity(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "catalog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	reader := delayedReader{started: make(chan string, 1)}
+	c := app.NewCatalog(db, reader)
+	fp := "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	for _, id := range []string{"jump", "target"} {
+		if err := c.CreateHost(ctx, domain.Host{ID: id, Address: id + ".example:22"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SetReadProfile(ctx, id, domain.ReadProfile{Username: "reader", HostKey: fp, Identity: fp}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SaveRoute(ctx, domain.Route{ID: "route", Prefix: []string{"jump"}, MaxJumps: 1, Targets: []string{"target"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateWorkspace(ctx, domain.Workspace{ID: "docs", HostID: "target", Root: "/docs"}); err != nil {
+		t.Fatal(err)
+	}
+	user := domain.Principal{Kind: "user", ID: "reader"}
+	if err := c.SetReadGrant(ctx, "docs", user, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ReadFile(ctx, []domain.Principal{user}, "docs", "one"); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("noninteractive read acquired browser route")
+	}
+	outcome := make(chan error, 1)
+	go func() {
+		b, err := c.ReadBrowserFile(ctx, user, "docs", "one")
+		if len(b) > 0 {
+			t.Error("released stale bytes")
+		}
+		outcome <- err
+	}()
+	select {
+	case <-reader.started:
+	case <-ctx.Done():
+		t.Fatal("read did not start")
+	}
+	if err := c.SetReadProfile(ctx, "jump", domain.ReadProfile{Username: "new", HostKey: fp, Identity: fp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-outcome; !errors.Is(err, port.ErrDenied) {
+		t.Fatal("read survived jump replacement")
+	}
+}
