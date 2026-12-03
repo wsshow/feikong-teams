@@ -263,11 +263,18 @@ func TestOnlineGrantManagerCannotSelfElevate(t *testing.T) {
 	if err := c.ManageReadGrant(ctx, p, "w", p, true); !errors.Is(err, port.ErrDenied) {
 		t.Fatal(err)
 	}
+	if _, err := c.ManagedGrants(ctx, p); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
 	if err := c.SetManager(ctx, p.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.ManageReadGrant(ctx, p, "w", p, true); err != nil {
 		t.Fatal(err)
+	}
+	groups, err := c.ManagedGrants(ctx, p)
+	if err != nil || len(groups) != 1 || !slices.Equal(groups[0].Readers, []domain.Principal{p}) {
+		t.Fatalf("manager inventory: %v %v", groups, err)
 	}
 	if err := c.ManageReadGrant(ctx, p, "w", p, false); err != nil {
 		t.Fatal(err)

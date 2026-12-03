@@ -52,15 +52,8 @@ func (d *Database) changeResourceAs(ctx context.Context, actor remote.Principal,
 	}
 	defer tx.Rollback()
 	if actor != remote.LocalAdmin() {
-		if actor.Kind != "user" {
-			return port.ErrDenied
-		}
-		var enabled bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM remote_grant_managers WHERE username=?)", actor.ID).Scan(&enabled); err != nil {
+		if err := requireGrantManager(ctx, tx, actor); err != nil {
 			return err
-		}
-		if !enabled {
-			return port.ErrDenied
 		}
 	}
 	result, err := tx.ExecContext(ctx, query, args...)
@@ -146,4 +139,18 @@ func (d *Database) ReadKeyPrincipal(ctx context.Context, digest []byte, now int6
 		err = port.ErrDenied
 	}
 	return p, err
+}
+
+func requireGrantManager(ctx context.Context, tx *sql.Tx, actor remote.Principal) error {
+	if actor.Kind != "user" {
+		return port.ErrDenied
+	}
+	var enabled bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM remote_grant_managers WHERE username=?)", actor.ID).Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return port.ErrDenied
+	}
+	return nil
 }

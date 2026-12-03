@@ -131,3 +131,37 @@ func (d *Database) ReadTarget(ctx context.Context, id string, chain []remote.Pri
 	}
 	return t, err
 }
+
+// ManagedGrants 在同一快照中验证管理权并列出工作空间授权。
+func (d *Database) ManagedGrants(ctx context.Context, actor remote.Principal) ([]remote.WorkspaceGrants, error) {
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := requireGrantManager(ctx, tx, actor); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT w.id,w.host_id,w.root,g.kind,g.principal FROM remote_workspaces w
+ LEFT JOIN remote_read_grants g ON g.workspace_id=w.id ORDER BY w.id,g.kind,g.principal`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := []remote.WorkspaceGrants{}
+	for rows.Next() {
+		var w remote.Workspace
+		var kind, id sql.NullString
+		if err := rows.Scan(&w.ID, &w.HostID, &w.Root, &kind, &id); err != nil {
+			return nil, err
+		}
+		if len(groups) == 0 || groups[len(groups)-1].Workspace.ID != w.ID {
+			groups = append(groups, remote.WorkspaceGrants{Workspace: w, Readers: []remote.Principal{}})
+		}
+		if kind.Valid {
+			last := &groups[len(groups)-1]
+			last.Readers = append(last.Readers, remote.Principal{Kind: kind.String, ID: id.String})
+		}
+	}
+	return groups, rows.Err()
+}

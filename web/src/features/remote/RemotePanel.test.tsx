@@ -31,3 +31,31 @@ test("expired authentication clears workspaces and discards pending responses", 
     dom.window.close();
   }
 });
+
+test("manager revokes the displayed subject on the selected workspace", async () => {
+  const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
+  const originals = Object.fromEntries(["window", "document", "fetch", "Node", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Reflect.get(globalThis, key)]));
+  const writes: unknown[] = [];
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (path: string, options: RequestInit) => {
+      if (options.method === "PUT") writes.push([path, JSON.parse(String(options.body))]);
+      const groups = [{ workspace: { id: "shared" }, readers: [{ kind: "agent", id: "remote" }] }];
+      return Response.json({ code: 0, data: path.endsWith("/grant-management") ? groups : [] });
+    },
+  });
+  const container = dom.window.document.getElementById("app")!;
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<RemotePanel />));
+    await act(async () => container.querySelector<HTMLButtonElement>("#remote-grant-workspace")!.click());
+    const option = [...container.querySelectorAll<HTMLElement>("[role=option]")].find((el) => el.textContent === "shared")!;
+    await act(async () => option.click());
+    await act(async () => container.querySelector<HTMLButtonElement>("[aria-label='撤销 remote 的读取权限']")!.click());
+    expect(writes).toEqual([["/api/fkteams/remote/workspaces/shared/read-grants", { subject: { kind: "agent", id: "remote" }, allow: false }]]);
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, originals);
+    dom.window.close();
+  }
+});

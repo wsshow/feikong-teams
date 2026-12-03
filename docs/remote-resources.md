@@ -32,7 +32,7 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 ## 运行中授权与撤权
 
-本机管理员可在启动服务前执行 `fkteams remote manager-add alice` 授予指定 Web 用户管理工作空间读取授权的权限。登录后调用 `PUT /api/fkteams/remote/workspaces/docs/read-grants`，请求体示例为 `{"subject":{"kind":"user","id":"alice"},"allow":false}`。allow 为 true 时授予权限，为 false 时撤销。管理权限和文件读取权限分别检查。已认证但未获管理权限的用户收到 HTTP 403。变更与操作人审计同时提交，撤权也会中止相关的在途文件读取。使用 `manager-remove` 可移除该用户的管理权限。
+本机管理员可在启动服务前执行 `fkteams remote manager-add alice` 授予指定 Web 用户管理工作空间读取授权的权限。已授予管理权的用户可在“远程资源”页面的“读取授权”区域选择工作空间，查看当前主体列表，并授予或撤销读取权限。也可登录后调用 `PUT /api/fkteams/remote/workspaces/docs/read-grants`，请求体示例为 `{"subject":{"kind":"user","id":"alice"},"allow":false}`。allow 为 true 时授予权限，为 false 时撤销。管理权限和文件读取权限分别检查。已认证但未获管理权限的用户收到 HTTP 403。变更与操作人审计同时提交，撤权也会中止相关的在途文件读取。使用 `manager-remove` 可移除该用户的管理权限。
 
 ## 在对话中读取文件
 

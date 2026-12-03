@@ -47,3 +47,9 @@ type AuditEntry struct {
 
 // LocalAdmin 表示已持有应用目录锁的本机管理入口。
 func LocalAdmin() Principal { return Principal{Kind: "system", ID: "local-admin"} }
+
+// WorkspaceGrants 供权限管理员查看一个工作空间及其读取授权。
+type WorkspaceGrants struct {
+	Workspace Workspace   `json:"workspace"`
+	Readers   []Principal `json:"readers"`
+}

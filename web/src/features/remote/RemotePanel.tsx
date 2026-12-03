@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { RefreshCcw } from "lucide-react";
+import { GrantManager } from "./GrantManager";
 import { get } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -117,6 +118,7 @@ export function RemotePanel() {
                 ))}</tbody>
               </table>}
           {result && "items" in result && result.items.filter((item) => item.id === selected).map((workspace) => <WorkspaceDownload key={workspace.id} workspace={workspace} />)}
+        {result && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
         </PanelBody>
       </Panel>
     </div>

@@ -167,3 +167,23 @@ func (rt *Runtime) HandleRemoteReadKey(c *gin.Context) bool {
 	c.Next()
 	return true
 }
+
+// RemoteGrantInventoryHandler 返回管理视图所需的工作空间与读取授权。
+func (rt *Runtime) RemoteGrantInventoryHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		chain := rt.remotePrincipal(c)
+		if chain == nil {
+			return
+		}
+		groups, err := rt.RemoteCatalog.ManagedGrants(c.Request.Context(), chain[0])
+		if errors.Is(err, port.ErrDenied) {
+			Fail(c, http.StatusForbidden, "需要远程授权管理权限")
+			return
+		}
+		if err != nil {
+			Fail(c, http.StatusInternalServerError, "读取工作空间授权失败")
+			return
+		}
+		OK(c, groups)
+	}
+}

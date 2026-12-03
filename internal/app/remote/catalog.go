@@ -178,3 +178,11 @@ func (c *Catalog) AuditBefore(ctx context.Context, before int64) ([]domain.Audit
 	}
 	return c.store.AuditBefore(ctx, before)
 }
+
+// ManagedGrants 查询指定 Web 用户有权管理的工作空间和读取授权。
+func (c *Catalog) ManagedGrants(ctx context.Context, actor domain.Principal) ([]domain.WorkspaceGrants, error) {
+	if actor.Kind != "user" || !validPrincipal(actor) {
+		return nil, port.ErrDenied
+	}
+	return c.store.ManagedGrants(ctx, actor)
+}
