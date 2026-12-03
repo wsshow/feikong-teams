@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { jobRequest } from "./job-request";
 import { post } from "@/api/client";
 
 interface Template {id:string;workspace:string;path:string;version:string;timeout:number}
@@ -13,9 +14,8 @@ export function BatchJobs({templates,refresh}:{templates:Template[];refresh:()=>
   const retry=useRef({body:"",key:""});
   async function submit(){
     const body=JSON.stringify({steps:steps.map(({job,after})=>({workspace:job.workspace,path:job.path,version:job.version,timeout:job.timeout,after})),stop_on_failure:stop});
-    if(retry.current.body!==body)retry.current={body,key:crypto.randomUUID()};
     setBusy(true);
-    try{await post("/api/fkteams/remote/jobs/batch",{...JSON.parse(body),key:retry.current.key});setSteps([]);retry.current.body="";setMessage("批次已提交");refresh();}
+    try{retry.current=jobRequest(retry.current,body);await post("/api/fkteams/remote/jobs/batch",{...JSON.parse(body),key:retry.current.key});setSteps([]);retry.current.body="";setMessage("批次已提交");refresh();}
     catch(e){setMessage(e instanceof Error?e.message:String(e));}
     finally{setBusy(false);}
   }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { jobRequest } from "./job-request";
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 
@@ -13,7 +14,7 @@ export function RemoteTextEditor({ workspace, path }: { workspace: string; path:
   const [conflict, setConflict] = useState(false);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
-  const jobKey = useRef("");
+  const submission = useRef({ body: "", key: "" });
   const [timeout, setTimeoutSeconds] = useState(30);
   const url = `/api/fkteams/remote/workspaces/${encodeURIComponent(workspace)}/text`;
   async function run(save: boolean) {
@@ -52,14 +53,15 @@ export function RemoteTextEditor({ workspace, path }: { workspace: string; path:
         <textarea className="min-h-40 rounded-md border bg-background p-2 font-mono" value={draft} readOnly={!base.can_edit || busy} onChange={e => setDraft(e.target.value)} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <label>核验超时（秒） <input type="number" min="1" max="30" className="w-16 rounded border" value={timeout} onChange={e => { setTimeoutSeconds(Number(e.target.value)); jobKey.current=""; }} /></label>
+        <label>核验超时（秒） <input type="number" min="1" max="30" className="w-16 rounded border" value={timeout} onChange={e => { setTimeoutSeconds(Number(e.target.value)); }} /></label>
         <Button type="button" variant="outline" disabled={busy || timeout<1 || timeout>30} onClick={async()=>{
           if(active.current)return;
           const controller=new AbortController();active.current=controller;setBusy(true);
-          jobKey.current ||= crypto.randomUUID();
+          const spec = {workspace, path, version:base.version, timeout};
           try {
-            await request("/api/fkteams/remote/jobs",{method:"POST",signal:controller.signal,body:JSON.stringify({key:jobKey.current,workspace,path,version:base.version,timeout})});
-            if(!controller.signal.aborted){jobKey.current="";setMessage("已提交，可在工作空间作业中查看");}
+            submission.current = jobRequest(submission.current, JSON.stringify(spec));
+            await request("/api/fkteams/remote/jobs",{method:"POST",signal:controller.signal,body:JSON.stringify({key:submission.current.key,...spec})});
+            if(!controller.signal.aborted){submission.current={body:"",key:""};setMessage("已提交，可在工作空间作业中查看");}
           } catch(e){if(!controller.signal.aborted)setMessage(e instanceof Error?e.message:String(e));}
           finally{active.current=null;if(!controller.signal.aborted)setBusy(false);}
         }}>提交版本核验作业</Button>
