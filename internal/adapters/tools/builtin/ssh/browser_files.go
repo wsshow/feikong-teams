@@ -3,6 +3,7 @@ package ssh
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -133,4 +134,45 @@ func (s *browserFiles) FileCapabilities() domain.FileCapabilities {
 	_, replace := s.files.HasExtension("posix-rename@openssh.com")
 	_, stats := s.files.HasExtension("statvfs@openssh.com")
 	return domain.FileCapabilities{AtomicCreate: create, AtomicReplace: replace, DiskStats: stats}
+}
+
+// ReadBlock 在固定工作空间内读取已存在的普通文件，并核对读取前后的属性。
+func (s *browserFiles) ReadBlock(ctx context.Context, t domain.ReadTarget, name string, offset int64, length int) (*domain.FileBlock, error) {
+	if offset < 0 || length < 0 || length > 1<<20 {
+		return nil, errors.New("invalid download range")
+	}
+	stop := s.interruptOn(ctx)
+	defer stop()
+	if err := checkWorkspaceRoot(s.files, t.Workspace.Root); err != nil {
+		return nil, err
+	}
+	resolved, err := resolveWorkspacePath(s.files, t.Workspace.Root, name)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.files.Open(resolved)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || offset > info.Size() {
+		return nil, errors.New("invalid download source")
+	}
+	size := min(int64(length), info.Size()-offset)
+	block := &domain.FileBlock{Snapshot: domain.FileSnapshot{Workspace: t.Workspace, Address: t.Address, Fingerprint: s.link.verifiedHostKey, User: s.link.client.User(), Size: info.Size(), Modified: info.ModTime().Unix()}, Data: make([]byte, size)}
+	if size == 0 {
+		return block, nil
+	}
+	if _, err := io.ReadFull(io.NewSectionReader(f, offset, size), block.Data); err != nil {
+		return nil, err
+	}
+	now, err := f.Stat()
+	if err != nil || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
+		return nil, errors.New("source changed during download")
+	}
+	return block, nil
 }

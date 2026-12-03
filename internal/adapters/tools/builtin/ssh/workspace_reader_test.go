@@ -436,7 +436,7 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		}
 		enabled := true
 		runCtx := appremote.WithDirectAccess(ctx, catalog, user.ID, "remote", func() bool { return enabled })
-		tools, err := remotefiles.GetTools("remote", t.TempDir())
+		tools, err := remotefiles.GetTools("remote", t.TempDir(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

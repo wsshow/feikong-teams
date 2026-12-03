@@ -18,6 +18,8 @@ const (
 	ActionRemoteTaskCancel       = "remote_task_cancel"
 	ActionRemoteReadMany         = "remote_read_many"
 	ActionRemoteSync             = "remote_sync"
+	ActionRemoteDownloadPublish  = "remote_download_publish"
+	ActionRemoteDownloadBlock    = "remote_download_block"
 	ActionRemoteCapabilities     = "remote_capabilities"
 	ActionRemoteFind             = "remote_find"
 	ActionRemoteHostInfo         = "remote_host_info"

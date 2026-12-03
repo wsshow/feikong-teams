@@ -170,6 +170,40 @@ func (c *Catalog) AgentCapabilities(ctx context.Context, agent, id string) (*dom
 	})
 }
 
+// ReadAgentBlock 仅在回合已绑定的连接内读取分块；撤权后丢弃本次结果。
+func (c *Catalog) ReadAgentBlock(ctx context.Context, agent, id, name string, offset int64, length int) (*domain.FileBlock, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c {
+		return nil, port.ErrDenied
+	}
+	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteDownloadBlock, validFileName(name), true, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.FileBlock, error) {
+		files, ok := source.(port.BrowserFiles)
+		if !ok {
+			return nil, ErrConnectFirst
+		}
+		return files.ReadBlock(ctx, t, name, offset, length)
+	})
+}
+
+// PublishAgentDownload 在短暂的本地原子发布期间保持原浏览器连接和工作空间授权有效。
+func (c *Catalog) PublishAgentDownload(ctx context.Context, agent string, snapshot domain.FileSnapshot, publish func() error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c || ctx.Err() != nil {
+		return port.ErrDenied
+	}
+	id := snapshot.Workspace.ID
+	target, lease, err := c.fileTarget(ctx, id, chain, true)
+	if err != nil || lease == nil || target.Address != snapshot.Address || target.Workspace != snapshot.Workspace {
+		return port.ErrDenied
+	}
+	if err := c.store.RecordAudit(ctx, domain.AuditEntry{Action: event.ActionRemoteDownloadPublish, Resource: id, Actors: chain, Outcome: "publishing"}); err != nil {
+		return err
+	}
+	return publish()
+}
+
 // ListBrowserDirectory 以当前用户的读取授权列举目录，空路径表示工作空间根目录。
 func (c *Catalog) ListBrowserDirectory(ctx context.Context, user domain.Principal, id, name, after string) (*domain.DirectoryPage, error) {
 	if user.Kind != "user" {
@@ -283,7 +317,7 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	}
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, browser)
-	if err == nil && (action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync) && lease == nil {
+	if err == nil && (action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
 		err = ErrConnectFirst
 	}
 	if err != nil {

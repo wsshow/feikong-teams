@@ -321,7 +321,13 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	pin := gossh.FingerprintSHA256(signer.PublicKey())
 	tryConnect(pin, "verified")
 	localRoot := t.TempDir()
-	tools, err := remotefiles.GetTools(domainsession.AssistantAgent, localRoot)
+	downloadRoot := t.TempDir()
+	docs, err := sqlite.NewDocuments(w.db, downloadRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloads := remotefiles.NewDownloads(docs, filepath.Join(downloadRoot, "downloads"))
+	tools, err := remotefiles.GetTools(domainsession.AssistantAgent, localRoot, downloads)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +366,8 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	chatTool := func(browser *probeWeb, name, args string) string {
 		return runTool(browser, domainsession.AssistantAgent, name, args)
 	}
-	remoteTools, err := remotefiles.GetTools("remote", localRoot)
+	// 独立管理器从同一数据库和暂存目录恢复传输。
+	remoteTools, err := remotefiles.GetTools("remote", localRoot, remotefiles.NewDownloads(docs, filepath.Join(downloadRoot, "downloads")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,6 +636,12 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if authentications.Load() != 1 {
 		t.Fatal("file operations repeated SSH authentication")
 	}
+	t.Run("resumable downloads reuse login and checkpoints", func(t *testing.T) {
+		checkResumableDownloads(t, root, localRoot, func(agent, name, args string) string { return runTool(w, agent, name, args) }, prompts)
+		if authentications.Load() != 1 {
+			t.Fatal("download authenticated again")
+		}
+	})
 	t.Run("connected hosts keep independent sessions", func(t *testing.T) {
 		second, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

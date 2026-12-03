@@ -54,7 +54,7 @@ type createTextResult struct {
 }
 
 // GetTools 为单个智能体定义声明工具，每次调用都从回合上下文获取真实主体。
-func GetTools(agent, localRoot string) ([]rt.Tool, error) {
+func GetTools(agent, localRoot string, downloads *Downloads) ([]rt.Tool, error) {
 	list := func(ctx context.Context, _ *listInput) (*listResult, error) {
 		items, err := appremote.AgentWorkspaces(ctx, agent)
 		if err != nil {
@@ -146,7 +146,8 @@ func GetTools(agent, localRoot string) ([]rt.Tool, error) {
 	)
 	definitions = append(definitions, hostTools(agent)...)
 	definitions = append(definitions, jobTools(agent)...)
-	return rt.NewTools(append(definitions, transferTools(agent, localRoot)...))
+	definitions = append(definitions, transferTools(agent, localRoot)...)
+	return rt.NewTools(append(definitions, downloads.tools(agent, localRoot)...))
 }
 
 func describeFile(data []byte, err error) *fileResult {

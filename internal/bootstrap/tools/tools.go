@@ -78,10 +78,11 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 	registry.RegisterMCPProvider(mcpProvider)
 
 	taskService := apptask.NewService(taskstore.NewStore(documents, filepath.Join(appdata.Dir(), "assistant", "tasks.json")))
+	downloads := remotefiles.NewDownloads(documents, filepath.Join(appdata.Dir(), "remote-downloads"))
 	registrations := []apptools.ToolGroupRegistration{
-		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "所有智能体共用远程工作空间连接，查询主机、浏览文件和编辑文本。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_info", "remote_read", "remote_list_dir", "remote_create_text", "remote_edit", "remote_info_many", "remote_read_many", "remote_find", "remote_upload", "remote_download", "remote_task_list", "remote_task_get", "remote_task_output", "remote_task_cancel", "remote_hosts", "remote_capabilities", "remote_sync", "remote_task_submit"}},
+		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "所有智能体共用远程工作空间连接，查询主机、浏览文件和编辑文本。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_info", "remote_read", "remote_list_dir", "remote_create_text", "remote_edit", "remote_info_many", "remote_read_many", "remote_find", "remote_upload", "remote_download", "remote_task_list", "remote_task_get", "remote_task_output", "remote_task_cancel", "remote_hosts", "remote_capabilities", "remote_sync", "remote_task_submit", "remote_download_start", "remote_transfer_status", "remote_transfer_pause", "remote_transfer_resume", "remote_transfer_cancel"}},
 			Factory: func(ctx apptools.ToolResolveContext) ([]runtimeport.Tool, error) {
-				return remotefiles.GetTools(ctx.AgentID, ctx.WorkspaceDir)
+				return remotefiles.GetTools(ctx.AgentID, ctx.WorkspaceDir, downloads)
 			}},
 		{
 			Info:    apptools.ToolGroupInfo{Name: "tasks", DisplayName: "持续任务", Description: "保存用户目标、进展、下一步和交付结果，支持跨回合续办。", Category: "协作", Builtin: true, IncludedTools: []string{"task_list", "task_save"}},

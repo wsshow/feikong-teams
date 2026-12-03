@@ -124,6 +124,7 @@ type TextWriter interface {
 
 // BrowserFiles 绑定已认证的临时 SFTP 连接，供当前浏览器操作工作空间文件。
 type BrowserFiles interface {
+	ReadBlock(context.Context, remote.ReadTarget, string, int64, int) (*remote.FileBlock, error)
 	FileCapabilities() remote.FileCapabilities
 	HostInfo(context.Context, remote.ReadTarget, string) (*remote.HostInfo, error)
 	CreateText(context.Context, remote.ReadTarget, string, []byte, func(func() error) error) error

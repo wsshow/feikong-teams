@@ -32,7 +32,8 @@ fkteams remote revoke-read docs user alice
 | --- | --- |
 | 发现与状态 | `remote_hosts` 按主机列出可见工作空间，`remote_workspaces` 列出工作空间。用 `remote_capabilities` 查看 SFTP 扩展及应用编辑权限。`remote_info` 查询单个目标，`remote_info_many` 一次接收 1–16 个工作空间、至多 4 个并发，各自报告结果或错误。可选操作系统、进程名与 PID、systemd 服务列表，具体字段取决于远端环境。 |
 | 文件 | `remote_list_dir` 分页列目录，`remote_find` 搜索目录树、文件名通配符或 UTF-8 原文，返回属性与首次匹配行号，并标记截断或跳过的项目。`remote_read` 与 `remote_read_many`（1–8 个路径）读取文本，每个文件最多向模型返回 16 KiB。完整读取会返回可用于 `remote_edit` 的内容版本。新文本用 `remote_create_text` 创建。 |
-| 传输和同步 | `remote_upload` 将本地工作空间的 UTF-8 文本上传至新路径，`remote_download` 将远程普通文件下载至新的本地路径。单文件上限 1 MiB，写入前确认。`remote_sync` 比较两个工作空间的单个文本，默认只返回差异类型、字节数和双方版本。提交时重新核验版本，确认后写入目标。 |
+| 单文件传输和同步 | `remote_upload` 将本地工作空间的 UTF-8 文本上传至新路径，`remote_download` 将远程普通文件下载至新的本地路径。单文件上限 1 MiB，写入前确认。`remote_sync` 比较两个工作空间的单个文本，默认只返回差异类型、字节数和双方版本。提交时重新核验版本，确认后写入目标。 |
+| 可恢复下载 | `remote_download_start` 确认远程源文件和本地目标，返回传输标识。`remote_transfer_resume` 按 1 MiB 分块接收并核验，`remote_transfer_status` 分别报告已接收和已核验的字节数，`remote_transfer_pause` 与 `remote_transfer_cancel` 可暂停或取消。每个用户最多有 8 项未完成下载，单文件最多 256 MiB。服务重启后，重新连接同一账号和主机，可凭工作空间及传输标识继续。完成核验后才创建目标，同名文件会保留。 |
 | 作业 | `remote_task_submit` 按稳定请求键提交后台文件版本核验，`remote_task_list`、`remote_task_get`、`remote_task_output`、`remote_task_cancel` 查询状态、读取状态变化和取消。后台工作进程使用工作空间的独立读取身份。 |
 
 ## 浏览工作空间目录与下载文件
@@ -108,7 +109,7 @@ SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中
 | 管理员手动实连 | 两台跳板、两个目标分别完成认证，跳板各接受一次连接。断开第二台跳板时已连接目标失效；替换跳板指纹会阻止后续登录 | [隔离 SSH 服务实测](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
 | 密码与私钥托管 | Web 创建、轮换、移除，私钥口令校验，错误解锁文件在拨号前拒绝，存储重启后可重新解锁 | [真实 HTTP 与 SSH 验证](../internal/adapters/tools/builtin/ssh/manual_web_test.go)、[私钥及存储重启](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
 | 跨请求跳板复用 | 管理会话隔离、并发建连合并、凭证轮换、上游失效、最后一个租约释放后的回收及服务关闭 | [租约测试](../internal/adapters/tools/builtin/ssh/probe_prefix_test.go)、[Web 实连测试](../internal/adapters/tools/builtin/ssh/manual_web_test.go) |
-| 后续阶段 | 持久远程执行、可恢复传输、同步、PTY、管理型运维、隧道与外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |
+| 后续阶段 | 持久命令作业、可恢复上传、目录同步、PTY、进程与服务控制、隧道及外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |
 
 ## Web 文本编辑
 

@@ -27,10 +27,11 @@ type probeRoot struct {
 }
 
 type probeLink struct {
-	raw            net.Conn
-	root           *probeRoot
-	client         *gossh.Client
-	offeredHostKey string
+	raw             net.Conn
+	root            *probeRoot
+	client          *gossh.Client
+	offeredHostKey  string
+	verifiedHostKey string
 }
 
 // 首先取消本跳；只有对端一直不完成关闭时才中止最外层套接字。
@@ -242,7 +243,10 @@ func connectProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream prob
 	stop := l.interruptOn(ctx)
 	var changed atomic.Bool
 	var offered atomic.Pointer[string]
+	var presented atomic.Pointer[string]
 	cfg := gossh.ClientConfig{User: n.Username, HostKeyAlgorithms: probeHostAlgorithms(n.HostAlgorithm), Auth: []gossh.AuthMethod{auth}, HostKeyCallback: func(host string, addr net.Addr, k gossh.PublicKey) error {
+		fp := gossh.FingerprintSHA256(k)
+		presented.Store(&fp)
 		if n.HostKey == "" {
 			if knownHosts != nil {
 				err := knownHosts(host, addr, k)
@@ -255,11 +259,10 @@ func connectProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream prob
 					return err
 				}
 			}
-			fp := gossh.FingerprintSHA256(k)
 			offered.Store(&fp)
 			return errors.New("unconfirmed host key")
 		}
-		if gossh.FingerprintSHA256(k) != n.HostKey {
+		if fp != n.HostKey {
 			changed.Store(true)
 			return errors.New("host key mismatch")
 		}
@@ -282,6 +285,12 @@ func connectProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream prob
 		}
 		return probeLink{}, "authentication_failed"
 	}
+	verified := presented.Load()
+	if verified == nil {
+		_ = conn.Close()
+		return probeLink{}, "host_key_required"
+	}
+	l.verifiedHostKey = *verified
 	l.client = gossh.NewClient(conn, ch, req)
 	return l, "verified"
 }
