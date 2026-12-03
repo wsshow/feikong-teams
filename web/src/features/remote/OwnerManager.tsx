@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RouteReview, type ReviewResult } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
 interface Subject { kind: string; id: string }
@@ -15,7 +16,7 @@ interface Inventory {
   keys: { id: string; subject: Subject; expires: number }[];
 }
 interface Entry { sequence: number; at: string; action: string; resource: string; actors: Subject[]; subject?: Subject; outcome: string }
-const sections = ["主机", "SSH 凭证", "工作空间", "授权管理员", "只读凭据", "审计"] as const;
+const sections = ["主机", "SSH 凭证", "路线检查", "工作空间", "授权管理员", "只读凭据", "审计"] as const;
 const subjectNames: Record<string, string> = { user: "用户", client: "客户端", agent: "智能体", system: "系统" };
 function who(p: Subject) { return `${subjectNames[p.kind] || p.kind} · ${p.id}`; }
 function field(form: FormData, key: string) { return String(form.get(key) || ""); }
@@ -152,6 +153,13 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
           {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</div>
         </details>)}
       </>}
+      {section === "路线检查" && <RouteReview hosts={inventory.hosts} review={async (nodes,maxJumps) => {
+        let result: ReviewResult | undefined;
+        const ok = await run(async signal => {
+          result = await call<ReviewResult>(owner,signal,"route-review","POST",{nodes,max_jumps:maxJumps});
+        });
+        return ok ? result : undefined;
+      }} />}
       {section === "SSH 凭证" && <>
         <Edit title="登记 SSH 凭证" submit={f => mutate("credentials","POST",Object.fromEntries(f))}>
           <Text name="id" label="凭证 ID"/>

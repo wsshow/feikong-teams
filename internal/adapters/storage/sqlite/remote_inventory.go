@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fkteams/internal/domain/remote"
 )
 
@@ -62,4 +63,30 @@ func inventoryRows[T any](ctx context.Context, tx *sql.Tx, query string, scan fu
 		values = append(values, value)
 	}
 	return values, rows.Err()
+}
+
+// RouteNodeFacts 按输入顺序读取同一快照中的所有节点，保留重复或缺失节点供诊断。
+func (d *Database) RouteNodeFacts(ctx context.Context, ids []string) ([]remote.RouteNodeFacts, error) {
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT node.value,COALESCE(h.address,''),COALESCE(p.host_key,''),
+ COALESCE(c.fingerprint,p.identity,''),COALESCE(c.revoked,0)
+ FROM json_each(?) node LEFT JOIN remote_hosts h ON h.id=node.value
+ LEFT JOIN remote_read_profiles p ON p.host_id=h.id
+ LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id ORDER BY node.key`, string(payload))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]remote.RouteNodeFacts, 0, len(ids))
+	for rows.Next() {
+		var n remote.RouteNodeFacts
+		if err := rows.Scan(&n.ID, &n.Address, &n.HostKey, &n.Identity, &n.Revoked); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }

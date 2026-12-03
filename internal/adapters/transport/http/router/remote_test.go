@@ -183,6 +183,14 @@ func TestWebOwnerLifecycle(t *testing.T) {
 		t.Fatal("missing binding in owner inventory")
 	}
 	run("POST", prefix+"credentials/shared/revoke", proof, `{"version":2}`, secret.Data.Token, 403)
+	command := `{"nodes":["dev"],"max_jumps":0}`
+	run("POST", prefix+"route-review", "", command, "", 403)
+	run("POST", prefix+"route-review", proof, command, secret.Data.Token, 403)
+	run("POST", prefix+"route-review", proof, `{"nodes":[],"max_jumps":0}`, "", 400)
+	var review struct{ Data remote.RouteReview }
+	if err := json.Unmarshal(owner("POST", "route-review", command).Body.Bytes(), &review); err != nil || !review.Data.Valid {
+		t.Fatal("expected valid directory review")
+	}
 	owner("POST", "credentials/shared/revoke", `{"version":2}`)
 	owner("DELETE", "keys/test", "")
 	run("GET", "/api/fkteams/remote/workspaces", "", "", secret.Data.Token, 401)

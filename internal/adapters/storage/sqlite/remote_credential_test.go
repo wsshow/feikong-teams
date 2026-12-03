@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -145,5 +146,49 @@ func TestUpgradeV6KeepsExistingDirectProfile(t *testing.T) {
 	target, err := db.ReadTarget(ctx, "docs", []domain.Principal{{Kind: "user", ID: "operator"}})
 	if err != nil || target.Profile.Identity != "old-identity" || target.Profile.CredentialID != "" {
 		t.Fatal("upgrade changed legacy identity")
+	}
+}
+
+func TestRouteReviewChecksStoredFactsWithoutDialing(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := appremote.NewCatalog(db, nil)
+	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	if err := c.CreateAgentCredential(ctx, "shared", fp); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []domain.Host{{ID: "jump", Address: "BASTION.example:22"}, {ID: "alias", Address: "bastion.example.:22"}, {ID: "target", Address: "target.example:22"}, {ID: "empty", Address: "empty.example:22"}} {
+		if err := c.CreateHost(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+		if h.ID != "empty" {
+			if err := c.SetReadProfile(ctx, h.ID, domain.ReadProfile{Username: "reader", HostKey: fp, CredentialID: "shared"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	review, err := c.ReviewRoute(ctx, []string{"jump", "target"}, 1)
+	if err != nil || !review.Valid || len(review.Steps) != 2 || review.Steps[0].ID != "jump" {
+		t.Fatal("valid configuration rejected")
+	}
+	review, err = c.ReviewRoute(ctx, []string{"jump", "alias", "missing", "empty", "target"}, 2)
+	if err != nil || review.Valid || !review.OverLimit || len(review.Steps) != 5 || !slices.Contains(review.Steps[1].Issues, "repeated_node") || !slices.Contains(review.Steps[2].Issues, "unknown_host") || len(review.Steps[3].Issues) != 2 {
+		t.Fatal("incomplete route diagnostics")
+	}
+	if err := c.RevokeAgentCredential(ctx, "shared", 1); err != nil {
+		t.Fatal(err)
+	}
+	review, err = c.ReviewRoute(ctx, []string{"target"}, 0)
+	if err != nil || review.Valid || !slices.Contains(review.Steps[0].Issues, "revoked_credential") {
+		t.Fatal("revoked identity accepted")
+	}
+	for _, ids := range [][]string{nil, {"../target"}, make([]string, 34)} {
+		if _, err := c.ReviewRoute(ctx, ids, 3); !errors.Is(err, appremote.ErrRouteInput) {
+			t.Fatal("invalid input accepted")
+		}
 	}
 }

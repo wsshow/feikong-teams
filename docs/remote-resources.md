@@ -38,6 +38,12 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 本机 CLI 的对应入口是 `credential-add`、`credential-list`、`read-profile-ref`、`credential-rotate` 和 `credential-revoke`。轮换和撤销使用列表中的版本号。凭证变更和审计在同一事务中提交。
 
+## 多跳候选路线检查
+
+在 **远程资源 → 实例管理 → 路线检查** 中按顺序选择跳板和目标，提交本次允许的中间跳板数。CLI 的同一入口是 `fkteams remote route-review 2 jump-a,jump-b,target`。检查使用同一个数据库快照，逐项报告缺失的节点、重复节点或相同登记端点、主机指纹缺失、身份缺失或凭证已撤销。目标不计入中间跳板数。端点比较支持大小写、域名尾点和 IP 地址规范化。
+
+此操作只审阅候选配置，不保存路线、不拨号。服务器是否可达、SSH Agent 中是否已加载对应身份、跳板是否允许转发，均需实际连接测试。
+
 ## 查询操作审计
 
 本地管理员使用 `fkteams remote audit 0` 获取最新的 100 条记录。传入本页最后一条的 sequence 获取更早的记录。主机、工作空间、身份绑定和授权变更与审计记录在同一事务中提交。文件读取记录主体链、工作空间、结果和时间，省略文件名、文件内容和签名材料；持久化审计失败时不交付文件。本机管理命令记录为应用目录管理员，通过 HTTP 修改授权记录实际登录的主体。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -55,6 +56,26 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 			return
 		}
 		OK(c, data)
+	})
+	routes.POST("/route-review", func(c *gin.Context) {
+		var input struct {
+			Nodes    []string `json:"nodes"`
+			MaxJumps *int     `json:"max_jumps"`
+		}
+		if err := c.ShouldBindJSON(&input); err != nil || input.MaxJumps == nil {
+			Fail(c, 400, "请输入有序节点和跳板数上限")
+			return
+		}
+		result, err := rt.RemoteCatalog.ReviewRoute(c.Request.Context(), input.Nodes, *input.MaxJumps)
+		if errors.Is(err, appremote.ErrRouteInput) {
+			Fail(c, 400, "节点或跳板数上限无效")
+			return
+		}
+		if err != nil {
+			Fail(c, 500, "读取路线配置失败")
+			return
+		}
+		OK(c, result)
 	})
 	type credentialChange struct {
 		ID          string `json:"id"`

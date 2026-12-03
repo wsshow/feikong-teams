@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"fkteams/internal/app/execution"
@@ -50,6 +51,13 @@ func remoteCommand(opts Options) *ucli.Command {
 		}
 	}
 	return &ucli.Command{Name: "remote", Usage: "管理远程资源目录与读取授权", Commands: []*ucli.Command{
+		sub("route-review", "静态检查有序路线，末项为目标主机", "MAX_JUMPS ORDERED_HOST_IDS_CSV", 2, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			limit, err := strconv.Atoi(a[0])
+			if err != nil {
+				return nil, err
+			}
+			return c.ReviewRoute(ctx, strings.Split(a[1], ","), limit)
+		}),
 		sub("host-add", "登记主机", "HOST_ID HOST:PORT", 2, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.CreateHost(ctx, remote.Host{ID: a[0], Address: a[1]})
 		}),
