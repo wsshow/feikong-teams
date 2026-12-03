@@ -21,6 +21,7 @@ const (
 	ActionRemoteDownloadPublish  = "remote_download_publish"
 	ActionRemoteDownloadBlock    = "remote_download_block"
 	ActionRemoteCapabilities     = "remote_capabilities"
+	ActionRemoteStat             = "remote_stat"
 	ActionRemoteFind             = "remote_find"
 	ActionRemoteOutputRead       = "remote_output_read"
 	ActionRemoteExec             = "remote_exec"

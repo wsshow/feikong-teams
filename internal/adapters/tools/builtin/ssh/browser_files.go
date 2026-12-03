@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -65,6 +66,26 @@ func (s *browserFiles) interruptOn(ctx context.Context) func() {
 		stop()
 	}
 }
+func (s *browserFiles) Stat(ctx context.Context, t domain.ReadTarget, name string) (*domain.DirectoryEntry, error) {
+	stop := s.interruptOn(ctx)
+	defer stop()
+	if err := checkWorkspaceRoot(s.files, t.Workspace.Root); err != nil {
+		return nil, err
+	}
+	resolved, err := resolveWorkspacePath(s.files, t.Workspace.Root, name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := s.files.Lstat(resolved)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return nil, errors.New("remote file type not allowed")
+	}
+	return &domain.DirectoryEntry{Name: path.Base(resolved), Directory: info.IsDir(), Size: info.Size(), Modified: info.ModTime().Unix()}, nil
+}
+
 func (s *browserFiles) ReadFile(ctx context.Context, t domain.ReadTarget, name string) ([]byte, error) {
 	stop := s.interruptOn(ctx)
 	defer stop()

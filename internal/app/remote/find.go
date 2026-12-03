@@ -20,11 +20,13 @@ type FindRequest struct {
 	Text      string `json:"text,omitempty" jsonschema:"description=在 UTF-8 文件中查找的原文"`
 }
 
-// FoundEntry 返回相对路径、文件属性和首次匹配的行号。
+// FoundEntry 返回相对路径、文件属性和有限的匹配行号，Line 保留首个匹配行。
 type FoundEntry struct {
 	d.DirectoryEntry
-	Path string `json:"path"`
-	Line int    `json:"line,omitempty"`
+	Path           string `json:"path"`
+	Lines          []int  `json:"lines,omitempty"`
+	LinesTruncated bool   `json:"lines_truncated,omitempty"`
+	Line           int    `json:"line,omitempty"`
 }
 
 // FindResult 标出达到扫描预算或跳过不可读文件的情况。
@@ -118,7 +120,25 @@ func scanFiles(ctx context.Context, target d.ReadTarget, files port.BrowserFiles
 					if index < 0 {
 						continue
 					}
-					found.Line = bytes.Count(data[:index], []byte("\n")) + 1
+					line := bytes.Count(data[:index], []byte("\n")) + 1
+					found.Line = line
+					for index >= 0 {
+						if len(found.Lines) == 32 {
+							found.LinesTruncated = true
+							break
+						}
+						found.Lines = append(found.Lines, line)
+						// 从下一行开始，跨行匹配也按起始行报告。
+						newline := bytes.IndexByte(data[index:], '\n')
+						if newline < 0 {
+							break
+						}
+						data = data[index+newline+1:]
+						index = bytes.Index(data, []byte(req.Text))
+						if index >= 0 {
+							line += 1 + bytes.Count(data[:index], []byte("\n"))
+						}
+					}
 				}
 				if len(result.Entries) == 100 {
 					result.Truncated = true

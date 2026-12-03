@@ -9,6 +9,7 @@ import (
 	"fkteams/internal/app/tools/ask"
 	"fkteams/internal/app/workspace"
 
+	"fkteams/internal/domain/event"
 	domain "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
 	rt "fkteams/internal/ports/runtime"
@@ -30,6 +31,14 @@ type dirInput struct {
 }
 type dirResult struct {
 	*domain.DirectoryPage
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+type statInput struct {
+	WorkspaceID string `json:"workspace_id" jsonschema:"required"`
+	Path        string `json:"path,omitempty" jsonschema:"description=相对路径，留空查询工作空间根"`
+}
+type statResult struct {
+	*domain.DirectoryEntry
 	ErrorMessage string `json:"error_message,omitempty"`
 }
 type fileInput struct {
@@ -135,8 +144,19 @@ func GetTools(agent, localRoot string, downloads *Downloads) ([]rt.Tool, error) 
 	}
 	definitions = append(definitions,
 		syncTool(agent),
+		rt.ToolDefinition{Name: event.ActionRemoteStat, Description: "查询工作空间内指定文件或目录的类型、字节数和修改时间。", Handler: func(ctx context.Context, req *statInput) (*statResult, error) {
+			c, _, err := appremote.DirectAccess(ctx, agent)
+			if err != nil || req == nil {
+				return &statResult{ErrorMessage: "需要已连接的工作空间"}, nil
+			}
+			entry, err := c.AgentStat(ctx, agent, req.WorkspaceID, req.Path)
+			if err != nil {
+				return &statResult{ErrorMessage: "无法查询目标属性，请核对路径、连接及访问权限"}, nil
+			}
+			return &statResult{DirectoryEntry: entry}, nil
+		}},
 		rt.ToolDefinition{Name: "remote_read_many", Description: "按路径批量读取同一工作空间内的 UTF-8 文件，每项独立报告版本或错误。", Handler: readMany},
-		rt.ToolDefinition{Name: "remote_find", Description: "浏览已连接工作空间的目录树，按文件名通配符和文本筛选，返回属性和首次匹配行号。达到扫描上限会标记截断。", Handler: find},
+		rt.ToolDefinition{Name: "remote_find", Description: "浏览已连接工作空间的目录树，按文件名通配符和文本筛选，返回属性和每文件最多 32 个匹配行号。达到扫描上限会标记截断。", Handler: find},
 		rt.ToolDefinition{Name: "remote_create_text", Description: "复用已连接的工作空间创建新文本；同名文件保持原样。", Handler: func(ctx context.Context, req *createTextInput) (*createTextResult, error) {
 			if req == nil {
 				return &createTextResult{ErrorMessage: "需要工作空间、路径和正文"}, nil

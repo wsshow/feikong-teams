@@ -137,6 +137,21 @@ func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, na
 	})
 }
 
+// AgentStat 在本次连接中查询工作空间根或精确相对路径的属性。
+func (c *Catalog) AgentStat(ctx context.Context, agent, id, name string) (*domain.DirectoryEntry, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c {
+		return nil, port.ErrDenied
+	}
+	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteStat, name == "" || validFileName(name), true, nil, func(ctx context.Context, t domain.ReadTarget, reader port.FileReader) (*domain.DirectoryEntry, error) {
+		files, ok := reader.(port.BrowserFiles)
+		if !ok {
+			return nil, ErrConnectFirst
+		}
+		return files.Stat(ctx, t, name)
+	})
+}
+
 // AgentHostInfo 查询本回合已连接工作空间的主机状态。
 func (c *Catalog) AgentHostInfo(ctx context.Context, agent, id, detail string) (*domain.HostInfo, error) {
 	catalog, chain, err := DirectAccess(ctx, agent)
@@ -321,7 +336,7 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	}
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, browser)
-	if err == nil && (action == event.ActionRemoteOutputRead || action == event.ActionRemoteExec || action == event.ActionRemoteServiceControl || action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
+	if err == nil && (action == event.ActionRemoteStat || action == event.ActionRemoteOutputRead || action == event.ActionRemoteExec || action == event.ActionRemoteServiceControl || action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
 		err = ErrConnectFirst
 	}
 	if err != nil {

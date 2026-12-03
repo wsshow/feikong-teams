@@ -584,6 +584,17 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if err := json.Unmarshal([]byte(call("remote_read", input)), &file); err != nil || file.Text != "next" || file.Version == "" {
 			t.Fatal("missing version")
 		}
+		if got := call("remote_stat", input); !strings.Contains(got, `"size":4`) || !strings.Contains(got, `"name":"another.txt"`) {
+			t.Fatal(got)
+		}
+		for _, name := range []string{"../escape", "outside/escaped", "/tmp", "missing-file"} {
+			if got := call("remote_stat", map[string]string{"workspace_id": "docs", "path": name}); !strings.Contains(got, "error_message") {
+				t.Fatalf("unexpected stat for %q: %s", name, got)
+			}
+		}
+		if got := chatTool(&other, "remote_stat", `{"workspace_id":"docs","path":"another.txt"}`); !strings.Contains(got, "error_message") {
+			t.Fatal("another browser inherited stat access")
+		}
 		input["expected_version"] = file.Version
 		input["content"] = "changed"
 		if got := call("remote_edit", input); !strings.Contains(got, `"saved":true`) {
@@ -598,6 +609,24 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal(got)
 		}
 		if got := call("remote_find", map[string]string{"workspace_id": "docs", "pattern": "*.txt", "text": "changed"}); !strings.Contains(got, `"path":"another.txt"`) || !strings.Contains(got, `"line":1`) {
+			t.Fatal(got)
+		}
+		if err := os.WriteFile(filepath.Join(root, "matches.txt"), []byte(strings.Repeat("match match\n", 34)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var matches struct {
+			Entries []struct {
+				Line           int
+				Lines          []int
+				LinesTruncated bool `json:"lines_truncated"`
+			}
+		}
+		got := call("remote_find", map[string]string{"workspace_id": "docs", "pattern": "matches.txt", "text": "match"})
+		if err := json.Unmarshal([]byte(got), &matches); err != nil || len(matches.Entries) != 1 {
+			t.Fatal(got)
+		}
+		hit := matches.Entries[0]
+		if hit.Line != 1 || len(hit.Lines) != 32 || hit.Lines[31] != 32 || !hit.LinesTruncated {
 			t.Fatal(got)
 		}
 		if got := call("remote_find", map[string]string{"workspace_id": "docs", "path": "../escape"}); !strings.Contains(got, "error_message") {
