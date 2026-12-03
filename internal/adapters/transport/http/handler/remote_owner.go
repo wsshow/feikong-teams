@@ -57,6 +57,7 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		OK(c, data)
 	})
+	routes.POST("/route-probe", rt.probeRoute)
 	routes.POST("/route-review", func(c *gin.Context) {
 		var input struct {
 			Nodes    []string `json:"nodes"`
@@ -178,4 +179,41 @@ func ownerResult(c *gin.Context, err error) {
 		return
 	}
 	OK(c, nil)
+}
+
+func (rt *Runtime) probeRoute(c *gin.Context) {
+	var input struct {
+		Prefix  []string `json:"prefix"`
+		Targets []string `json:"targets"`
+		Limit   *int     `json:"max_jumps"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || input.Limit == nil {
+		Fail(c, 400, "请输入跳板及目标")
+		return
+	}
+	if rt.ManualProbe == nil {
+		Fail(c, 503, "实连验证服务不可用")
+		return
+	}
+	release, ok := rt.beginTask()
+	if !ok {
+		Fail(c, 503, "服务正在关闭")
+		return
+	}
+	defer release()
+	ctx, cancel := rt.newTaskContext(c.Request.Context())
+	defer cancel()
+	result, err := rt.ManualProbe.Verify(ctx, input.Prefix, input.Targets, *input.Limit)
+	switch {
+	case errors.Is(err, appremote.ErrRouteInput):
+		Fail(c, 400, "请检查重复节点、跳数、主机指纹和登录身份")
+	case errors.Is(err, appremote.ErrReadCapacity):
+		Fail(c, 409, "已有实连验证正在进行")
+	case errors.Is(err, port.ErrDenied):
+		Fail(c, 409, "验证期间配置已变更")
+	case err != nil:
+		Fail(c, 503, "实连验证中断")
+	default:
+		OK(c, result)
+	}
 }

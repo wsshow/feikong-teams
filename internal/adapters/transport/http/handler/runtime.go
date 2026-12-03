@@ -4,6 +4,7 @@ import (
 	"context"
 	filequeue "fkteams/internal/adapters/storage/file/queue"
 	sharestore "fkteams/internal/adapters/storage/file/share"
+	appremote "fkteams/internal/app/remote"
 	domainmigration "fkteams/internal/domain/migration"
 	"fkteams/internal/ports/storage"
 	"fkteams/internal/runtime/log"
@@ -53,6 +54,7 @@ type RuntimeOptions struct {
 	WeixinLogin       *integration.LoginNotice
 	CopilotLogin      *integration.DeviceLogin
 	RemoteOwnerDigest [32]byte
+	ManualProbe       *appremote.ManualProbe
 	MigrationStatus   domainmigration.Status
 	execution.Dependencies
 	QueueStore     storage.QueueStore

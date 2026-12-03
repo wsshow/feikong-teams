@@ -16,5 +16,6 @@ const (
 	ActionRemoteCreateCredential = "remote_create_credential"
 	ActionRemoteRotateCredential = "remote_rotate_credential"
 	ActionRemoteRevokeCredential = "remote_revoke_credential"
+	ActionRemoteProbeRoute       = "remote_probe_route"
 	ActionRemoteBindProfile      = "remote_bind_profile"
 )

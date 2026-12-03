@@ -54,6 +54,7 @@ func (c *Catalog) SetReadProfile(ctx context.Context, host string, p domain.Read
 	if err := c.store.SetReadProfile(ctx, host, p); err != nil {
 		return err
 	}
+	c.invalidateProbe(host, "")
 	for r := range c.active {
 		if r.host == host {
 			r.cancel(port.ErrDenied)

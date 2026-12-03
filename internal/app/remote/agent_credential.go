@@ -45,6 +45,7 @@ func (c *Catalog) RevokeAgentCredential(ctx context.Context, id string, version 
 }
 
 func (c *Catalog) cancelCredentialReads(id string) {
+	c.invalidateProbe("", id)
 	for r := range c.active {
 		if r.credential == id {
 			r.cancel(port.ErrDenied)

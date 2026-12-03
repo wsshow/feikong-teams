@@ -85,6 +85,10 @@ test("owner uses the credential picker, registers a host and locks the inventory
           expect(JSON.parse(String(init.body)).version).toBe(2);
           Object.assign(credentials[0], {version:3, revoked:true});
         }
+        if (path.endsWith("/route-probe")) {
+          expect(JSON.parse(String(init.body))).toEqual({prefix:[],targets:["build"],max_jumps:3});
+          data={prefix:[],targets:[{id:"build",status:"verified"}]};
+        }
         if (path.endsWith("/route-review")) {
           expect(JSON.parse(String(init.body))).toEqual({nodes:["build","build"],max_jumps:3});
           data={valid:false,over_limit:false,steps:[{id:"build",issues:[]},{id:"build",issues:["repeated_node"]}]};
@@ -133,11 +137,14 @@ test("owner uses the credential picker, registers a host and locks the inventory
     expect(container.textContent).toContain("已撤销");
     await press("路线检查");
     await press("在目标前添加跳板");
-    for (const input of container.querySelectorAll<HTMLSelectElement>("select")) {
+    for (const input of container.querySelectorAll<HTMLSelectElement>("select[required]")) {
       await act(async()=>{input.value="build";input.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
     }
     await press("检查路线配置");
     expect(container.textContent).toContain("节点或登记地址重复");
+    await press("移除");
+    await press("实连验证");
+    expect(container.textContent).toContain("指纹和登录均已验证");
     await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent==="锁定管理")!.click());
     expect(container.textContent).not.toContain("localhost:22");
     expect(container.querySelector("input[type=file]")).not.toBeNull();

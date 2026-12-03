@@ -44,7 +44,7 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 在 **远程资源 → 实例管理 → 路线检查** 中按顺序选择跳板和目标，提交本次允许的中间跳板数。CLI 的同一入口是 `fkteams remote route-review 2 jump-a,jump-b,target`。检查使用同一个数据库快照，逐项报告缺失的节点、重复节点或相同登记端点、主机指纹缺失、身份缺失或凭证已撤销。目标不计入中间跳板数。端点比较支持大小写、域名尾点和 IP 地址规范化。
 
-此操作只审阅候选配置，不保存路线、不拨号。服务器是否可达、SSH Agent 中是否已加载对应身份、跳板是否允许转发，均需实际连接测试。
+单击 **检查路线配置** 可以预检目录。单击 **实连验证** 会通过各节点已登记的主机指纹和登录身份逐跳建立 SSH 连接。选取第二个目标后，两个目标共用本次请求已认证的跳板。页面分别显示各跳板和目标的结果，返回前再次检查连接；上游断开会使已经通过的下游结果失效。每次验证结束即释放连接。
 
 ## 查询操作审计
 
@@ -76,5 +76,6 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 | 在途操作及应用关闭 | 已验证撤权后丢弃返回数据，以及 HTTP 停止时取消并排空读取和审计 | [HTTP 测试](../internal/adapters/transport/http/handler/remote_test.go) |
 | 平台覆盖 | 远程读取相关 Go 包已对 Linux、macOS、Windows 的 AMD64 与 ARM64 交叉编译。真实协议测试运行在开发机上的临时 SSH/SFTP 服务 | 尚无六平台真实登录验收、第三方 SSH 服务兼容矩阵或吞吐数据 |
 | SSH Agent 凭证引用 | 已实现 Web 与 CLI 登记、绑定、轮换和撤销，保留 v6 直连配置 | 真实 SSH/SFTP 认证、共享身份在途读取、过期版本、重启与迁移测试 |
-| 第一期其余验收 | 三跳实连、两目标共享前缀、上游失效、完整凭证库及多认证方式仍待实现或验证 | 第一期整体验收仍开放 |
+| 管理员手动实连 | 两台跳板、两个目标分别完成认证，跳板各接受一次连接。断开第二台跳板时已连接目标失效；替换跳板指纹会阻止后续登录 | [隔离 SSH 服务实测](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
+| 第一期其余验收 | 部署现场的网络、主机指纹、认证与故障处置仍需确认 | 第一期整体验收仍开放 |
 | 后续阶段 | 持久远程执行、可恢复传输、同步、PTY、管理型运维、隧道与外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |

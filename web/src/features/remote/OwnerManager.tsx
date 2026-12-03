@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RouteReview, type ReviewResult } from "./RouteReview";
+import { RouteReview, type ReviewResult, type ProbeResult } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
 interface Subject { kind: string; id: string }
@@ -162,7 +162,13 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
           {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</div>
         </details>)}
       </>}
-      {section === "路线检查" && <RouteReview hosts={inventory.hosts} review={async (nodes,maxJumps) => {
+      {section === "路线检查" && <RouteReview hosts={inventory.hosts} probe={async (prefix,targets,maxJumps) => {
+        let result: ProbeResult | undefined;
+        const ok = await run(async signal => {
+          result = await call<ProbeResult>(owner,signal,"route-probe","POST",{prefix,targets,max_jumps:maxJumps});
+        });
+        return ok ? result : undefined;
+      }} review={async (nodes,maxJumps) => {
         let result: ReviewResult | undefined;
         const ok = await run(async signal => {
           result = await call<ReviewResult>(owner,signal,"route-review","POST",{nodes,max_jumps:maxJumps});

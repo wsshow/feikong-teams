@@ -21,6 +21,7 @@ type Catalog struct {
 	store  port.Catalog
 	reader port.FileReader
 	mu     sync.Mutex
+	probe  *activeProbe
 	active map[*fileRead]struct{}
 }
 
@@ -70,7 +71,13 @@ func (c *Catalog) Hosts(ctx context.Context) ([]domain.Host, error) { return c.s
 
 // DeleteHost 删除未被工作空间引用的主机。
 func (c *Catalog) DeleteHost(ctx context.Context, id string) error {
-	return c.store.DeleteHost(ctx, id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.store.DeleteHost(ctx, id); err != nil {
+		return err
+	}
+	c.invalidateProbe(id, "")
+	return nil
 }
 
 // CreateWorkspace 将新工作空间绑定到规范的远端绝对路径。

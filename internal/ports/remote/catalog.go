@@ -60,3 +60,8 @@ func AdminAuditActor(ctx context.Context) remote.Principal {
 	}
 	return remote.LocalAdmin()
 }
+
+// HandshakeProbe 仅验证已登记路线的身份认证，连接在请求结束时释放。
+type HandshakeProbe interface {
+	Check(context.Context, []remote.RouteNodeFacts, int) remote.ProbeResult
+}

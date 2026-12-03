@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fkteams/internal/adapters/model/providers/copilot"
+	sshtool "fkteams/internal/adapters/tools/builtin/ssh"
 	channel "fkteams/internal/adapters/transport/channel"
 	httpserver "fkteams/internal/adapters/transport/http"
 	"fkteams/internal/adapters/transport/http/handler"
@@ -11,6 +12,7 @@ import (
 	"fkteams/internal/app/config"
 	"fkteams/internal/app/integration"
 	"fkteams/internal/app/lifecycle"
+	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/app/version"
 	bootstrapchannels "fkteams/internal/bootstrap/channels"
 	bootstrapskills "fkteams/internal/bootstrap/skills"
@@ -64,6 +66,7 @@ func (d *ExecutionDependencies) RunServer(ctx context.Context, mode httpserver.M
 	runtime := handler.NewRuntime(handler.RuntimeOptions{
 		CopilotLogin: copilot.NewDeviceLogin(d.ExecutionGate), WeixinLogin: weixinLogin,
 		RemoteOwnerDigest: ownerDigest,
+		ManualProbe:       appremote.NewManualProbe(d.RemoteCatalog, sshtool.ManualProbe{}),
 		MigrationStatus:   d.MigrationStatus,
 		ExecutionGate:     d.ExecutionGate,
 		Dependencies:      d.Dependencies,
