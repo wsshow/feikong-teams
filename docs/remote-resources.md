@@ -45,3 +45,15 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 本机管理员可用 `fkteams remote issue-read-key laptop user alice 24h` 签发限时只读凭据，并将输出安全交付给该用户。client 类型可用于独立的 API 客户端。数据库只保存随机凭据的 SHA-256 摘要、身份和到期时间。签发凭据后仍需对相应主体执行 grant-read。凭据可通过 `fkteams remote revoke-read-key laptop` 注销。
 
 通过 HTTPS 的 Authorization Bearer 请求头使用凭据，只能访问远程工作空间列表和单文件下载两个 GET 接口。每个用户按各自授权获取结果。这类凭据不能访问通用应用设置、对话和授权管理接口。它独立于 Web 管理员登录，不会为浏览器建立应用登录会话。对外部署时仍需启用现有 Web 登录以保护应用的其他入口。
+
+## 实施与验收范围
+
+| 场景 | 当前结果 | 验证依据 |
+| --- | --- | --- |
+| 主机、工作空间、读取权限、审计 | 已实现。CLI 可管理；Web 可查询和维护读取授权 | SQLite 升级、回滚、重启、删除重建、管理权与读权分离测试 |
+| 两个用户访问不同工作空间 | 通过独立只读凭据验证 HTTP 列表隔离，单独注销一个凭据后另一个仍有效。Web 应用交互登录沿用现有实例账号 | [路由测试](../internal/adapters/transport/http/router/remote_test.go) |
+| Web 下载与直接选中的 Agent 读取 | 已实现单目标直连、固定指纹、有界读取和应用层撤权。Agent 工具按用户与 Agent 取交集 | [本地真实 SSH/SFTP 协议及工具调用测试](../internal/adapters/tools/builtin/ssh/workspace_reader_test.go)、[撤权和持久化测试](../internal/adapters/storage/sqlite/remote_test.go) |
+| 在途操作及应用关闭 | 已验证撤权后丢弃返回数据，以及 HTTP 停止时取消并排空读取和审计 | [HTTP 测试](../internal/adapters/transport/http/handler/remote_test.go) |
+| 平台覆盖 | 远程读取相关 Go 包已对 Linux、macOS、Windows 的 AMD64 与 ARM64 交叉编译。真实协议测试运行在开发机上的临时 SSH/SFTP 服务 | 尚无六平台真实登录验收、第三方 SSH 服务兼容矩阵或吞吐数据 |
+| 第一期其余验收 | 三跳实连、两目标共享前缀、上游失效、完整凭证库及多认证方式仍待实现或验证 | 第一期整体验收仍开放 |
+| 后续阶段 | 持久远程执行、可恢复传输、同步、PTY、管理型运维、隧道与外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |
