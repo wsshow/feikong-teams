@@ -52,6 +52,8 @@ var toolPolicies = map[string]ToolPolicy{
 	"remote_task_get":        readOnlyPolicy("", false),
 	"remote_task_output":     readOnlyPolicy("", false),
 	"remote_task_cancel":     destructivePolicy("", false),
+	"remote_exec":            readOnlyPolicy("", false),
+	"remote_service_control": destructivePolicy(approval.StoreCommand, false),
 	"remote_hosts":           readOnlyPolicy("", false),
 	"remote_capabilities":    readOnlyPolicy("", false),
 	"remote_info_many":       readOnlyPolicy("", false),
@@ -70,10 +72,6 @@ var toolPolicies = map[string]ToolPolicy{
 	"remote_create_text":     destructivePolicy(approval.StoreFile, false),
 	"remote_list_dir":        readOnlyPolicy("", false),
 	"remote_read":            readOnlyPolicy("", false),
-	"ssh_list_dir":           readOnlyPolicy("", false),
-	"ssh_download":           destructivePolicy("", false),
-	"ssh_execute":            destructivePolicy("", false),
-	"ssh_upload":             destructivePolicy("", false),
 
 	// Bun 脚本
 	"bun_init_env":        destructivePolicy("", false),

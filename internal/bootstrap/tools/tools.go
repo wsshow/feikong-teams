@@ -16,7 +16,6 @@ import (
 	buntool "fkteams/internal/adapters/tools/builtin/script/bun"
 	uvtool "fkteams/internal/adapters/tools/builtin/script/uv"
 	searchtool "fkteams/internal/adapters/tools/builtin/search"
-	sshtool "fkteams/internal/adapters/tools/builtin/ssh"
 	todotool "fkteams/internal/adapters/tools/builtin/todo"
 	javascripttool "fkteams/internal/adapters/tools/javascript"
 	mcpadapter "fkteams/internal/adapters/tools/mcp"
@@ -80,7 +79,7 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 	taskService := apptask.NewService(taskstore.NewStore(documents, filepath.Join(appdata.Dir(), "assistant", "tasks.json")))
 	downloads := remotefiles.NewDownloads(documents, filepath.Join(appdata.Dir(), "remote-downloads"))
 	registrations := []apptools.ToolGroupRegistration{
-		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "所有智能体共用远程工作空间连接，查询主机、浏览文件和编辑文本。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_info", "remote_read", "remote_list_dir", "remote_create_text", "remote_edit", "remote_info_many", "remote_read_many", "remote_find", "remote_upload", "remote_download", "remote_task_list", "remote_task_get", "remote_task_output", "remote_task_cancel", "remote_hosts", "remote_capabilities", "remote_sync", "remote_task_submit", "remote_download_start", "remote_transfer_status", "remote_transfer_pause", "remote_transfer_resume", "remote_transfer_cancel"}},
+		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "复用远程连接执行诊断命令、管理服务、查询主机及读写文件。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_info", "remote_read", "remote_list_dir", "remote_create_text", "remote_edit", "remote_info_many", "remote_read_many", "remote_find", "remote_upload", "remote_download", "remote_task_list", "remote_task_get", "remote_task_output", "remote_task_cancel", "remote_hosts", "remote_capabilities", "remote_sync", "remote_task_submit", "remote_download_start", "remote_transfer_status", "remote_transfer_pause", "remote_transfer_resume", "remote_transfer_cancel", "remote_exec", "remote_service_control"}},
 			Factory: func(ctx apptools.ToolResolveContext) ([]runtimeport.Tool, error) {
 				return remotefiles.GetTools(ctx.AgentID, ctx.WorkspaceDir, downloads)
 			}},
@@ -289,45 +288,6 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 					return nil, fmt.Errorf("初始化Git工具失败: %w", err)
 				}
 				return gitTools.GetTools()
-			},
-		},
-		{
-			Info: apptools.ToolGroupInfo{
-				Name:          "ssh",
-				DisplayName:   "SSH（兼容旧配置）",
-				Description:   "默认使用「远程」页连接。已有专属 SSH 配置继续使用原命令及传输工具。",
-				Category:      "运维",
-				Builtin:       true,
-				IncludedTools: []string{"ssh_execute", "ssh_upload", "ssh_download", "ssh_list_dir"},
-			},
-			Factory: func(ctx apptools.ToolResolveContext) ([]runtimeport.Tool, error) {
-				sshCfg := ctx.SSH
-				if sshCfg == nil {
-					return nil, fmt.Errorf("SSH 连接信息未配置，请在当前智能体的 ssh 配置中设置 host, username, password")
-				}
-				host := sshCfg.Host
-				username := sshCfg.Username
-				password := sshCfg.Password
-				if host == "" || username == "" || password == "" {
-					return nil, fmt.Errorf("SSH 连接信息未配置，请在当前智能体的 ssh 配置中设置 host, username, password")
-				}
-				sshTools, err := sshtool.NewSSHTools(
-					host,
-					username,
-					password,
-					sshtool.WithKnownHostsFile(sshCfg.KnownHostsFile),
-					sshtool.WithWorkDir(ctx.WorkspaceDir),
-				)
-				if err != nil {
-					return nil, fmt.Errorf("初始化 SSH 工具失败: %w", err)
-				}
-				if ctx.Cleaner != nil {
-					ctx.Cleaner.Add(func() error {
-						sshTools.Close()
-						return nil
-					})
-				}
-				return sshTools.GetTools()
 			},
 		},
 		{

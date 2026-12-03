@@ -21,7 +21,7 @@ func NewAgent(ctx context.Context, subAgents []runtimeport.Agent) (runtimeport.A
 	if err != nil {
 		return nil, err
 	}
-	for _, toolName := range tools.EffectiveGroupNames(ctx, *deepCfg.ExtraTools) {
+	for _, toolName := range tools.EffectiveGroupNames(*deepCfg.ExtraTools) {
 		baseTools, err := tools.GetToolsByName(ctx, toolName)
 		if err != nil {
 			return nil, fmt.Errorf("init tool %s: %w", toolName, err)

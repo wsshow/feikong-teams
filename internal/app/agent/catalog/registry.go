@@ -16,7 +16,6 @@ import (
 	domainsession "fkteams/internal/domain/session"
 	runtimeport "fkteams/internal/ports/runtime"
 	"fmt"
-	"maps"
 	"sync"
 )
 
@@ -414,12 +413,6 @@ func applyAgentConfig(def *common.Definition, cfg config.AgentConfig) {
 }
 
 func buildConfiguredDefinition(ctx context.Context, cfg *config.Config, def common.Definition, agentCfg config.AgentConfig) (runtimeport.Agent, error) {
-	if agentCfg.SSH != nil {
-		applySSHConfigToDefinition(&def, agentCfg.SSH)
-		ctx = apptools.WithResolveContextPatch(ctx, apptools.ToolResolveContext{
-			SSH: agentCfg.SSH,
-		})
-	}
 	if agentCfg.ModelID != "" {
 		modelCfg := cfg.ResolveModel(agentCfg.ModelID)
 		if modelCfg == nil {
@@ -434,21 +427,10 @@ func buildConfiguredDefinition(ctx context.Context, cfg *config.Config, def comm
 	return common.BuildAgent(ctx, def)
 }
 
-func applySSHConfigToDefinition(def *common.Definition, ssh *config.AgentSSH) {
-	if def == nil || ssh == nil {
-		return
-	}
-	// Definition 按值复用时，配置覆盖不能改写原声明持有的变量表。
-	def.TemplateVars = maps.Clone(def.TemplateVars)
-	if def.TemplateVars == nil {
-		def.TemplateVars = make(map[string]any)
-	}
-	def.TemplateVars["ssh_host"] = ssh.Host
-	def.TemplateVars["ssh_username"] = ssh.Username
-}
-
 func cloneAgentConfig(item config.AgentConfig) config.AgentConfig {
-	item.Tools = append([]string(nil), item.Tools...)
+	if item.Tools != nil {
+		item.Tools = apptools.EffectiveGroupNames(item.Tools)
+	}
 	if item.SSH != nil {
 		ssh := *item.SSH
 		item.SSH = &ssh

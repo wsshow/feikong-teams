@@ -304,7 +304,11 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 		}
 		auditCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer done()
-		record := domain.AuditEntry{Action: action, Resource: id, Actors: chain, Outcome: readOutcome(err)}
+		outcome := readOutcome(err)
+		if result, ok := any(data).(*domain.CommandResult); ok && result != nil && err == nil {
+			outcome = fmt.Sprintf("exit_%d", result.ExitCode)
+		}
+		record := domain.AuditEntry{Action: action, Resource: id, Actors: chain, Outcome: outcome}
 		if auditErr := c.store.RecordAudit(auditCtx, record); auditErr != nil {
 			data, err = zero, errors.Join(err, fmt.Errorf("persist remote read audit: %w", auditErr))
 		}
@@ -317,7 +321,7 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	}
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, browser)
-	if err == nil && (action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
+	if err == nil && (action == event.ActionRemoteExec || action == event.ActionRemoteServiceControl || action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
 		err = ErrConnectFirst
 	}
 	if err != nil {

@@ -21,6 +21,7 @@ import (
 	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/app/tools/ask"
 	"fkteams/internal/app/tools/remotefiles"
+	"fkteams/internal/domain/event"
 	"fkteams/internal/domain/message"
 	domain "fkteams/internal/domain/remote"
 	domainsession "fkteams/internal/domain/session"
@@ -334,8 +335,25 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	results := make(chan string, 1)
 	var allow atomic.Bool
 	prompts := make(chan string, 1)
+	var disconnectOnConfirm atomic.Bool
 	answer := func(_ context.Context, req ask.RuntimeRequest) (*ask.AskResponse, error) {
 		option := req.Info.Options[1]
+		if disconnectOnConfirm.Swap(false) {
+			request, err := http.NewRequest("POST", w.url+"/api/fkteams/remote/admin/hosts/second/disconnect", strings.NewReader("null"))
+			if err != nil {
+				return nil, err
+			}
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("X-Fkteams-Probe-Session", w.session)
+			response, err := w.client.Do(request)
+			if err != nil {
+				return nil, err
+			}
+			response.Body.Close()
+			if response.StatusCode != 200 {
+				return nil, errors.New("fixture disconnect failed")
+			}
+		}
 		prompts <- option
 		if !allow.Load() {
 			option = req.Info.Options[0]
@@ -704,6 +722,54 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if got := chatTool(w, "remote_info", `{"workspace_id":"docs","detail":"arbitrary"}`); !strings.Contains(got, "error_message") {
 			t.Fatal("accepted unknown detail")
 		}
+		const execArgs = `{"workspace_ids":["docs","second-docs"],"commands":["uptime","uname -srm"]}`
+		if got := chatTool(w, "remote_exec", execArgs); strings.Count(got, "fixture system") != 2 || strings.Count(got, `"exit_code":0`) != 4 {
+			t.Fatal(got)
+		}
+		if got := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["date -u"]}`); !strings.Contains(got, `"exit_code":7`) || !strings.Contains(got, `"truncated":true`) || strings.Contains(got, strings.Repeat("x", 8193)) {
+			t.Fatal("exit status or output limit lost")
+		}
+		if got := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["uptime","uptime; whoami"]}`); !strings.Contains(got, "error_message") || strings.Contains(got, "up 2 days") {
+			t.Fatal("invalid batch partially executed")
+		}
+		const serviceArgs = `{"workspace_id":"docs","action":"reload","unit":"web.service"}`
+		if got := chatTool(&other, "remote_service_control", serviceArgs); !strings.Contains(got, "error_message") {
+			t.Fatal("foreign session controlled service")
+		}
+		if got := chatTool(w, "remote_service_control", `{"workspace_id":"docs","action":"reload","unit":"*.service"}`); !strings.Contains(got, "error_message") {
+			t.Fatal("wildcard accepted")
+		}
+		allow.Store(false)
+		if got := chatTool(w, "remote_service_control", serviceArgs); !strings.Contains(got, "未确认") {
+			t.Fatal(got)
+		}
+		select {
+		case <-prompts:
+		default:
+			t.Fatal("missing confirmation")
+		}
+		allow.Store(true)
+		if got := runTool(w, "remote", "remote_service_control", serviceArgs); !strings.Contains(got, "fixture reload") {
+			t.Fatal(got)
+		}
+		select {
+		case <-prompts:
+		default:
+			t.Fatal("missing confirmation")
+		}
+		audited, err := w.db.AuditBefore(context.Background(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent := 0
+		for _, entry := range audited {
+			if entry.Action == event.ActionRemoteServiceDispatch && entry.Resource == "docs/reload/web.service" {
+				sent++
+			}
+		}
+		if sent != 1 {
+			t.Fatalf("expected one confirmed dispatch, found %d", sent)
+		}
 		syncArgs := map[string]any{"source_workspace": "docs", "source_path": "another.txt", "target_workspace": "second-docs", "target_path": "copy.txt"}
 		syncFile := func() string {
 			t.Helper()
@@ -742,8 +808,19 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if output := chatTool(&other, "remote_info", `{"workspace_id":"docs"}`); !strings.Contains(output, "error_message") {
 			t.Fatal("another browser obtained host status")
 		}
-		w.request(t, "POST", "remote/admin/hosts/second/disconnect", nil, 200)
+		disconnectOnConfirm.Store(true)
+		if got := chatTool(w, "remote_service_control", strings.Replace(serviceArgs, "docs", "second-docs", 1)); !strings.Contains(got, "error_message") || strings.Contains(got, "fixture reload") {
+			t.Fatal("disconnected lease dispatched", got)
+		}
+		select {
+		case <-prompts:
+		default:
+			t.Fatal("missing confirmation before disconnect")
+		}
 		batch(true)
+		if got := chatTool(w, "remote_exec", execArgs); strings.Count(got, `"exit_code":0`) != 2 || strings.Count(got, "error_message") != 2 {
+			t.Fatal(got)
+		}
 		if output := chatTool(w, "remote_info", `{"workspace_id":"second-docs"}`); !strings.Contains(output, "error_message") {
 			t.Fatal("disconnected host returned status")
 		}

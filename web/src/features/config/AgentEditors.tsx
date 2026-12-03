@@ -609,8 +609,7 @@ function AgentCatalogEditor({
   enabledReadOnly?: boolean;
   onChange: (value: AgentConfig) => void;
 }) {
-  const usesSSH = (agent.tools || []).includes("ssh");
-  const ssh = agent.ssh || {};
+  const groups = [...new Set((agent.tools || []).map((name) => name === "ssh" ? "remote" : name))];
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -640,27 +639,11 @@ function AgentCatalogEditor({
         onChange={(value) => onChange({ ...agent, description: value })}
       />
       <ToolSelectField
-        tools={agent.tools || []}
+        tools={groups}
         options={toolOptions}
         disabled={readOnly}
-        onChange={(tools) => onChange({ ...agent, tools, ssh: tools.includes("ssh") ? agent.ssh : undefined })}
+        onChange={(tools) => onChange({ ...agent, tools })}
       />
-      {usesSSH ? (
-        <details open={Boolean(agent.ssh?.host) || undefined}><summary className="cursor-pointer">专属 SSH 配置（默认复用远程页面连接）</summary>
-        <div className="grid gap-3 rounded-xl border border-border/75 bg-background/45 p-3 md:grid-cols-3">
-          <TextField label="SSH 主机" value={ssh.host} placeholder="ip:port" disabled={readOnly} onChange={(value) => onChange({ ...agent, ssh: { ...(agent.ssh || {}), host: value } })} />
-          <TextField label="主机密钥文件（服务端路径）" value={ssh.known_hosts_file} disabled={readOnly} onChange={(known_hosts_file) => onChange({ ...agent, ssh: { ...ssh, known_hosts_file } })} />
-          <TextField label="SSH 用户名" value={ssh.username} disabled={readOnly} onChange={(value) => onChange({ ...agent, ssh: { ...(agent.ssh || {}), username: value } })} />
-          <TextField
-            label="SSH 密码"
-            type="password"
-            value={ssh.password}
-            disabled={readOnly}
-            onChange={(value) => onChange({ ...agent, ssh: { ...(agent.ssh || {}), password: value } })}
-          />
-        </div>
-        </details>
-      ) : null}
       <Field
         label="系统提示词"
         action={readOnly ? undefined : (

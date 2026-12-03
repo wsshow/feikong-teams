@@ -129,7 +129,7 @@ func (s Server) Validate() error {
 
 // ==================== 智能体 ====================
 
-// AgentSSH 描述智能体专属 SSH 连接信息。
+// AgentSSH 保留旧配置的读写兼容性。远程工具不使用这些凭据。
 type AgentSSH struct {
 	Host           string `toml:"host" json:"host"`
 	Username       string `toml:"username" json:"username"`

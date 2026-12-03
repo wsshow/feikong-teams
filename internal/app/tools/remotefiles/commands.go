@@ -1,0 +1,120 @@
+package remotefiles
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	appremote "fkteams/internal/app/remote"
+	"fkteams/internal/app/tools/ask"
+	"fkteams/internal/domain/event"
+	domain "fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
+	rt "fkteams/internal/ports/runtime"
+	"golang.org/x/sync/errgroup"
+)
+
+type execInput struct {
+	WorkspaceIDs []string `json:"workspace_ids" jsonschema:"description=一个或多个已连接的工作空间 ID,required"`
+	Commands     []string `json:"commands" jsonschema:"description=按执行顺序列出的完整诊断命令,required"`
+}
+type commandEntry struct {
+	WorkspaceID string `json:"workspace_id"`
+	Command     string `json:"command"`
+	*domain.CommandResult
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+type execResult struct {
+	Results      []commandEntry `json:"results,omitempty"`
+	ErrorMessage string         `json:"error_message,omitempty"`
+}
+type serviceInput struct {
+	WorkspaceID string `json:"workspace_id" jsonschema:"required"`
+	Unit        string `json:"unit" jsonschema:"description=一个精确的 .service 单元名称,required"`
+	Action      string `json:"action" jsonschema:"enum=reload,enum=try-restart,required"`
+}
+
+func commandTools(agent string) []rt.ToolDefinition {
+	commands := strings.Join(domain.DiagnosticCommands(), "、")
+	run := func(ctx context.Context, req *execInput) (*execResult, error) {
+		if req == nil || len(req.WorkspaceIDs) == 0 || len(req.WorkspaceIDs) > 16 || len(req.Commands) == 0 || len(req.Commands) > 16/len(req.WorkspaceIDs) {
+			return &execResult{ErrorMessage: "请指定工作空间和诊断命令，每次最多执行 16 项"}, nil
+		}
+		seen := make(map[string]bool)
+		for _, id := range req.WorkspaceIDs {
+			if id == "" || seen[id] {
+				return &execResult{ErrorMessage: "工作空间 ID 为空或重复"}, nil
+			}
+			seen[id] = true
+		}
+		for _, cmd := range req.Commands {
+			if _, ok := domain.DiagnosticCommand(cmd); !ok {
+				return &execResult{ErrorMessage: "支持的完整诊断命令为 " + commands}, nil
+			}
+		}
+		c, _, err := appremote.DirectAccess(ctx, agent)
+		if err != nil {
+			return &execResult{ErrorMessage: "需要当前用户的远程连接"}, nil
+		}
+		result := &execResult{Results: make([]commandEntry, len(req.Commands)*len(req.WorkspaceIDs))}
+		var group errgroup.Group
+		group.SetLimit(4)
+		for i, id := range req.WorkspaceIDs {
+			group.Go(func() error {
+				for j, cmd := range req.Commands {
+					entry := commandEntry{WorkspaceID: id, Command: cmd}
+					output, err := c.AgentDiagnostic(ctx, agent, id, cmd)
+					if err != nil {
+						entry.ErrorMessage = commandError(err)
+					} else {
+						entry.CommandResult = output
+					}
+					result.Results[i*len(req.Commands)+j] = entry
+				}
+				return nil
+			})
+		}
+		return result, group.Wait()
+	}
+	control := func(ctx context.Context, req *serviceInput) (*commandEntry, error) {
+		c, _, err := appremote.DirectAccess(ctx, agent)
+		if err != nil || req == nil {
+			return &commandEntry{ErrorMessage: "需要当前网页登录和已连接的工作空间"}, nil
+		}
+		cmd, ok := domain.ServiceCommand(req.Action, req.Unit)
+		if !ok {
+			return &commandEntry{ErrorMessage: "请选择 reload 或 try-restart，并指定单个 .service 名称"}, nil
+		}
+		result := &commandEntry{WorkspaceID: req.WorkspaceID, Command: cmd.Line()}
+		result.CommandResult, err = c.AgentServiceControl(ctx, agent, req.WorkspaceID, req.Action, req.Unit, func(ctx context.Context, host domain.Host) bool {
+			return ask.ConfirmOnce(ctx, fmt.Sprintf("在服务器 %q（%s）、工作空间 %q 执行 %q？", host.ID, host.Address, req.WorkspaceID, cmd.Line()), "执行服务操作")
+		})
+		if err != nil {
+			result.ErrorMessage = commandError(err)
+			if errors.Is(err, appremote.ErrServiceUnconfirmed) {
+				result.ErrorMessage = "服务操作已尝试派发，结果未确认。请先查询服务状态，再决定是否重试"
+			}
+		}
+		return result, nil
+	}
+	return []rt.ToolDefinition{
+		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。可指定多台主机，每台按顺序执行。", Handler: run},
+		{Name: event.ActionRemoteServiceControl, Description: "经当前用户确认，在一台已连接服务器上重载或条件重启一个 systemd 服务。try-restart 只重启已运行的服务。", Handler: control},
+	}
+}
+
+func commandError(err error) string {
+	switch {
+	case errors.Is(err, port.ErrDenied):
+		return "此操作未获授权或未确认"
+	case errors.Is(err, appremote.ErrConnectFirst):
+		return "请连接指定工作空间后发起新的请求"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "远程命令超时"
+	case errors.Is(err, context.Canceled):
+		return "远程命令已中断"
+	default:
+		return "未能取得远程执行结果，请检查连接和服务器是否支持 SSH exec"
+	}
+}

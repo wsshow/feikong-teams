@@ -19,12 +19,8 @@ type ToolResolveContext struct {
 	RuntimeDir    string
 	Cleaner       *resources.Cleaner
 	Config        *config.Config
-	SSH           *SSHConfig
 	HistoryReader storageport.SessionMessageReader
 }
-
-// SSHConfig 复用智能体连接配置。
-type SSHConfig = config.AgentSSH
 
 type resolveContextPatchKey struct{}
 
@@ -136,21 +132,19 @@ func (r *ToolGroupRegistry) Register(reg ToolGroupRegistration) error {
 	return nil
 }
 
-func (c ToolResolveContext) groupName(name string) string {
-	if name == "ssh" && (c.SSH == nil || *c.SSH == (SSHConfig{})) {
+func groupName(name string) string {
+	if name == "ssh" {
 		return "remote"
 	}
 	return name
 }
 
-// EffectiveGroupNames 合并指向同一共享连接工具组的声明，并保留显式配置的旧 SSH 工具。
-func EffectiveGroupNames(ctx context.Context, names []string) []string {
-	registry, _ := RegistryFromContext(ctx)
-	resolve := registry.ResolveContextFor(ctx, nil)
+// EffectiveGroupNames 合并指向同一共享连接工具组的声明。
+func EffectiveGroupNames(names []string) []string {
 	seen := make(map[string]bool, len(names))
 	result := make([]string, 0, len(names))
 	for _, name := range names {
-		name = resolve.groupName(name)
+		name = groupName(name)
 		if name != "" && !seen[name] {
 			result = append(result, name)
 			seen[name] = true
@@ -165,7 +159,7 @@ func (r *ToolGroupRegistry) Resolve(ctx context.Context, name string, cleaner *r
 	}
 	resolveCtx := r.ResolveContextFor(ctx, cleaner)
 	r.mu.RLock()
-	entry, ok := r.groups[resolveCtx.groupName(name)]
+	entry, ok := r.groups[groupName(name)]
 	r.mu.RUnlock()
 	if !ok {
 		return nil, false, nil
@@ -218,9 +212,6 @@ func mergeResolveContext(base, patch ToolResolveContext) ToolResolveContext {
 	}
 	if patch.Config != nil {
 		base.Config = patch.Config
-	}
-	if patch.SSH != nil {
-		base.SSH = patch.SSH
 	}
 	if patch.HistoryReader != nil {
 		base.HistoryReader = patch.HistoryReader

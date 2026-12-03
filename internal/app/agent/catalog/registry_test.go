@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"testing"
 
-	"fkteams/internal/app/agent/catalog/common"
 	"fkteams/internal/app/config"
 	runtimeport "fkteams/internal/ports/runtime"
 )
@@ -202,18 +201,16 @@ func (a fakeAgent) Name() string { return a.name }
 
 func (a fakeAgent) Description() string { return a.name + " description" }
 
-func TestConfiguredDefinitionsDoNotShareSSHOverrides(t *testing.T) {
-	original := common.Definition{TemplateVars: map[string]any{"ssh_host": "default", "custom": "kept"}}
-	first, second := original, original
-	applySSHConfigToDefinition(&first, &config.AgentSSH{Host: "first.example", Username: "first"})
-	applySSHConfigToDefinition(&second, &config.AgentSSH{Host: "second.example", Username: "second"})
-	if original.TemplateVars["ssh_host"] != "default" || len(original.TemplateVars) != 2 {
-		t.Fatalf("original variables changed: %v", original.TemplateVars)
+func TestLegacySSHAgentUsesSharedToolGroup(t *testing.T) {
+	legacy := config.AgentConfig{ID: "old", Tools: []string{"ssh", "remote"}, SSH: &config.AgentSSH{Host: "retired.invalid"}}
+	items := ConfigItems(&config.Config{Agents: config.Agents{Items: []config.AgentConfig{legacy}}})
+	for _, item := range items {
+		if item.ID == legacy.ID {
+			if len(item.Tools) != 1 || item.Tools[0] != "remote" || legacy.Tools[0] != "ssh" {
+				t.Fatal(item.Tools)
+			}
+			return
+		}
 	}
-	if first.TemplateVars["ssh_host"] != "first.example" || first.TemplateVars["ssh_username"] != "first" || second.TemplateVars["ssh_host"] != "second.example" {
-		t.Fatalf("configured declarations shared overrides: %v, %v", first.TemplateVars, second.TemplateVars)
-	}
-	if first.TemplateVars["custom"] != "kept" || second.TemplateVars["custom"] != "kept" {
-		t.Fatal("configuration lost custom template variables")
-	}
+	t.Fatal("configured agent missing")
 }

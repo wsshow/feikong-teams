@@ -96,18 +96,17 @@ api_keys = ["sk-fkteams-your-secret-key"]
 - [圆桌讨论](roundtable.md)：成员顺序、模型和讨论轮次。
 - [JavaScript 扩展](javascript.md)：自定义工具与流程 Hooks。
 
-需要 SSH 的角色在自身条目配置连接：
+需要访问远程服务器的角色选择共享工作空间工具组。
 
 ```toml
 [[agents.items]]
 id = "remote-prod"
 name = "生产服务器"
-tools = ["ssh"]
-ssh = { host = "ip:port", username = "your_ssh_user", password = "your_ssh_password", known_hosts_file = "~/.ssh/known_hosts" }
+tools = ["remote"]
 enabled = true
 ```
 
-SSH 校验服务器主机密钥，默认读取 `~/.ssh/known_hosts`。连接前通过可信渠道确认目标密钥；不匹配时拒绝连接。上传、下载的本地路径仅限工作区，单文件上限 1 GiB；下载完成前不会覆盖已有目标文件。
+在「远程」登记主机、核对主机指纹并连接。同一浏览器的直接对话可复用连接。旧角色的 `ssh` 工具组名称会解析为 `remote`，曾经配置的角色密码不会用于拨号。详见[远程工作空间](remote-resources.md)。
 
 ## 深度模式
 
@@ -144,7 +143,7 @@ enabled = true
 
 在 **配置 → 服务 → 运行参数** 可以设置代理地址、普通智能体最大迭代次数、摘要触发阈值和上下文诊断日志。填写的值保存到 `[runtime]` 并优先于环境变量，清空对应项或选择“沿用部署设置”可恢复环境值。诊断日志记录角色、消息大小及工具调用数。代理凭据保存后以掩码回显。已有通道连接需重启后采用新的代理。
 
-Deep 专属的迭代次数、Shell 输出与超时、委派、摘要、项目规则和结果存储键在 **配置 → 深度**。自定义智能体的 SSH 主机密钥文件在 **配置 → 智能体**，选择 SSH 工具组后可填写服务端路径。
+Deep 专属的迭代次数、Shell 输出与超时、委派、摘要、项目规则和结果存储键在 **配置 → 深度**。远程服务器连接统一在 **远程** 页面管理。
 
 | 变量名 | 说明 | 默认值 |
 | ------ | ---- | ------ |

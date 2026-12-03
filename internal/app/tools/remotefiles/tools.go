@@ -145,6 +145,7 @@ func GetTools(agent, localRoot string, downloads *Downloads) ([]rt.Tool, error) 
 		}},
 	)
 	definitions = append(definitions, hostTools(agent)...)
+	definitions = append(definitions, commandTools(agent)...)
 	definitions = append(definitions, jobTools(agent)...)
 	definitions = append(definitions, transferTools(agent, localRoot)...)
 	return rt.NewTools(append(definitions, downloads.tools(agent, localRoot)...))

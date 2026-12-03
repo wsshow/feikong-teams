@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,6 +75,14 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 					}
 					_, _ = channel.Write([]byte(output))
 					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "exec" && sub.Name == "systemctl --no-ask-password --no-pager reload -- web.service":
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte("fixture reload"))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "exec" && sub.Name == "date -u":
+					_ = req.Reply(true, nil)
+					_, _ = channel.Stderr().Write([]byte(strings.Repeat("x", 9000)))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{7}))
 				case req.Type == "subsystem" && sub.Name == "sftp":
 					_ = req.Reply(true, nil)
 					s, err := sftp.NewServer(channel, options...)

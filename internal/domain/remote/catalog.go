@@ -16,10 +16,11 @@ type Workspace struct {
 
 // FileCapabilities 报告服务器声明的文件扩展和用户当前的应用内编辑权。
 type FileCapabilities struct {
-	AtomicCreate    bool `json:"atomic_create"`
-	AtomicReplace   bool `json:"atomic_replace"`
-	DiskStats       bool `json:"disk_stats"`
-	TextEditGranted bool `json:"text_edit_granted"`
+	DiagnosticCommands []string `json:"diagnostic_commands,omitempty"`
+	AtomicCreate       bool     `json:"atomic_create"`
+	AtomicReplace      bool     `json:"atomic_replace"`
+	DiskStats          bool     `json:"disk_stats"`
+	TextEditGranted    bool     `json:"text_edit_granted"`
 }
 
 // HostInfo 描述当前连接的账号、工作空间磁盘和可用的运行时间信息。

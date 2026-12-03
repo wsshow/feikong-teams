@@ -22,7 +22,7 @@ fkteams remote revoke-read docs user alice
 
 侧栏“远程”（/remote）展示当前账号的工作空间、主机和根目录，可刷新授权列表。Web 与 API 模式通过 `GET /api/fkteams/remote/workspaces` 查询当前登录用户获准读取的工作空间。使用现有登录 Cookie 或 Bearer 凭据，响应中每项包括 id、host_id 和 root。未授权任何工作空间时返回空列表。未提供专用只读凭据且 Web 登录关闭时，此接口返回 HTTP 401。当前 Web 登录使用配置中的单个用户。
 
-目录操作本身不拨号，不导入旧 Agent SSH 配置。个人助手、内置 @remote 和选择 remote 的自定义角色使用同一组工具。旧角色只选 ssh 且未指定独立身份时，也从同一目录选择目标；显式设置过独立 SSH 身份的角色沿用既有配置。
+目录操作本身不拨号，不导入旧 Agent SSH 配置。个人助手、内置 @remote 和选择 remote 的自定义角色使用同一组工具。旧角色的 ssh 工具组名称统一解析为 remote。以前仅保存在角色配置中的主机，需要在「远程」连接一次。
 
 ## 在助手中同时管理多台服务器
 
@@ -31,6 +31,8 @@ fkteams remote revoke-read docs user alice
 | 操作 | 对话工具及行为 |
 | --- | --- |
 | 发现与状态 | `remote_hosts` 按主机列出可见工作空间，`remote_workspaces` 列出工作空间。用 `remote_capabilities` 查看 SFTP 扩展及应用编辑权限。`remote_info` 查询单个目标，`remote_info_many` 一次接收 1–16 个工作空间、至多 4 个并发，各自报告结果或错误。可选操作系统、进程名与 PID、systemd 服务列表，具体字段取决于远端环境。 |
+| 远程命令 | `remote_exec` 接收工作空间 ID 列表和诊断命令列表，例如在 cc 和 staging 执行 `uptime`、`df -Pk`。可选命令见 `remote_capabilities`。每次至多 16 项，至多 4 个目标并发，按目标及命令分别返回退出码和最多 8 KiB 的合并输出。服务器须允许 SSH exec。 |
+| 服务管理 | `remote_service_control` 由实例所有者确认一台服务器和一个 systemd 服务后执行 `reload` 或 `try-restart`。后者只重启正在运行的服务，远程账号须已有对应权限。断线后可查询服务状态。 |
 | 文件 | `remote_list_dir` 分页列目录，`remote_find` 搜索目录树、文件名通配符或 UTF-8 原文，返回属性与首次匹配行号，并标记截断或跳过的项目。`remote_read` 与 `remote_read_many`（1–8 个路径）读取文本，每个文件最多向模型返回 16 KiB。完整读取会返回可用于 `remote_edit` 的内容版本。新文本用 `remote_create_text` 创建。 |
 | 单文件传输和同步 | `remote_upload` 将本地工作空间的 UTF-8 文本上传至新路径，`remote_download` 将远程普通文件下载至新的本地路径。单文件上限 1 MiB，写入前确认。`remote_sync` 比较两个工作空间的单个文本，默认只返回差异类型、字节数和双方版本。提交时重新核验版本，确认后写入目标。 |
 | 可恢复下载 | `remote_download_start` 确认远程源文件和本地目标，返回传输标识。`remote_transfer_resume` 按 1 MiB 分块接收并核验，`remote_transfer_status` 分别报告已接收和已核验的字节数，`remote_transfer_pause` 与 `remote_transfer_cancel` 可暂停或取消。每个用户最多有 8 项未完成下载，单文件最多 256 MiB。服务重启后，重新连接同一账号和主机，可凭工作空间及传输标识继续。完成核验后才创建目标，同名文件会保留。 |
@@ -88,7 +90,7 @@ SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中
 
 通过独立 SSH 身份和保存的路线读取时，仍检查用户与直接选中的智能体各自的读取授权。
 
-此入口支持已登录 Web 用户明确选择的直接智能体请求（HTTP、SSE、WebSocket）。Runner 可以复用，用户身份每次执行时绑定。自动委派、调度、消息通道和未提供该身份的 CLI 调用会拒绝读取。新生成的配置示例使用 remote 工具组，不含 SSH 密码字段。若需沿用旧工具，请核对自定义角色的 ssh 配置及其独立权限范围。
+此入口支持已登录 Web 用户明确选择的直接智能体请求（HTTP、SSE、WebSocket）。Runner 可以复用，用户身份每次执行时绑定。自动委派、调度、消息通道和未提供该身份的 CLI 调用会拒绝读取。新生成的配置示例使用 remote 工具组，不含 SSH 密码字段。
 
 ## 给用户或客户端签发独立只读凭据
 
@@ -109,7 +111,7 @@ SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中
 | 管理员手动实连 | 两台跳板、两个目标分别完成认证，跳板各接受一次连接。断开第二台跳板时已连接目标失效；替换跳板指纹会阻止后续登录 | [隔离 SSH 服务实测](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
 | 密码与私钥托管 | Web 创建、轮换、移除，私钥口令校验，错误解锁文件在拨号前拒绝，存储重启后可重新解锁 | [真实 HTTP 与 SSH 验证](../internal/adapters/tools/builtin/ssh/manual_web_test.go)、[私钥及存储重启](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
 | 跨请求跳板复用 | 管理会话隔离、并发建连合并、凭证轮换、上游失效、最后一个租约释放后的回收及服务关闭 | [租约测试](../internal/adapters/tools/builtin/ssh/probe_prefix_test.go)、[Web 实连测试](../internal/adapters/tools/builtin/ssh/manual_web_test.go) |
-| 后续阶段 | 持久命令作业、可恢复上传、目录同步、PTY、进程与服务控制、隧道及外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |
+| 后续阶段 | 持久命令作业、可恢复上传、目录同步、PTY、进程信号、通用服务启停、隧道及外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |
 
 ## Web 文本编辑
 

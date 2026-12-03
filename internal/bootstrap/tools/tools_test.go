@@ -66,7 +66,7 @@ func TestBootstrapRegistersGitToolGroup(t *testing.T) {
 	}
 }
 
-func TestBootstrapRegistersSSHToolGroup(t *testing.T) {
+func TestBootstrapRegistersRemoteToolGroup(t *testing.T) {
 	registry, err := RegisterDefaults(mcpadapter.NewProvider())
 	if err != nil {
 		t.Fatalf("RegisterDefaults should be idempotent: %v", err)
@@ -74,7 +74,10 @@ func TestBootstrapRegistersSSHToolGroup(t *testing.T) {
 	ctx := apptools.WithRegistry(context.Background(), registry)
 	infos := apptools.BuiltinToolInfos(ctx)
 	for _, info := range infos {
-		if info.Name != "ssh" {
+		if info.Name == "ssh" {
+			t.Fatal("obsolete SSH group advertised")
+		}
+		if info.Name != "remote" {
 			continue
 		}
 		if info.DisplayName == "" || info.Category == "" || len(info.IncludedTools) == 0 {
@@ -157,7 +160,7 @@ func TestToolCatalogMatchesResolvedBuiltinNames(t *testing.T) {
 	}
 	ctx := apptools.WithResolveContextPatch(context.Background(), apptools.ToolResolveContext{AgentID: session.AssistantAgent, WorkspaceDir: filepath.Join(root, "workspace"), SessionsDir: filepath.Join(root, "sessions"), RuntimeDir: filepath.Join(root, "runtime")})
 	for _, group := range registry.Infos() {
-		if !group.Builtin || group.Name == "ssh" {
+		if !group.Builtin {
 			continue
 		}
 		tools, err := registry.GetToolsByName(ctx, group.Name)
@@ -188,7 +191,7 @@ func TestSharedSSHGroupAliasesRemoteWithoutDuplicateTools(t *testing.T) {
 	}
 	for _, agent := range []string{session.AssistantAgent, "remote", "custom"} {
 		ctx := apptools.WithResolveContextPatch(apptools.WithRegistry(context.Background(), r), apptools.ToolResolveContext{AgentID: agent})
-		groups := apptools.EffectiveGroupNames(ctx, []string{"file", "ssh", "remote", "ssh"})
+		groups := apptools.EffectiveGroupNames([]string{"file", "ssh", "remote", "ssh"})
 		if !reflect.DeepEqual(groups, []string{"file", "remote"}) {
 			t.Fatal(groups)
 		}
@@ -205,18 +208,12 @@ func TestSharedSSHGroupAliasesRemoteWithoutDuplicateTools(t *testing.T) {
 				}
 				names = append(names, info.Name)
 			}
-			for _, name := range []string{"remote_info_many", "remote_edit", "remote_create_text", "remote_task_list", "remote_upload", "remote_download"} {
+			for _, name := range []string{"remote_exec", "remote_service_control", "remote_info_many", "remote_edit", "remote_create_text", "remote_task_list", "remote_upload", "remote_download"} {
 				if !contains(names, name) {
 					t.Fatalf("%s/%s missing %s", agent, group, name)
 				}
 			}
 		}
-		legacy := apptools.WithResolveContextPatch(ctx, apptools.ToolResolveContext{SSH: &apptools.SSHConfig{Host: "legacy"}})
-		if got := apptools.EffectiveGroupNames(legacy, []string{"remote", "ssh"}); len(got) != 2 {
-			t.Fatal(got)
-		}
-		if _, err := r.GetToolsByName(legacy, "ssh"); err == nil {
-			t.Fatal("partial explicit identity used shared credentials")
-		}
+
 	}
 }

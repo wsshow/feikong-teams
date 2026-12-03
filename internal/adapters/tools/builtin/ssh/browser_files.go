@@ -11,6 +11,7 @@ import (
 	port "fkteams/internal/ports/remote"
 
 	"github.com/pkg/sftp"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // ConnectFiles 在主机校验和密码认证完成后打开 SFTP，后续请求只复用连接。
@@ -102,13 +103,12 @@ func (s *browserFiles) HostInfo(ctx context.Context, target domain.ReadTarget, d
 	if stats, err := s.files.StatVFS(target.Workspace.Root); err == nil {
 		info.Disk = &domain.DiskSpace{TotalBytes: stats.TotalSpace(), AvailableBytes: stats.Frsize * stats.Bavail}
 	}
-	client := SshClient{sshClient: s.link.client}
-	output, truncated, err := client.RunContext(ctx, "uptime", 1024)
+	output, truncated, err := runCommand(ctx, s.link.client, "uptime", 1024)
 	if err == nil && !truncated {
 		info.Uptime = strings.TrimSpace(string(output))
 	}
 	if command != "" && ctx.Err() == nil {
-		raw, cut, err := client.RunContext(ctx, command, 8<<10)
+		raw, cut, err := runCommand(ctx, s.link.client, command, 8<<10)
 		info.DetailUnavailable = err != nil
 		info.DetailTruncated = cut
 		if err == nil {
@@ -133,7 +133,7 @@ func (s *browserFiles) FileCapabilities() domain.FileCapabilities {
 	_, create := s.files.HasExtension("hardlink@openssh.com")
 	_, replace := s.files.HasExtension("posix-rename@openssh.com")
 	_, stats := s.files.HasExtension("statvfs@openssh.com")
-	return domain.FileCapabilities{AtomicCreate: create, AtomicReplace: replace, DiskStats: stats}
+	return domain.FileCapabilities{DiagnosticCommands: domain.DiagnosticCommands(), AtomicCreate: create, AtomicReplace: replace, DiskStats: stats}
 }
 
 // ReadBlock 在固定工作空间内读取已存在的普通文件，并核对读取前后的属性。
@@ -175,4 +175,27 @@ func (s *browserFiles) ReadBlock(ctx context.Context, t domain.ReadTarget, name 
 		return nil, errors.New("source changed during download")
 	}
 	return block, nil
+}
+
+// RunCommand 在已有连接中打开单次 exec 通道，将命令退出与传输错误分开。
+func (s *browserFiles) RunCommand(ctx context.Context, target domain.ReadTarget, command domain.ManagedCommand) (*domain.CommandResult, error) {
+	line := command.Line()
+	if line == "" || isDangerous(line) {
+		return nil, port.ErrDenied
+	}
+	stop := s.interruptOn(ctx)
+	defer stop()
+	if err := checkWorkspaceRoot(s.files, target.Workspace.Root); err != nil {
+		return nil, err
+	}
+	raw, truncated, err := runCommand(ctx, s.link.client, line, 8<<10)
+	var exited *gossh.ExitError
+	code := 0
+	if err != nil {
+		if !errors.As(err, &exited) {
+			return nil, err
+		}
+		code = exited.ExitStatus()
+	}
+	return &domain.CommandResult{Output: string(raw), ExitCode: code, Truncated: truncated}, nil
 }

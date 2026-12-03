@@ -2,7 +2,10 @@ package agent
 
 import (
 	"context"
+	apptools "fkteams/internal/app/tools"
+	domainremote "fkteams/internal/domain/remote"
 	"fmt"
+	"slices"
 
 	agents "fkteams/internal/app/agent/catalog"
 	domainsession "fkteams/internal/domain/session"
@@ -37,10 +40,22 @@ func CreateAssistantRunner(ctx context.Context) (runtimeport.Runner, error) {
 }
 
 func assistantMemberTools(ctx context.Context, infos []agents.AgentInfo) ([]runtimeport.Tool, error) {
+	var remoteTools, diagnostics []string
 	var members []runtimeport.Agent
 	var capabilities []AssistantCapability
 	var availableIndexes []int
 	for _, info := range infos {
+		if info.Enabled && info.Name == domainsession.AssistantAgent && slices.Contains(apptools.EffectiveGroupNames(info.ToolNames), "remote") {
+			for _, group := range apptools.BuiltinToolInfos(ctx) {
+				if group.Name == "remote" {
+					remoteTools = group.IncludedTools
+					if slices.Contains(remoteTools, "remote_exec") {
+						diagnostics = domainremote.DiagnosticCommands()
+					}
+					break
+				}
+			}
+		}
 		if !info.Enabled || !info.TeamMember || info.Name == domainsession.AssistantAgent || info.Name == "coordinator" {
 			continue
 		}
@@ -84,9 +99,13 @@ func assistantMemberTools(ctx context.Context, infos []agents.AgentInfo) ([]runt
 	}
 	type request struct{}
 	type response struct {
-		Members []AssistantCapability `json:"members"`
+		Members            []AssistantCapability `json:"members"`
+		DirectRemoteTools  []string              `json:"direct_remote_tools,omitempty"`
+		DiagnosticCommands []string              `json:"remote_diagnostic_commands,omitempty"`
 	}
-	catalog, err := runtimeport.NewTools([]runtimeport.ToolDefinition{{Name: "assistant_capabilities", Description: "查看当前已连接的专业成员及其实际调用工具。根据任务按需委派；不可用成员不能调用，说明缺少配置即可。普通任务直接处理，用户无须选择模式或角色。", Handler: func(context.Context, *request) (*response, error) { return &response{Members: capabilities}, nil }}})
+	catalog, err := runtimeport.NewTools([]runtimeport.ToolDefinition{{Name: "assistant_capabilities", Description: "查看个人助手自身的远程工具、支持的诊断命令，以及可委派的专业成员。根据任务按需委派；不可用成员不能调用，说明缺少配置即可。普通任务直接处理，用户无须选择模式或角色。", Handler: func(context.Context, *request) (*response, error) {
+		return &response{Members: capabilities, DirectRemoteTools: remoteTools, DiagnosticCommands: diagnostics}, nil
+	}}})
 	if err != nil {
 		return nil, err
 	}

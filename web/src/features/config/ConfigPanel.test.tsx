@@ -259,12 +259,13 @@ test("advanced Deep settings survive dialog save and reload", async () => {
   expect(dialog().querySelector<HTMLInputElement>('[aria-label="Shell 超时"]')?.value).toBe("90s");
 });
 
-test("custom SSH agents can select a host key database", async () => {
+test("legacy SSH agents show shared remote tools without separate credentials", async () => {
   await click("智能体");
   await click("编辑审阅助手");
-  await change("主机密钥文件（服务端路径）", "/srv/trust/known_hosts");
+  expect(dialog().textContent).toContain("remote");
+  expect(dialog().textContent).not.toContain("SSH 密码");
   await click("确认并保存", dialog());
-  expect(writes[0].agents?.items?.[0].ssh?.known_hosts_file).toBe("/srv/trust/known_hosts");
+  expect(writes[0].agents?.items?.[0].ssh).toBeUndefined();
 });
 
 test("Copilot device authorization opens the provider verification step", async () => {
