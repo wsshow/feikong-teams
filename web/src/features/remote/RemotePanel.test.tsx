@@ -67,6 +67,8 @@ test("owner uses the credential picker, registers a host and locks the inventory
   const vaultKey = crypto.getRandomValues(new Uint8Array(32));
   const password = crypto.randomUUID();
   let vaultWrites=0;
+  let probeSession="";
+  let releasedSession="";
   const vaultProfiles: {host_id:string;username:string;host_key:string;kind:string;revision:string}[] = [];
   Object.defineProperty(dom.window,"isSecureContext",{value:true});
   const hosts: {id:string;address:string;profile?:unknown}[] = [];
@@ -90,7 +92,9 @@ test("owner uses the credential picker, registers a host and locks the inventory
           expect(JSON.parse(String(init.body)).version).toBe(2);
           Object.assign(credentials[0], {version:3, revoked:true});
         }
+        if (path.endsWith("/probe-session/close")) releasedSession=new Headers(init.headers).get("X-Fkteams-Probe-Session") || "";
         if (path.endsWith("/route-probe")) {
+          probeSession=new Headers(init.headers).get("X-Fkteams-Probe-Session") || "";
           expect(JSON.parse(String(init.body))).toEqual({prefix:[],targets:["build"],max_jumps:3});
           data={prefix:[],targets:[{id:"build",status:"verified"}]};
         }
@@ -171,7 +175,9 @@ test("owner uses the credential picker, registers a host and locks the inventory
     await press("检查路线配置");
     expect(container.textContent).toContain("节点或登记地址重复");
     await press("移除");
+    await act(async()=>container.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
     await press("实连验证");
+    expect(probeSession).toMatch(/^[0-9a-f]{32}$/);
     expect(container.textContent).toContain("指纹和登录均已验证");
     await press("加密托管");
     const hostPicker = container.querySelector("select")!;
@@ -192,6 +198,7 @@ test("owner uses the credential picker, registers a host and locks the inventory
     await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent==="锁定管理")!.click());
     await act(async()=>finish(new ArrayBuffer(32)));
     expect(vaultWrites).toBe(1);
+    expect(releasedSession===probeSession).toBe(true);
     expect(vaultProfiles).toHaveLength(0);
     expect(container.textContent).not.toContain("localhost:22");
     expect(container.querySelector("input[type=file]")).not.toBeNull();

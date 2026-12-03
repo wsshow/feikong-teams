@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fkteams/internal/adapters/storage/sqlite"
 	"fkteams/internal/adapters/transport/http/handler"
@@ -21,8 +22,8 @@ import (
 )
 
 type probeWeb struct {
-	url, owner, password string
-	client               *http.Client
+	url, owner, password, session string
+	client                        *http.Client
 }
 
 func startProbeWeb(t *testing.T) *probeWeb {
@@ -44,7 +45,7 @@ func startProbeWeb(t *testing.T) *probeWeb {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	c := appremote.NewCatalog(db, nil)
-	rt := handler.NewRuntime(handler.RuntimeOptions{RemoteOwnerDigest: sha256.Sum256([]byte(w.owner)), ManualProbe: appremote.NewManualProbe(c, ManualProbe{}, db), Dependencies: execution.Dependencies{RemoteCatalog: c}})
+	rt := handler.NewRuntime(handler.RuntimeOptions{RemoteOwnerDigest: sha256.Sum256([]byte(w.owner)), ManualProbe: appremote.NewManualProbe(c, NewSharedManualProbe(), db), Dependencies: execution.Dependencies{RemoteCatalog: c}})
 	t.Cleanup(rt.Close)
 	r, err := router.InitWithRuntime(nil, rt)
 	if err != nil {
@@ -72,6 +73,7 @@ func (w *probeWeb) request(t *testing.T, method, path string, payload any, want 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Fkteams-Remote-Owner", w.owner)
+	req.Header.Set("X-Fkteams-Probe-Session", w.session)
 	res, err := w.client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +107,7 @@ func TestWebVaultAndThreeHopPasswordLogin(t *testing.T) {
 	}
 	req := map[string]any{"max_jumps": 2, "prefix": []string{"entry", "middle"}, "targets": []string{"alpha", "beta"}}
 	w.request(t, "POST", admin+"route-probe", req, 422)
+	w.session = hex.EncodeToString(key[:16])
 	req["vault_key"] = key
 	var status domain.ProbeResult
 	if err := json.Unmarshal(w.request(t, "POST", admin+"route-probe", req, 200), &status); err != nil {
@@ -129,6 +132,28 @@ func TestWebVaultAndThreeHopPasswordLogin(t *testing.T) {
 	if len(view.VaultProfiles) != 4 || bytes.Contains(data, []byte(pw)) || bytes.Contains(data, []byte("sealed")) {
 		t.Fatal("invalid public vault inventory")
 	}
+	checkReuse := func(outer, inner bool) {
+		t.Helper()
+		var r domain.ProbeResult
+		if err := json.Unmarshal(w.request(t, "POST", admin+"route-probe", req, 200), &r); err != nil {
+			t.Fatal(err)
+		}
+		if !((r.Prefix[0].Reused == outer) && (r.Prefix[1].Reused == inner) && r.Targets[0].Status == "verified") {
+			t.Fatal(r)
+		}
+	}
+	checkReuse(true, true)
+	req["vault_key"] = make([]byte, 32)
+	w.request(t, "POST", admin+"route-probe", req, 422)
+	req["vault_key"] = key
+	for _, v := range view.VaultProfiles {
+		if v.HostID == "middle" {
+			w.request(t, "PUT", admin+"vault/middle", map[string]any{"kind": "password", "secret": []byte(pw), "vault_key": key, "username": v.Username, "host_key": v.HostKey, "revision": v.Revision}, 200)
+		}
+	}
+	checkReuse(true, false)
+	w.request(t, "POST", admin+"probe-session/close", nil, 200)
+	checkReuse(false, false)
 	p := view.VaultProfiles[0]
 	w.request(t, "POST", admin+"vault/"+p.HostID+"/remove", map[string]string{"revision": p.Revision}, 200)
 	w.request(t, "POST", admin+"route-probe", req, 400)

@@ -72,6 +72,14 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
   const [owner, setOwner] = useState("");
   const [inventory, setInventory] = useState<Inventory>();
   const [section, setSection] = useState<typeof sections[number]>("主机");
+  const [probeSession,setProbeSession]=useState("");
+  useEffect(() => () => {
+    if (!owner || !probeSession) return;
+    void request("/api/fkteams/remote/admin/probe-session/close", {
+      method:"POST", keepalive:true, authFailure:"ignore",
+      headers:{"X-Fkteams-Remote-Owner":owner,"X-Fkteams-Probe-Session":probeSession},
+    }).catch(() => {});
+  },[owner,probeSession]);
   const [issued, setIssued] = useState("");
   const [entries, setEntries] = useState<Entry[]>();
   const [more, setMore] = useState(false);
@@ -84,13 +92,14 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
   function lock() {
     running.current?.abort();
     running.current = null;
+    setProbeSession("");
     setVaultKey(undefined);
     setOwner(""); setInventory(undefined); setIssued(""); setEntries(undefined);
     setBusy(false); setError(""); setMessage("");
   }
   function call<T>(token: string, signal: AbortSignal, path: string, method = "GET", body?: unknown) {
     return request<T>(`/api/fkteams/remote/admin/${path}`, { method, signal, cache: "no-store",
-      headers: { "X-Fkteams-Remote-Owner": token }, body: body === undefined ? undefined : JSON.stringify(body) });
+      headers: { "X-Fkteams-Remote-Owner": token, ...(path==="route-probe" && probeSession ? {"X-Fkteams-Probe-Session":probeSession} : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   }
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     if (running.current) return false;
@@ -175,6 +184,10 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
         <ProbeVault hosts={inventory.hosts} profiles={inventory.vault_profiles || []} vaultKey={vaultKey} mutate={mutate}/>
       </>}
       {section === "路线检查" && !!inventory.vault_profiles?.length && <VaultKey unlocked={!!vaultKey} select={setVaultKey}/>}
+      {section === "路线检查" && <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input type="checkbox" checked={!!probeSession} onChange={e => setProbeSession(e.target.checked ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,"0")).join("") : "")}/>
+        复用本次管理会话的跳板连接（空闲 30 秒后释放）
+      </label>}
       {section === "路线检查" && <RouteReview hosts={inventory.hosts} probe={async (prefix,targets,maxJumps) => {
         let result: ProbeResult | undefined;
         const ok = await run(async signal => {

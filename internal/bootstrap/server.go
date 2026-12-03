@@ -66,7 +66,7 @@ func (d *ExecutionDependencies) RunServer(ctx context.Context, mode httpserver.M
 	runtime := handler.NewRuntime(handler.RuntimeOptions{
 		CopilotLogin: copilot.NewDeviceLogin(d.ExecutionGate), WeixinLogin: weixinLogin,
 		RemoteOwnerDigest: ownerDigest,
-		ManualProbe:       appremote.NewManualProbe(d.RemoteCatalog, sshtool.ManualProbe{}, d.database),
+		ManualProbe:       appremote.NewManualProbe(d.RemoteCatalog, sshtool.NewSharedManualProbe(), d.database),
 		MigrationStatus:   d.MigrationStatus,
 		ExecutionGate:     d.ExecutionGate,
 		Dependencies:      d.Dependencies,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fkteams/internal/adapters/transport/http/origin"
 	"net/http"
@@ -37,6 +38,17 @@ func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
 // RegisterRemoteOwnerRoutes 接入实例所有者可用的目录用例。
 func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.Use(rt.RequireRemoteOwner)
+	routes.POST("/probe-session/close", func(c *gin.Context) {
+		scope, ok := probeSessionScope(c)
+		if !ok || scope == "" {
+			Fail(c, 400, "无效的实连会话")
+			return
+		}
+		if rt.ManualProbe != nil {
+			rt.ManualProbe.ReleaseSession(scope)
+		}
+		OK(c, nil)
+	})
 	routes.GET("/catalog", func(c *gin.Context) {
 		data, err := rt.RemoteCatalog.OwnerInventory(c.Request.Context())
 		if err != nil {
@@ -182,6 +194,22 @@ func ownerResult(c *gin.Context, err error) {
 	OK(c, nil)
 }
 
+// 以已验证的登录凭据和本次页面解锁生成的随机值共同隔离前缀。
+func probeSessionScope(c *gin.Context) (string, bool) {
+	nonce := c.GetHeader("X-Fkteams-Probe-Session")
+	if nonce == "" {
+		return "", true
+	}
+	if len(nonce) != 32 {
+		return "", false
+	}
+	if _, err := hex.DecodeString(nonce); err != nil {
+		return "", false
+	}
+	digest := sha256.Sum256([]byte(RequestAuthToken(c) + "\x00" + nonce))
+	return hex.EncodeToString(digest[:]), true
+}
+
 func (rt *Runtime) probeRoute(c *gin.Context) {
 	var input struct {
 		Prefix  []string `json:"prefix"`
@@ -210,7 +238,12 @@ func (rt *Runtime) probeRoute(c *gin.Context) {
 	defer release()
 	ctx, cancel := rt.newTaskContext(c.Request.Context())
 	defer cancel()
-	result, err := rt.ManualProbe.Verify(ctx, input.Prefix, input.Targets, *input.Limit, input.Key)
+	scope, ok := probeSessionScope(c)
+	if !ok {
+		Fail(c, 400, "无效的实连会话")
+		return
+	}
+	result, err := rt.ManualProbe.VerifySession(ctx, scope, input.Prefix, input.Targets, *input.Limit, input.Key)
 	switch {
 	case errors.Is(err, appremote.ErrRouteInput):
 		Fail(c, 400, "请检查重复节点、跳数、主机指纹和登录身份")

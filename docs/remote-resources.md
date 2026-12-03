@@ -44,7 +44,7 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 在 **远程资源 → 实例管理 → 路线检查** 中按顺序选择跳板和目标，提交本次允许的中间跳板数。CLI 的同一入口是 `fkteams remote route-review 2 jump-a,jump-b,target`。检查使用同一个数据库快照，逐项报告缺失的节点、重复节点或相同登记端点、主机指纹缺失、身份缺失或凭证已撤销。目标不计入中间跳板数。端点比较支持大小写、域名尾点和 IP 地址规范化。
 
-单击 **检查路线配置** 可以预检目录。单击 **实连验证** 会通过各节点已登记的主机指纹和登录身份逐跳建立 SSH 连接。选取第二个目标后，两个目标共用本次请求已认证的跳板。页面分别显示各跳板和目标的结果，返回前再次检查连接；上游断开会使已经通过的下游结果失效。每次验证结束即释放连接。
+单击 **检查路线配置** 可以预检目录。单击 **实连验证** 会通过各节点已登记的主机指纹和登录身份逐跳建立 SSH 连接。选取第二个目标后，两个目标共用本次请求已认证的跳板。页面分别显示各跳板和目标的结果，返回前再次检查连接；上游断开会使已经通过的下游结果失效。目标连接随验证结束释放。勾选 **复用本次管理会话的跳板连接** 后，同一页面上的后续验证可沿用相同前缀，页面会标出复用的跳板。每次验证仍检查当前目录、凭证版本及解锁文件。取消勾选或锁定管理可释放本页租约，空闲跳板在 30 秒后回收。
 
 ## 加密托管手动实连凭证
 
@@ -86,5 +86,5 @@ SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中
 | SSH Agent 凭证引用 | 已实现 Web 与 CLI 登记、绑定、轮换和撤销，保留 v6 直连配置 | 真实 SSH/SFTP 认证、共享身份在途读取、过期版本、重启与迁移测试 |
 | 管理员手动实连 | 两台跳板、两个目标分别完成认证，跳板各接受一次连接。断开第二台跳板时已连接目标失效；替换跳板指纹会阻止后续登录 | [隔离 SSH 服务实测](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
 | 密码与私钥托管 | Web 创建、轮换、移除，私钥口令校验，错误解锁文件在拨号前拒绝，存储重启后可重新解锁 | [真实 HTTP 与 SSH 验证](../internal/adapters/tools/builtin/ssh/manual_web_test.go)、[私钥及存储重启](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
-| 第一期其余验收 | 部署现场的网络、主机指纹、认证与故障处置仍需确认 | 第一期整体验收仍开放 |
+| 跨请求跳板复用 | 管理会话隔离、并发建连合并、凭证轮换、上游失效、最后一个租约释放后的回收及服务关闭 | [租约测试](../internal/adapters/tools/builtin/ssh/probe_prefix_test.go)、[Web 实连测试](../internal/adapters/tools/builtin/ssh/manual_web_test.go) |
 | 后续阶段 | 持久远程执行、可恢复传输、同步、PTY、管理型运维、隧道与外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |

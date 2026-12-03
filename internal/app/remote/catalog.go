@@ -18,16 +18,17 @@ import (
 
 // Catalog 由应用实例持有，管理操作仅交给本地管理员入口。
 type Catalog struct {
-	store  port.Catalog
-	reader port.FileReader
-	mu     sync.Mutex
-	probe  *activeProbe
-	active map[*fileRead]struct{}
+	store              port.Catalog
+	reader             port.FileReader
+	mu                 sync.Mutex
+	probes             map[*activeProbe]struct{}
+	invalidatePrefixes func(string, string)
+	active             map[*fileRead]struct{}
 }
 
 // NewCatalog 绑定实例级目录存储。
 func NewCatalog(store port.Catalog, reader port.FileReader) *Catalog {
-	return &Catalog{store: store, reader: reader, active: make(map[*fileRead]struct{})}
+	return &Catalog{store: store, reader: reader, active: make(map[*fileRead]struct{}), probes: make(map[*activeProbe]struct{})}
 }
 
 var resourceID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)

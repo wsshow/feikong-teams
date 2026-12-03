@@ -19,28 +19,41 @@ type ManualProbe struct {
 
 // NewManualProbe 创建请求级路线验证用例。
 func NewManualProbe(c *Catalog, t port.HandshakeProbe, v port.ProbeVault) *ManualProbe {
+	if pool, ok := t.(port.SharedHandshakeProbe); ok {
+		c.mu.Lock()
+		c.invalidatePrefixes = pool.Invalidate
+		c.mu.Unlock()
+	}
 	return &ManualProbe{catalog: c, transport: t, vault: v}
 }
 
 type activeProbe struct {
+	scope  string
 	nodes  []domain.RouteNodeFacts
 	cancel context.CancelCauseFunc
 }
 
 func (c *Catalog) invalidateProbe(host, credential string) {
-	if c.probe == nil {
-		return
+	if c.invalidatePrefixes != nil {
+		c.invalidatePrefixes(host, credential)
 	}
-	for _, n := range c.probe.nodes {
-		if n.ID == host || (credential != "" && n.CredentialID == credential) {
-			c.probe.cancel(port.ErrDenied)
-			return
+	for probe := range c.probes {
+		for _, n := range probe.nodes {
+			if n.ID == host || (credential != "" && n.CredentialID == credential) {
+				probe.cancel(port.ErrDenied)
+				break
+			}
 		}
 	}
 }
 
 // Verify 验证单一共享前缀和一至两个目标，快照变更时中止本次检查。
 func (p *ManualProbe) Verify(ctx context.Context, prefix, targets []string, limit int, key []byte) (result domain.ProbeResult, err error) {
+	return p.VerifySession(ctx, "", prefix, targets, limit, key)
+}
+
+// VerifySession 对每个请求重新读取目录、核验凭证，再使用该管理会话的租约。
+func (p *ManualProbe) VerifySession(ctx context.Context, scope string, prefix, targets []string, limit int, key []byte) (result domain.ProbeResult, err error) {
 	if len(targets) < 1 || len(targets) > 2 || limit < 0 || limit > 32 || len(prefix) > limit {
 		return result, ErrRouteInput
 	}
@@ -58,7 +71,7 @@ func (p *ManualProbe) Verify(ctx context.Context, prefix, targets []string, limi
 	defer cancel(nil)
 	c := p.catalog
 	c.mu.Lock()
-	if c.probe != nil {
+	if len(c.probes) >= 8 || (scope == "" && len(c.probes) > 0) {
 		c.mu.Unlock()
 		return result, ErrReadCapacity
 	}
@@ -87,10 +100,15 @@ func (p *ManualProbe) Verify(ctx context.Context, prefix, targets []string, limi
 			logins[n.ID] = login
 		}
 	}
-	c.probe = &activeProbe{nodes: nodes, cancel: cancel}
+	active := &activeProbe{scope: scope, nodes: nodes, cancel: cancel}
+	c.probes[active] = struct{}{}
 	c.mu.Unlock()
-	defer func() { c.mu.Lock(); c.probe = nil; c.mu.Unlock() }()
-	result = p.transport.Check(ctx, nodes, len(prefix), logins)
+	defer func() { c.mu.Lock(); delete(c.probes, active); c.mu.Unlock() }()
+	if pool, ok := p.transport.(port.SharedHandshakeProbe); ok && scope != "" {
+		result = pool.CheckSession(ctx, scope, nodes, len(prefix), logins)
+	} else {
+		result = p.transport.Check(ctx, nodes, len(prefix), logins)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	err = context.Cause(ctx)
@@ -121,4 +139,29 @@ func checkProbeNodes(ids []string, nodes []domain.RouteNodeFacts) error {
 		seen[address] = true
 	}
 	return nil
+}
+
+// ReleaseSession 中止此管理会话的验证，立即释放其闲置前缀。
+func (p *ManualProbe) ReleaseSession(scope string) {
+	if scope == "" {
+		return
+	}
+	c := p.catalog
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for active := range c.probes {
+		if active.scope == scope {
+			active.cancel(port.ErrDenied)
+		}
+	}
+	if pool, ok := p.transport.(port.SharedHandshakeProbe); ok {
+		pool.ReleaseSession(scope)
+	}
+}
+
+// Close 等待实例私有的跳板传输退出。
+func (p *ManualProbe) Close() {
+	if pool, ok := p.transport.(port.SharedHandshakeProbe); ok {
+		pool.Close()
+	}
 }

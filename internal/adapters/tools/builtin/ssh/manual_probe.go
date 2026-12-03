@@ -14,7 +14,10 @@ import (
 )
 
 // ManualProbe 为一次管理员请求建立并验证 SSH 路线，所有连接都在返回前释放。
-type ManualProbe struct{ hopTimeout time.Duration }
+type ManualProbe struct {
+	hopTimeout time.Duration
+	pool       *probePrefixes
+}
 
 type probeRoot struct {
 	conn        net.Conn
@@ -46,22 +49,38 @@ func (l probeLink) interruptOn(ctx context.Context) func() {
 	}
 }
 
+func (l probeLink) close() {
+	timer := time.AfterFunc(250*time.Millisecond, func() { l.root.interrupted.Store(true); _ = l.root.conn.Close() })
+	_ = l.raw.Close()
+	timer.Stop()
+}
+
 // Check 验证已登记的节点并返回各节点的最终状态。
 func (p ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, prefix int, logins map[string]port.ProbeLogin) domain.ProbeResult {
+	return p.CheckSession(ctx, "", nodes, prefix, logins)
+}
+
+// CheckSession 仅对当前管理员会话复用跳板，每个目标均独立认证。
+func (p ManualProbe) CheckSession(ctx context.Context, scope string, nodes []domain.RouteNodeFacts, prefix int, logins map[string]port.ProbeLogin) domain.ProbeResult {
 	steps := make([]domain.ProbeStep, len(nodes))
 	for i, n := range nodes {
 		steps[i] = domain.ProbeStep{ID: n.ID, Status: "skipped"}
 	}
 	result := domain.ProbeResult{Prefix: steps[:prefix], Targets: steps[prefix:]}
 	links := make([]probeLink, len(nodes))
+	shared := scope != "" && p.pool != nil
+	var parentEntry *prefixEntry
 	roots := make([]*probeRoot, 0, 2)
 	defer func() {
 		for _, root := range roots {
 			_ = root.conn.Close()
 		}
-		for _, l := range links {
+		for i, l := range links {
+			if shared && i < prefix {
+				continue
+			}
 			if l.client != nil {
-				_ = l.client.Close()
+				l.close()
 			}
 		}
 	}()
@@ -79,10 +98,21 @@ func (p ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, p
 			}
 		}
 		hop, done := context.WithTimeout(ctx, timeout)
-		l, status := authenticateProbeHop(hop, n, upstream, logins[n.ID])
+		var l probeLink
+		var status string
+		if shared && i < prefix {
+			e, link, state, reused := p.pool.acquire(hop, prefixKey{scope: scope, parent: parentEntry, node: n}, logins[n.ID])
+			if e != nil {
+				defer p.pool.release(e)
+			}
+			parentEntry, l, status = e, link, state
+			steps[i].Reused = reused
+		} else {
+			l, status = authenticateProbeHop(hop, n, upstream, logins[n.ID])
+		}
 		done()
 		links[i] = l
-		if l.client != nil && parent < 0 {
+		if l.client != nil && parent < 0 && !(shared && i < prefix) {
 			roots = append(roots, l.root)
 			stop := context.AfterFunc(ctx, func() { _ = l.root.conn.Close() })
 			defer stop()
@@ -96,7 +126,12 @@ func (p ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, p
 		if l.client == nil || l.root.interrupted.Load() || ctx.Err() != nil {
 			continue
 		}
-		health, done := context.WithTimeout(ctx, 3*time.Second)
+		healthParent := ctx
+		// 单个请求取消不能打断其他验证正在使用的跳板健康检查。
+		if shared && i < prefix {
+			healthParent = context.WithoutCancel(ctx)
+		}
+		health, done := context.WithTimeout(healthParent, 3*time.Second)
 		stop := l.interruptOn(health)
 		_, _, err := l.client.SendRequest("keepalive@openssh.com", true, nil)
 		stop()
@@ -145,6 +180,31 @@ func authenticateProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream
 	return probeLink{}, "identity_unavailable"
 }
 
+// 转发请求在尚未收到通道号时无法单独撤销，超时后回收无应答的上游传输。
+func dialProbeTarget(ctx context.Context, upstream probeLink, address string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	type reply struct {
+		conn net.Conn
+		err  error
+	}
+	ready := make(chan reply, 1)
+	go func() { conn, err := upstream.client.Dial("tcp", address); ready <- reply{conn, err} }()
+	select {
+	case r := <-ready:
+		return r.conn, r.err
+	case <-ctx.Done():
+		timer := time.AfterFunc(250*time.Millisecond, func() { upstream.root.interrupted.Store(true); _ = upstream.root.conn.Close() })
+		r := <-ready
+		if r.conn != nil {
+			_ = r.conn.Close()
+		}
+		timer.Stop()
+		return nil, ctx.Err()
+	}
+}
+
 func connectProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream probeLink, auth gossh.AuthMethod) (probeLink, string) {
 	if auth == nil {
 		return probeLink{}, "identity_unavailable"
@@ -157,7 +217,7 @@ func connectProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream prob
 		l.root = &probeRoot{conn: l.raw}
 	} else {
 		l.root = upstream.root
-		l.raw, err = upstream.client.DialContext(ctx, "tcp", n.Address)
+		l.raw, err = dialProbeTarget(ctx, upstream, n.Address)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -175,6 +235,7 @@ func connectProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream prob
 		return nil
 	}}
 	conn, ch, req, err := gossh.NewClientConn(l.raw, n.Address, &cfg)
+	clear(cfg.Auth)
 	stop()
 	if ctx.Err() != nil {
 		_ = l.raw.Close()

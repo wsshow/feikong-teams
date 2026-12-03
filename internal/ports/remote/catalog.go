@@ -79,3 +79,12 @@ type ProbeVault interface {
 	SealedLogin(context.Context, string, string) ([]byte, error)
 	DeleteSealedLogin(context.Context, string, string) error
 }
+
+// SharedHandshakeProbe 管理仅限手动身份验证的跳板租约。
+type SharedHandshakeProbe interface {
+	HandshakeProbe
+	CheckSession(context.Context, string, []remote.RouteNodeFacts, int, map[string]ProbeLogin) remote.ProbeResult
+	Invalidate(host, credential string)
+	ReleaseSession(scope string)
+	Close()
+}

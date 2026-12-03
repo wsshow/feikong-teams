@@ -238,6 +238,9 @@ func (rt *Runtime) BeginShutdown() {
 		go func() {
 			rt.tasks.Wait()
 			rt.resourceCloseOnce.Do(func() {
+				if rt.ManualProbe != nil {
+					rt.ManualProbe.Close()
+				}
 				if rt.unsubscribeQueue != nil {
 					rt.unsubscribeQueue()
 				}
