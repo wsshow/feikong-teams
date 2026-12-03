@@ -17,19 +17,28 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RequireRemoteOwner 同时验证实例登录和本次服务的目录所有者凭据。
+// RequireRemoteOwner 接受单用户 Web 登录会话；通过 Bearer 调用的客户端还需提供实例凭据。
 func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
 	chain := rt.remotePrincipal(c)
 	if chain == nil {
 		c.Abort()
 		return
 	}
-	token := c.GetHeader("X-Fkteams-Remote-Owner")
-	digest := sha256.Sum256([]byte(token))
-	if token == "" || chain[0].Kind != "user" || subtle.ConstantTimeCompare(digest[:], rt.RemoteOwnerDigest[:]) != 1 {
-		Fail(c, http.StatusForbidden, "请选择本次服务启动后生成的实例管理凭据")
-		c.Abort()
-		return
+	if c.GetHeader("Authorization") == "" {
+		var protection http.CrossOriginProtection
+		if err := protection.Check(c.Request); err != nil {
+			Fail(c, http.StatusForbidden, "请在当前实例页面中修改远程配置")
+			c.Abort()
+			return
+		}
+	} else {
+		token := c.GetHeader("X-Fkteams-Remote-Owner")
+		digest := sha256.Sum256([]byte(token))
+		if token == "" || subtle.ConstantTimeCompare(digest[:], rt.RemoteOwnerDigest[:]) != 1 {
+			Fail(c, http.StatusForbidden, "管理 API 需要本次服务启动后生成的实例凭据")
+			c.Abort()
+			return
+		}
 	}
 	c.Request = c.Request.WithContext(port.WithAdminAuditActor(c.Request.Context(), chain[0]))
 	c.Next()

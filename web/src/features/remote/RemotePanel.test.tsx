@@ -60,10 +60,10 @@ test("manager revokes the displayed subject on the selected workspace", async ()
   }
 });
 
-test("owner uses the credential picker, registers a host and locks the inventory", async () => {
+test("signed-in owner manages hosts without a file and leaving management cancels pending work", async () => {
   const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
   const originals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis,k)]));
-  const proof = crypto.randomUUID();
+  let catalogReads = 0;
   const vaultKey = crypto.getRandomValues(new Uint8Array(32));
   const password = crypto.randomUUID();
   let vaultWrites=0;
@@ -80,7 +80,7 @@ test("owner uses the credential picker, registers a host and locks the inventory
     fetch: async (path:string, init:RequestInit) => {
       let data: unknown = [];
       if (path.includes("/admin/")) {
-        expect(new Headers(init.headers).get("X-Fkteams-Remote-Owner")).toBe(proof);
+        if (path.endsWith("/catalog")) catalogReads++;
         if (path.endsWith("/hosts")) hosts.push(JSON.parse(String(init.body)));
         if (path.endsWith("/credentials")) credentials.push({...JSON.parse(String(init.body)),version:1,revoked:false});
         if (path.endsWith("/profile")) hosts[0].profile = JSON.parse(String(init.body));
@@ -128,9 +128,11 @@ test("owner uses the credential picker, registers a host and locks the inventory
   const root = createRoot(container);
   try {
     await act(async () => root.render(<RemotePanel/>));
-    const input=container.querySelector<HTMLInputElement>("input[type=file]")!;
-    Object.defineProperty(input,"files",{value:[new File([proof],"remote-owner.key")]});
-    await act(async () => input.dispatchEvent(new dom.window.Event("change",{bubbles:true})));
+    expect(catalogReads).toBe(0);
+    expect(container.querySelector("input[type=file]")).toBeNull();
+    await press("管理主机");
+    expect(catalogReads).toBe(1);
+    expect(container.querySelector("input[type=file]")).toBeNull();
     const form=container.querySelector<HTMLFormElement>("form")!;
     form.querySelector<HTMLInputElement>("[name=id]")!.value="build";
     form.querySelector<HTMLInputElement>("[name=address]")!.value="localhost:22";
@@ -141,21 +143,25 @@ test("owner uses the credential picker, registers a host and locks the inventory
       const button=[...container.querySelectorAll("button")].find(b=>b.textContent===label)!;
       await act(async()=>button.click());
     }
+    async function advanced(label: string) {
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="更多设置"][role="combobox"]')!.click());
+      await press(label);
+    }
     async function submit(label:string,values:Record<string,string>) {
       const form=[...container.querySelectorAll("form")].find(f=>f.querySelector("button")?.textContent===label)!;
       for(const [name,value] of Object.entries(values)) form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value=value;
       await act(async()=>form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
     }
-    await press("SSH 凭证");
+    await advanced("SSH 凭证");
     await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
     await press("主机");
     const select=container.querySelector<HTMLSelectElement>('select[name="credential_id"]')!;
     await act(async()=>{select.value="signer";select.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
     await submit("保存读取身份",{username:"reader",host_key:"pin"});
     expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
-    await press("SSH 凭证");
+    await advanced("SSH 凭证");
     expect(container.textContent).toContain("绑定主机：build");
-    await press("加密托管");
+    await advanced("加密托管");
     const choose=container.querySelector<HTMLInputElement>("input[type=file]")!;
     Object.defineProperty(choose,"files",{value:[new File([vaultKey],"vault.key")]});
     await act(async()=>choose.dispatchEvent(new dom.window.Event("change",{bubbles:true})));
@@ -166,14 +172,14 @@ test("owner uses the credential picker, registers a host and locks the inventory
     expect(container.textContent?.includes(password)).toBe(false);
     await press("移除托管凭证");
     expect(vaultProfiles).toHaveLength(0);
-    await press("SSH 凭证");
+    await advanced("SSH 凭证");
     await press("检查 Agent 加载状态");
     expect(container.textContent).toContain("已加载 · ssh-ed25519");
     await submit("轮换公钥",{fingerprint:"second"});
     expect(credentials[0].fingerprint).toBe("second");
     await press("撤销 SSH 凭证");
     expect(container.textContent).toContain("已撤销");
-    await press("路线检查");
+    await advanced("路线检查");
     await press("在目标前添加跳板");
     for (const input of container.querySelectorAll<HTMLSelectElement>("select[required]")) {
       await act(async()=>{input.value="build";input.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
@@ -196,7 +202,7 @@ test("owner uses the credential picker, registers a host and locks the inventory
     await act(async()=>{load.value="direct";load.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
     await press("实连验证");expect(usedSavedRoute).toBe(true);
     await press("删除路线");expect(route).toBeUndefined();
-    await press("加密托管");
+    await advanced("加密托管");
     const hostPicker = container.querySelector("select")!;
     await act(async () => { hostPicker.value="build"; hostPicker.dispatchEvent(new dom.window.Event("change",{bubbles:true})); });
     const kindPicker = [...container.querySelectorAll("select")].find(el=>[...el.options].some(o=>o.value==="private_key"))!;
@@ -212,13 +218,13 @@ test("owner uses the credential picker, registers a host and locks the inventory
     }});
     await act(async () => saving.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
     expect(typeof finish).toBe("function");
-    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent==="锁定管理")!.click());
+    await press("返回工作空间");
     await act(async()=>finish(new ArrayBuffer(32)));
     expect(vaultWrites).toBe(1);
     expect(releasedSession===probeSession).toBe(true);
     expect(vaultProfiles).toHaveLength(0);
     expect(container.textContent).not.toContain("localhost:22");
-    expect(container.querySelector("input[type=file]")).not.toBeNull();
+    expect(container.querySelector("input[type=file]")).toBeNull();
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis,originals);

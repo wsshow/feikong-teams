@@ -144,19 +144,30 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	run("GET", prefix+"catalog", proof, "", "", 401)
 	login, _ := json.Marshal(map[string]any{"username": auth.Username, "password": auth.Password, "cookie_only": true})
 	cookie = run("POST", "/api/fkteams/login", "", string(login), "", 200).Result().Cookies()[0]
-	run("GET", prefix+"catalog", "", "", "", 403)
+	run("GET", prefix+"catalog", "", "", "", 200)
+	crossSite := httptest.NewRequest("POST", prefix+"hosts", strings.NewReader(`{"id":"dev","address":"localhost:22"}`))
+	crossSite.AddCookie(cookie)
+	crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
+	rejected := httptest.NewRecorder()
+	router.ServeHTTP(rejected, crossSite)
+	if rejected.Code != http.StatusForbidden {
+		t.Fatalf("cross-site admin write returned %d", rejected.Code)
+	}
+	webToken := cookie.Value
+	run("GET", prefix+"catalog", "", "", webToken, 403)
+	run("GET", prefix+"catalog", proof, "", webToken, 200)
 	if err := rt.RemoteCatalog.SetManager(ctx, auth.Username, true); err != nil {
 		t.Fatal(err)
 	}
-	run("POST", prefix+"hosts", rand.Text(), `{"id":"dev","address":"localhost:22"}`, "", 403)
+	run("POST", prefix+"hosts", rand.Text(), `{"id":"dev","address":"localhost:22"}`, webToken, 403)
 	owner := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
-		return run(method, prefix+path, proof, body, "", 200)
+		return run(method, prefix+path, "", body, "", 200)
 	}
 	owner("POST", "hosts", `{"id":"dev","address":"localhost:22"}`)
 	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
 	credential := fmt.Sprintf(`{"id":"shared","fingerprint":%q}`, fp)
-	run("POST", prefix+"credentials", "", credential, "", 403)
+	run("POST", prefix+"credentials", "", credential, webToken, 403)
 	owner("POST", "credentials", credential)
 	owner("PUT", "hosts/dev/profile", fmt.Sprintf(`{"username":"reader","host_key":%q,"credential_id":"shared"}`, fp))
 	owner("PUT", "credentials/shared", fmt.Sprintf(`{"version":1,"fingerprint":%q}`, fp))
@@ -184,13 +195,13 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	}
 	run("POST", prefix+"credentials/shared/revoke", proof, `{"version":2}`, secret.Data.Token, 403)
 	command := `{"nodes":["dev"],"max_jumps":0}`
-	run("GET", prefix+"credentials/shared/status", "", "", "", 403)
+	run("GET", prefix+"credentials/shared/status", "", "", webToken, 403)
 	run("GET", prefix+"credentials/shared/status", proof, "", secret.Data.Token, 403)
-	run("PUT", prefix+"vault/dev", "", command, "", 403)
+	run("PUT", prefix+"vault/dev", "", command, webToken, 403)
 	run("PUT", prefix+"vault/dev", proof, command, secret.Data.Token, 403)
-	run("POST", prefix+"route-probe", "", command, "", 403)
+	run("POST", prefix+"route-probe", "", command, webToken, 403)
 	run("POST", prefix+"route-probe", proof, command, secret.Data.Token, 403)
-	run("POST", prefix+"route-review", "", command, "", 403)
+	run("POST", prefix+"route-review", "", command, webToken, 403)
 	run("POST", prefix+"route-review", proof, command, secret.Data.Token, 403)
 	run("POST", prefix+"route-review", proof, `{"nodes":[],"max_jumps":0}`, "", 400)
 	var review struct{ Data remote.RouteReview }
@@ -217,4 +228,8 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Data[0].Sequence != audit.Data[1].Sequence {
 		t.Fatal("incorrect audit cursor")
 	}
+	if err := config.Save(&config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	run("GET", prefix+"catalog", "", "", "", 401)
 }

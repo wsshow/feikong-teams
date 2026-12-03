@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fkteams/internal/adapters/storage/sqlite"
@@ -22,8 +21,8 @@ import (
 )
 
 type probeWeb struct {
-	url, owner, password, session string
-	client                        *http.Client
+	url, password, session string
+	client                 *http.Client
 }
 
 func startProbeWeb(t *testing.T) *probeWeb {
@@ -35,7 +34,7 @@ func startProbeWeb(t *testing.T) *probeWeb {
 			t.Error(err)
 		}
 	})
-	w := &probeWeb{owner: rand.Text(), password: rand.Text()}
+	w := &probeWeb{password: rand.Text()}
 	if err := config.Save(&config.Config{Server: config.Server{Auth: config.ServerAuth{Enabled: true, Username: "operator", Password: w.password, Secret: rand.Text()}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +53,7 @@ func startProbeWeb(t *testing.T) *probeWeb {
 			t.Error(err)
 		}
 	})
-	rt := handler.NewRuntime(handler.RuntimeOptions{WorkspaceJobs: jobs, RemoteOwnerDigest: sha256.Sum256([]byte(w.owner)), ManualProbe: appremote.NewManualProbe(c, NewSharedManualProbe(), db), Dependencies: execution.Dependencies{RemoteCatalog: c}})
+	rt := handler.NewRuntime(handler.RuntimeOptions{WorkspaceJobs: jobs, ManualProbe: appremote.NewManualProbe(c, NewSharedManualProbe(), db), Dependencies: execution.Dependencies{RemoteCatalog: c}})
 	t.Cleanup(rt.Close)
 	r, err := router.InitWithRuntime(nil, rt)
 	if err != nil {
@@ -81,7 +80,6 @@ func (w *probeWeb) request(t *testing.T, method, path string, payload any, want 
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Fkteams-Remote-Owner", w.owner)
 	req.Header.Set("X-Fkteams-Probe-Session", w.session)
 	res, err := w.client.Do(req)
 	if err != nil {

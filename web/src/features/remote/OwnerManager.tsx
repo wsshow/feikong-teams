@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { RouteReview, type ReviewResult, type ProbeResult, type StoredRoute } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
@@ -18,11 +19,11 @@ interface Inventory {
   hosts: { id: string; address: string; profile?: Profile }[];
   editors?: {workspace: string; user: string}[];
   workspaces: { workspace: { id: string; host_id: string; root: string }; readers: Subject[] }[];
-  managers: string[];
   keys: { id: string; subject: Subject; expires: number }[];
 }
 interface Entry { sequence: number; at: string; action: string; resource: string; actors: Subject[]; subject?: Subject; outcome: string }
-const sections = ["主机", "SSH 凭证", "加密托管", "路线检查", "工作空间", "作业限制", "授权管理员", "只读凭据", "审计"] as const;
+const mainSections = ["主机", "工作空间"] as const;
+const advancedSections = ["SSH 凭证", "加密托管", "路线检查", "作业限制", "只读凭据", "审计"] as const;
 const subjectNames: Record<string, string> = { user: "用户", client: "客户端", agent: "智能体", system: "系统" };
 function who(p: Subject) { return `${subjectNames[p.kind] || p.kind} · ${p.id}`; }
 function field(form: FormData, key: string) { return String(form.get(key) || ""); }
@@ -72,17 +73,16 @@ function ProfileIdentity({ profile, credentials }: { profile?: Profile; credenti
 export function OwnerManager({ onChanged }: { onChanged: () => void }) {
   const [vaultKey,setVaultKey]=useState<Uint8Array>();
   useEffect(()=>()=>{vaultKey?.fill(0);},[vaultKey]);
-  const [owner, setOwner] = useState("");
   const [inventory, setInventory] = useState<Inventory>();
-  const [section, setSection] = useState<typeof sections[number]>("主机");
+  const [section, setSection] = useState<string>("主机");
   const [probeSession,setProbeSession]=useState("");
   useEffect(() => () => {
-    if (!owner || !probeSession) return;
+    if (!probeSession) return;
     void request("/api/fkteams/remote/admin/probe-session/close", {
       method:"POST", keepalive:true, authFailure:"ignore",
-      headers:{"X-Fkteams-Remote-Owner":owner,"X-Fkteams-Probe-Session":probeSession},
+      headers:{"X-Fkteams-Probe-Session":probeSession},
     }).catch(() => {});
-  },[owner,probeSession]);
+  },[probeSession]);
   const [issued, setIssued] = useState("");
   const [entries, setEntries] = useState<Entry[]>();
   const [more, setMore] = useState(false);
@@ -90,19 +90,20 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const running = useRef<AbortController | null>(null);
-  useEffect(() => () => running.current?.abort(), []);
+  useEffect(() => {
+    void refresh();
+    return () => {
+      running.current?.abort();
+      running.current = null;
+    };
+  }, []);
 
-  function lock() {
-    running.current?.abort();
-    running.current = null;
-    setProbeSession("");
-    setVaultKey(undefined);
-    setOwner(""); setInventory(undefined); setIssued(""); setEntries(undefined);
-    setBusy(false); setError(""); setMessage("");
-  }
-  function call<T>(token: string, signal: AbortSignal, path: string, method = "GET", body?: unknown) {
-    return request<T>(`/api/fkteams/remote/admin/${path}`, { method, signal, cache: "no-store",
-      headers: { "X-Fkteams-Remote-Owner": token, ...(path==="route-probe" && probeSession ? {"X-Fkteams-Probe-Session":probeSession} : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  function call<T>(signal: AbortSignal, path: string, method = "GET", body?: unknown) {
+    return request<T>(`/api/fkteams/remote/admin/${path}`, {
+      method, signal, cache: "no-store",
+      headers: path === "route-probe" && probeSession ? { "X-Fkteams-Probe-Session": probeSession } : undefined,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
   }
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     if (running.current) return false;
@@ -114,7 +115,9 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
       return !controller.signal.aborted;
     } catch (cause) {
       if (!controller.signal.aborted) {
-        if (cause instanceof APIError && [401, 403].includes(cause.status)) lock();
+        if (cause instanceof APIError && [401, 403].includes(cause.status)) {
+          setInventory(undefined); setVaultKey(undefined); setProbeSession(""); setIssued(""); setEntries(undefined);
+        }
         setError(errorMessage(cause));
       }
       return false;
@@ -122,51 +125,41 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
       if (running.current === controller) { running.current = null; setBusy(false); }
     }
   }
-  function unlock(file: File) {
-    return run(async signal => {
-      if (file.size > 256) throw new Error("请选择应用数据目录中的 remote-owner.key");
-      const token = (await file.text()).trim();
-      const data = await call<Inventory>(token, signal, "catalog");
-      if (!signal.aborted) { setOwner(token); setInventory(data); }
-    });
-  }
   function mutate(path: string, method: string, body?: unknown, prepare?: (signal: AbortSignal) => Promise<unknown>) {
     return run(async signal => {
       const payload = prepare ? await prepare(signal) : body;
       signal.throwIfAborted();
-      const result = await call<{token: string} | null>(owner, signal, path, method, payload);
+      const result = await call<{token: string} | null>(signal, path, method, payload);
       if (signal.aborted) return;
       if (result?.token) setIssued(result.token);
       setMessage("已保存");
       onChanged();
-      const data = await call<Inventory>(owner, signal, "catalog");
+      const data = await call<Inventory>(signal, "catalog");
       if (!signal.aborted) setInventory(data);
     });
   }
   function refresh() {
     return run(async signal => {
-      const data = await call<Inventory>(owner, signal, "catalog");
+      const data = await call<Inventory>(signal, "catalog");
       if (!signal.aborted) setInventory(data);
     });
   }
   function audit(before = 0) {
     return run(async signal => {
-      const page = await call<Entry[]>(owner, signal, `audit?before=${before}`);
+      const page = await call<Entry[]>(signal, `audit?before=${before}`);
       if (!signal.aborted) { setEntries(old => before ? [...(old || []), ...page] : page); setMore(page.length === 100); }
     });
   }
   function remove(label: string, description: string, action: () => unknown) {
     return <Button type="button" variant="outline" className="min-h-11" onClick={() => { if (window.confirm(description)) action(); }}>{label}</Button>;
   }
-  return <section className="mt-6 space-y-3 border-t pt-4" aria-label="实例管理">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">实例管理</h2>
-      {inventory && <Button variant="outline" onClick={lock}>锁定管理</Button>}
-    </div>
-    {!inventory ? <label className="grid max-w-lg gap-2 text-sm">选择实例管理凭据
-      <span className="text-muted-foreground">文件位于服务端应用目录的 data/remote-owner.key，服务每次启动时更新。</span>
-      <Input type="file" disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void unlock(file); }} />
-    </label> : <fieldset disabled={busy} className="min-w-0 space-y-4" aria-busy={busy}>
-      <div className="flex flex-wrap gap-2">{sections.map(s => <Button key={s} type="button" variant={s === section ? "default" : "outline"} aria-pressed={s === section} onClick={() => { setSection(s); if (s === "审计") void audit(); }}>{s}</Button>)}
+  return <section className="space-y-4" aria-label="实例管理">
+    {!inventory ? (error
+      ? <Button variant="outline" onClick={() => void refresh()}>重新加载</Button>
+      : <p role="status" className="text-sm text-muted-foreground">正在读取主机和工作空间…</p>) : <fieldset disabled={busy} className="min-w-0 space-y-4" aria-busy={busy}>
+      <div className="flex flex-wrap items-center gap-2">{mainSections.map(s => <Button key={s} type="button" variant={s === section ? "secondary" : "ghost"} aria-pressed={s === section} onClick={() => setSection(s)}>{s}</Button>)}
+        <Select className="w-32" aria-label="更多设置" value={section} options={[...advancedSections]} optionLabels={{主机: "更多设置", 工作空间: "更多设置"}}
+          onChange={(value) => { setSection(value); if (value === "审计") void audit(); }} />
         {section !== "审计" && <Button type="button" variant="ghost" onClick={() => void refresh()}>刷新目录</Button>}
       </div>
       {section === "主机" && <>
@@ -200,13 +193,13 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
           const needsKey = inventory.vault_profiles?.some(p => [...prefix,...targets].includes(p.host_id));
           if(needsKey && (!vaultKey || !window.isSecureContext)) throw new Error("请通过 HTTPS 或本机回环地址打开页面并选择解锁文件");
           const path = route ? {route:route.id,revision:route.revision,targets} : {prefix,targets,max_jumps:maxJumps};
-          result = await call<ProbeResult>(owner,signal,"route-probe","POST",{...path,vault_key:needsKey && vaultKey ? encodeBytes(vaultKey) : undefined});
+          result = await call<ProbeResult>(signal,"route-probe","POST",{...path,vault_key:needsKey && vaultKey ? encodeBytes(vaultKey) : undefined});
         });
         return ok ? result : undefined;
       }} review={async (nodes,maxJumps) => {
         let result: ReviewResult | undefined;
         const ok = await run(async signal => {
-          result = await call<ReviewResult>(owner,signal,"route-review","POST",{nodes,max_jumps:maxJumps});
+          result = await call<ReviewResult>(signal,"route-review","POST",{nodes,max_jumps:maxJumps});
         });
         return ok ? result : undefined;
       }} />}
@@ -226,7 +219,7 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
               <CheckSigner key={c.version} check={async () => {
                 let result: SignerStatus | undefined;
                 const ok = await run(async signal => {
-                  result = await call<SignerStatus>(owner,signal,`${endpoint}/status`);
+                  result = await call<SignerStatus>(signal,`${endpoint}/status`);
                   if (result.version !== c.version) throw new Error("凭证版本已变更，请刷新目录。");
                 });
                 return ok ? result : undefined;
@@ -262,11 +255,6 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
         <label className="grid gap-1 text-sm">实例并行作业数<Input type="number" name="parallel" min={1} max={8} defaultValue={inventory.job_policy.parallel} required/></label>
         <label className="grid gap-1 text-sm">每用户待处理作业上限<Input type="number" name="quota" min={1} max={512} defaultValue={inventory.job_policy.quota} required/></label>
       </Edit>}
-      {section === "授权管理员" && <>
-        <Edit title="添加授权管理员" submit={f => mutate("managers","POST",Object.fromEntries(f))}><Text name="username" label="Web 用户名"/></Edit>
-        {inventory.managers.map(username => <div key={username} className="flex flex-wrap items-center justify-between gap-2">{username}
-          {remove("移除管理员",`撤销 ${username} 管理读取授权的权限？`,() => mutate("managers/revoke","POST",{username}))}</div>)}
-      </>}
       {section === "只读凭据" && <>
         <Edit title="签发只读凭据" submit={f => mutate("keys","POST",{id:field(f,"id"),ttl:field(f,"ttl"),subject:{kind:field(f,"kind"),id:field(f,"subject")}})}>
           <Text name="id" label="凭据 ID"/><Kind/><Text name="subject" label="主体 ID"/><Text name="ttl" label="有效期" value="24h"/>
@@ -282,6 +270,6 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
       </div>}
     </fieldset>}
     {message && <p role="status">{message}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </section>;
 }

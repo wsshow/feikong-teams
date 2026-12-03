@@ -11,6 +11,10 @@ fkteams 是基于 AgentKit（底层为 CloudWeGo Eino ADK）的 Go 多智能体�
 - 默认应用目录：`~/.fkteams`；可通过 `FEIKONG_APP_DIR` 覆盖。
 - 完整架构说明见 `docs/architecture.md`；修改跨层依赖或运行链路前先阅读该文档。
 
+## 产品设计原则
+
+面向单用户设计，将复杂留给系统，将便捷留给用户。日常操作复用已有登录状态和配置，只有确实需要用户决定或提供信息时才展示相应步骤。
+
 ## 常用命令
 
 ```bash

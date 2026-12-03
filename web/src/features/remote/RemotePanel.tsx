@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { RefreshCcw } from "lucide-react";
+import { ArrowLeft, FolderOpen, RefreshCcw, Settings2 } from "lucide-react";
 import { WorkspaceJobs } from "./WorkspaceJobs";
 import { RemoteTextEditor } from "./RemoteTextEditor";
 import { OwnerManager } from "./OwnerManager";
@@ -70,6 +70,7 @@ export function RemotePanel() {
   const [selected, setSelected] = useState("");
   const [result, setResult] = useState<Result>(null);
   const [authenticated, setAuthenticated] = useState(false);
+  const [managing, setManaging] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -77,6 +78,7 @@ export function RemotePanel() {
     const expire = () => {
       controller.abort();
       setAuthenticated(false);
+      setManaging(false);
       setResult({ error: "请重新登录非空小队，查看已授权的远程工作空间。" });
     };
     const refresh = () => setRevision((value) => value + 1);
@@ -88,7 +90,7 @@ export function RemotePanel() {
     }).then((items) => {
       if (!controller.signal.aborted) { setAuthenticated(true); setResult({ items }); }
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) { setAuthenticated(false); setResult({ error: errorMessage(error) }); }
+      if (!controller.signal.aborted) { setAuthenticated(false); setManaging(false); setResult({ error: errorMessage(error) }); }
     });
     return () => {
       controller.abort();
@@ -100,16 +102,26 @@ export function RemotePanel() {
   return (
     <div className="h-full overflow-auto p-3 sm:p-6">
       <Panel className="mx-auto max-w-6xl">
-        <PanelHeader className="flex items-center justify-between gap-4">
-          <h1 className="text-lg font-semibold">远程</h1>
-          <Button variant="outline" className="min-h-11" disabled={result === null} onClick={() => setRevision((value) => value + 1)}>
-            <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新
-          </Button>
+        <PanelHeader className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-xl font-semibold">{managing ? "实例管理" : "远程"}</h1>
+          <div className="flex flex-wrap gap-2">
+            {!managing && <Button variant="outline" disabled={result === null} onClick={() => setRevision((value) => value + 1)}>
+              <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新
+            </Button>}
+            {authenticated && (managing || (result && "items" in result && result.items.length > 0)) && <Button variant="outline" onClick={() => setManaging(!managing)}>
+              {managing ? <><ArrowLeft className="h-4 w-4" />返回工作空间</> : <><Settings2 className="h-4 w-4" />实例管理</>}
+            </Button>}
+          </div>
         </PanelHeader>
-        <PanelBody aria-busy={result === null}>
+        <PanelBody hidden={managing} aria-busy={result === null}>
           {result === null ? <p role="status">正在读取工作空间…</p>
             : "error" in result ? <p role="alert">{result.error}</p>
-            : result.items.length === 0 ? <p role="status">当前账号没有获授权的远程工作空间。</p>
+            : result.items.length === 0 ? <div role="status" className="rounded-xl border border-dashed bg-muted/20 px-4 py-8 text-center">
+                <FolderOpen aria-hidden="true" className="mx-auto h-6 w-6 text-muted-foreground" />
+                <h2 className="mt-2 font-semibold">暂无可访问的工作空间</h2>
+                <p className="mt-1 text-sm text-muted-foreground">先添加远程主机，再为它配置工作空间。</p>
+                <Button className="mt-4" onClick={() => setManaging(true)}>管理主机</Button>
+              </div>
             : <table className="w-full table-fixed text-left text-sm">
                 <caption className="sr-only">已授权的远程工作空间</caption>
                 <thead className="text-muted-foreground">
@@ -126,8 +138,8 @@ export function RemotePanel() {
           {result && "items" in result && result.items.filter((item) => item.id === selected).map((workspace) => <WorkspaceDownload key={workspace.id} workspace={workspace} />)}
         {result && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
         {authenticated && <WorkspaceJobs />}
-        {authenticated && <OwnerManager onChanged={() => setRevision(value => value + 1)} />}
         </PanelBody>
+        {authenticated && managing && <PanelBody><OwnerManager onChanged={() => setRevision(value => value + 1)} /></PanelBody>}
       </Panel>
     </div>
   );
