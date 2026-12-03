@@ -12,6 +12,9 @@ var ErrDenied = errors.New("remote workspace access denied")
 
 // Catalog 保存主机、工作空间和显式的读取授权。
 type Catalog interface {
+	CreateAgentCredential(context.Context, string, string) error
+	RotateAgentCredential(context.Context, string, string, int64) error
+	RevokeAgentCredential(context.Context, string, int64) error
 	OwnerInventory(context.Context) (remote.OwnerInventory, error)
 	ManagedGrants(context.Context, remote.Principal) ([]remote.WorkspaceGrants, error)
 	CreateReadKey(context.Context, string, remote.Principal, []byte, int64) error

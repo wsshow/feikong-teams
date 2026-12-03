@@ -30,6 +30,14 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 在“远程资源”页面选择工作空间，输入相对路径后下载。已获授权的 Web 用户也可通过 `GET /api/fkteams/remote/workspaces/docs/file?path=reports%2Fsummary.txt` 读取工作空间内的文件。响应为附件。每次读取单独验证主机密钥和用户授权，最长 30 秒，每文件最多 1 MiB。远端需要 SFTP 子系统和对文件的读取权限。使用服务器端受限的只读账号隔离工作空间，尤其是其他进程可同时修改目录树的场景。客户端拒绝路径穿越、非规范根、符号链接及特殊文件；服务端隔离承担并发替换路径时的访问边界。
 
+## 受管 SSH Agent 凭证
+
+在 **远程资源 → 实例管理 → SSH 凭证** 登记一个稳定 ID 和 SSH Agent 公钥的 SHA-256 指纹。在主机详情的“签名身份”中选中该 ID，再保存读取身份。每台主机仍需分别填写登录用户和经独立核对的主机指纹。SSH Agent 持有私钥，目录只保存公开指纹、版本和撤销状态。
+
+凭证详情列出绑定主机。轮换时先将新身份加入服务进程使用的 SSH Agent，并在目标账号部署相应公钥。随后在页面提交新指纹，当前版本匹配才生效。一次轮换更新所有显式绑定的读取，并中止使用该引用的在途读取。撤销永久停用此 ID，重新绑定需要选取其他有效身份。直接填写指纹的旧配置保持独立；只有改为引用后才参与该引用的轮换与撤销。
+
+本机 CLI 的对应入口是 `credential-add`、`credential-list`、`read-profile-ref`、`credential-rotate` 和 `credential-revoke`。轮换和撤销使用列表中的版本号。凭证变更和审计在同一事务中提交。
+
 ## 查询操作审计
 
 本地管理员使用 `fkteams remote audit 0` 获取最新的 100 条记录。传入本页最后一条的 sequence 获取更早的记录。主机、工作空间、身份绑定和授权变更与审计记录在同一事务中提交。文件读取记录主体链、工作空间、结果和时间，省略文件名、文件内容和签名材料；持久化审计失败时不交付文件。本机管理命令记录为应用目录管理员，通过 HTTP 修改授权记录实际登录的主体。
@@ -59,5 +67,6 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 | Web 下载与直接选中的 Agent 读取 | 已实现单目标直连、固定指纹、有界读取和应用层撤权。Agent 工具按用户与 Agent 取交集 | [本地真实 SSH/SFTP 协议及工具调用测试](../internal/adapters/tools/builtin/ssh/workspace_reader_test.go)、[撤权和持久化测试](../internal/adapters/storage/sqlite/remote_test.go) |
 | 在途操作及应用关闭 | 已验证撤权后丢弃返回数据，以及 HTTP 停止时取消并排空读取和审计 | [HTTP 测试](../internal/adapters/transport/http/handler/remote_test.go) |
 | 平台覆盖 | 远程读取相关 Go 包已对 Linux、macOS、Windows 的 AMD64 与 ARM64 交叉编译。真实协议测试运行在开发机上的临时 SSH/SFTP 服务 | 尚无六平台真实登录验收、第三方 SSH 服务兼容矩阵或吞吐数据 |
+| SSH Agent 凭证引用 | 已实现 Web 与 CLI 登记、绑定、轮换和撤销，保留 v6 直连配置 | 真实 SSH/SFTP 认证、共享身份在途读取、过期版本、重启与迁移测试 |
 | 第一期其余验收 | 三跳实连、两目标共享前缀、上游失效、完整凭证库及多认证方式仍待实现或验证 | 第一期整体验收仍开放 |
 | 后续阶段 | 持久远程执行、可恢复传输、同步、PTY、管理型运维、隧道与外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |

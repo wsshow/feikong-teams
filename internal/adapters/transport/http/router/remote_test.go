@@ -155,7 +155,12 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	}
 	owner("POST", "hosts", `{"id":"dev","address":"localhost:22"}`)
 	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
-	owner("PUT", "hosts/dev/profile", fmt.Sprintf(`{"username":"reader","host_key":%q,"identity":%q}`, fp, fp))
+	credential := fmt.Sprintf(`{"id":"shared","fingerprint":%q}`, fp)
+	run("POST", prefix+"credentials", "", credential, "", 403)
+	owner("POST", "credentials", credential)
+	owner("PUT", "hosts/dev/profile", fmt.Sprintf(`{"username":"reader","host_key":%q,"credential_id":"shared"}`, fp))
+	owner("PUT", "credentials/shared", fmt.Sprintf(`{"version":1,"fingerprint":%q}`, fp))
+	run("POST", prefix+"credentials/shared/revoke", proof, `{"version":1}`, "", 409)
 	owner("POST", "workspaces", `{"id":"docs","host_id":"dev","root":"/srv/docs"}`)
 	run("DELETE", prefix+"hosts/dev", proof, "", "", 409)
 	owner("PUT", "workspaces/docs/grants", `{"subject":{"kind":"client","id":"client"},"allow":true}`)
@@ -174,6 +179,11 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	if strings.Contains(snapshot.Body.String(), secret.Data.Token) || strings.Contains(snapshot.Body.String(), "digest") {
 		t.Fatal("credential disclosed in inventory")
 	}
+	if len(view.Data.Credentials) != 1 || view.Data.Credentials[0].Version != 2 || view.Data.Hosts[0].Profile.CredentialID != "shared" {
+		t.Fatal("missing binding in owner inventory")
+	}
+	run("POST", prefix+"credentials/shared/revoke", proof, `{"version":2}`, secret.Data.Token, 403)
+	owner("POST", "credentials/shared/revoke", `{"version":2}`)
 	owner("DELETE", "keys/test", "")
 	run("GET", "/api/fkteams/remote/workspaces", "", "", secret.Data.Token, 401)
 	owner("POST", "managers/revoke", `{"username":"auditor"}`)

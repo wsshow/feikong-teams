@@ -18,14 +18,21 @@ func (d *Database) OwnerInventory(ctx context.Context) (remote.OwnerInventory, e
 	if err != nil {
 		return inventory, err
 	}
-	inventory.Hosts, err = inventoryRows(ctx, tx, `SELECT h.id,h.address,p.username,p.host_key,p.identity FROM remote_hosts h
+	inventory.Hosts, err = inventoryRows(ctx, tx, `SELECT h.id,h.address,p.username,p.host_key,p.identity,COALESCE(p.credential_id,'') FROM remote_hosts h
 LEFT JOIN remote_read_profiles p ON p.host_id=h.id ORDER BY h.id`, func(rows *sql.Rows, h *remote.ManagedHost) error {
 		var user, hostKey, identity sql.NullString
-		err := rows.Scan(&h.ID, &h.Address, &user, &hostKey, &identity)
+		var credential string
+		err := rows.Scan(&h.ID, &h.Address, &user, &hostKey, &identity, &credential)
 		if user.Valid {
-			h.Profile = &remote.ReadProfile{Username: user.String, HostKey: hostKey.String, Identity: identity.String}
+			h.Profile = &remote.ReadProfile{CredentialID: credential, Username: user.String, HostKey: hostKey.String, Identity: identity.String}
 		}
 		return err
+	})
+	if err != nil {
+		return inventory, err
+	}
+	inventory.Credentials, err = inventoryRows(ctx, tx, "SELECT id,fingerprint,version,revoked FROM remote_agent_credentials ORDER BY id", func(rows *sql.Rows, c *remote.AgentCredential) error {
+		return rows.Scan(&c.ID, &c.Fingerprint, &c.Version, &c.Revoked)
 	})
 	if err != nil {
 		return inventory, err

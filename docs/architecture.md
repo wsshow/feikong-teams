@@ -134,3 +134,5 @@ AgentKit 接收本次运行的历史输入，不另外启用其会话持久化�
 编码约定和命令见[开发指南](../AGENTS.md)。`internal/architecture` 测试约束分层和 SDK 位置。跨包或运行行为变更运行 `make check`，并发变更加跑相关包 `go test -race`。
 
 当前 Claude adapter 的 `Stream` 存在上游数据竞争，`TestClaudeReportsCacheUsageThroughRunner` 可在 `-race` 下复现；升级依赖后应复测。依赖版本以 `go.mod` 为准。
+
+受管 SSH Agent 凭证按稳定 ID 引用，SQLite v7 保存公开指纹、版本及撤销状态。读取目标在校验授权的查询中解析引用，轮换与撤销由实例级远程目录中止使用旧身份的活动读取。直接使用公钥指纹的历史配置继续按原身份解析。

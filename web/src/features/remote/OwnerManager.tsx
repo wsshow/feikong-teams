@@ -5,15 +5,17 @@ import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/errors";
 
 interface Subject { kind: string; id: string }
-interface Profile { username: string; host_key: string; identity: string }
+interface Credential { id: string; fingerprint: string; version: number; revoked: boolean }
+interface Profile { credential_id?: string; username: string; host_key: string; identity: string }
 interface Inventory {
+  credentials: Credential[];
   hosts: { id: string; address: string; profile?: Profile }[];
   workspaces: { workspace: { id: string; host_id: string; root: string }; readers: Subject[] }[];
   managers: string[];
   keys: { id: string; subject: Subject; expires: number }[];
 }
 interface Entry { sequence: number; at: string; action: string; resource: string; actors: Subject[]; subject?: Subject; outcome: string }
-const sections = ["主机", "工作空间", "授权管理员", "只读凭据", "审计"] as const;
+const sections = ["主机", "SSH 凭证", "工作空间", "授权管理员", "只读凭据", "审计"] as const;
 const subjectNames: Record<string, string> = { user: "用户", client: "客户端", agent: "智能体", system: "系统" };
 function who(p: Subject) { return `${subjectNames[p.kind] || p.kind} · ${p.id}`; }
 function field(form: FormData, key: string) { return String(form.get(key) || ""); }
@@ -35,6 +37,20 @@ function Edit({ title, submit, children }: { title: string; submit: (data: FormD
   return <form className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2" onSubmit={save}>
     {children}<Button className="min-h-11 self-end sm:justify-self-start" type="submit">{title}</Button>
   </form>;
+}
+
+function ProfileIdentity({ profile, credentials }: { profile?: Profile; credentials: Credential[] }) {
+  const [selected, setSelected] = useState(profile?.credential_id || "");
+  return <>
+    <label className="grid gap-1 text-sm">签名身份
+      <select className="min-h-10 rounded-md border bg-background px-2" name="credential_id" value={selected} onChange={e => setSelected(e.target.value)}>
+        <option value="">直接填写公钥指纹</option>
+        {credentials.filter(c => !c.revoked || c.id === profile?.credential_id).map(c =>
+          <option key={c.id} value={c.id} disabled={c.revoked}>{c.id} · v{c.version}{c.revoked && "（已撤销）"}</option>)}
+      </select>
+    </label>
+    {!selected && <Text name="identity" label="SSH Agent 公钥指纹" placeholder="SHA256:…" value={profile?.identity}/>}
+  </>;
 }
 
 export function OwnerManager({ onChanged }: { onChanged: () => void }) {
@@ -131,10 +147,31 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
           <div className="mt-3 space-y-2"><Edit key={JSON.stringify(h.profile)} title="保存读取身份" submit={f => mutate(`hosts/${encodeURIComponent(h.id)}/profile`, "PUT", Object.fromEntries(f))}>
             <Text name="username" label="远端只读用户名" value={h.profile?.username}/>
             <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={h.profile?.host_key}/>
-            <Text name="identity" label="SSH Agent 公钥指纹" placeholder="SHA256:…" value={h.profile?.identity}/>
+            <ProfileIdentity profile={h.profile} credentials={inventory.credentials || []} />
           </Edit>
           {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</div>
         </details>)}
+      </>}
+      {section === "SSH 凭证" && <>
+        <Edit title="登记 SSH 凭证" submit={f => mutate("credentials","POST",Object.fromEntries(f))}>
+          <Text name="id" label="凭证 ID"/>
+          <Text name="fingerprint" label="SSH Agent 公钥指纹" placeholder="SHA256:…"/>
+        </Edit>
+        {(inventory.credentials || []).map(c => {
+          const endpoint = `credentials/${encodeURIComponent(c.id)}`;
+          const bound = inventory.hosts.filter(h => h.profile?.credential_id === c.id).map(h => h.id);
+          return <details key={c.id} className="space-y-2 rounded-lg border p-3">
+            <summary className="cursor-pointer break-all">{c.id} · v{c.version} · {c.revoked ? "已撤销" : "可用"}</summary>
+            <p className="break-all font-mono text-sm">{c.fingerprint}</p>
+            <p className="break-all text-sm">绑定主机：{bound.join("、") || "无"}</p>
+            {!c.revoked && <>
+              <Edit title="轮换公钥" submit={f => window.confirm(`轮换 ${c.id} 并中断使用旧身份的读取？`) ? mutate(endpoint, "PUT", {fingerprint:field(f,"fingerprint"),version:c.version}) : Promise.resolve(false)}>
+                <Text name="fingerprint" label="新公钥指纹" placeholder="SHA256:…"/>
+              </Edit>
+              {remove("撤销 SSH 凭证", `永久撤销 ${c.id} 并中断绑定主机的读取？`, () => mutate(`${endpoint}/revoke`, "POST", {version:c.version}))}
+            </>}
+          </details>;
+        })}
       </>}
       {section === "工作空间" && <>
         {inventory.hosts.length === 0 ? <p>请先添加主机。</p> : <Edit title="添加工作空间" submit={f => mutate("workspaces","POST",Object.fromEntries(f))}>

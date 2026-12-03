@@ -1,0 +1,149 @@
+package sqlite
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	appremote "fkteams/internal/app/remote"
+	domain "fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
+)
+
+func TestSharedSigningIdentityRotationAndRevocation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	dbPath := filepath.Join(t.TempDir(), "db")
+	db, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	reader := delayedReader{started: make(chan string, 2)}
+	c := appremote.NewCatalog(db, reader)
+	first := "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	second := "SHA256:" + base64.RawStdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	user := domain.Principal{Kind: "user", ID: "reader"}
+	chain := []domain.Principal{user}
+	check(c.CreateAgentCredential(ctx, "shared", first))
+	profile := domain.ReadProfile{Username: "reader", HostKey: first, CredentialID: "shared"}
+	hosts := []string{"east", "west"}
+	for _, id := range hosts {
+		check(c.CreateHost(ctx, domain.Host{ID: id, Address: "localhost:22"}))
+		check(c.CreateWorkspace(ctx, domain.Workspace{ID: id, HostID: id, Root: "/docs"}))
+		check(c.SetReadProfile(ctx, id, profile))
+		check(c.SetReadGrant(ctx, id, user, true))
+	}
+	if err := c.CreateAgentCredential(ctx, "shared", second); err == nil {
+		t.Fatal("overwrote credential")
+	}
+	for _, bad := range []domain.ReadProfile{
+		{Username: "reader", HostKey: first, Identity: second, CredentialID: "shared"},
+		{Username: "reader", HostKey: first, CredentialID: "missing"},
+	} {
+		if err := c.SetReadProfile(ctx, "east", bad); err == nil {
+			t.Fatal("invalid binding accepted")
+		}
+	}
+	for _, rotate := range []bool{true, false} {
+		done := make(chan error, 2)
+		for _, id := range hosts {
+			go func() {
+				data, err := c.ReadFile(ctx, chain, id, "one")
+				if len(data) > 0 {
+					err = errors.New("stale bytes released")
+				}
+				done <- err
+			}()
+		}
+		for range hosts {
+			select {
+			case <-reader.started:
+			case <-ctx.Done():
+				t.Fatal("read never started")
+			}
+		}
+		if rotate {
+			check(c.RotateAgentCredential(ctx, "shared", second, 1))
+			if err := c.RevokeAgentCredential(ctx, "shared", 1); err == nil {
+				t.Fatal("stale mutation succeeded")
+			}
+			for _, id := range hosts {
+				target, err := db.ReadTarget(ctx, id, chain)
+				check(err)
+				if target.Profile.Identity != second || target.Profile.HostKey != first {
+					t.Fatal("rotation did not preserve host trust")
+				}
+			}
+		} else {
+			check(c.RevokeAgentCredential(ctx, "shared", 2))
+		}
+		for range hosts {
+			select {
+			case err := <-done:
+				if !errors.Is(err, port.ErrDenied) {
+					t.Fatalf("old read returned %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("read survived credential change")
+			}
+		}
+	}
+	check(db.Close())
+	db, err = Open(ctx, dbPath)
+	check(err)
+	c = appremote.NewCatalog(db, nil)
+	for _, id := range hosts {
+		if _, err := db.ReadTarget(ctx, id, chain); !errors.Is(err, port.ErrDenied) {
+			t.Fatal("revocation lost after restart")
+		}
+	}
+	if c.CreateAgentCredential(ctx, "shared", first) == nil || c.SetReadProfile(ctx, "east", profile) == nil || c.RotateAgentCredential(ctx, "shared", first, 3) == nil {
+		t.Fatal("revoked identity revived")
+	}
+	inventory, err := c.OwnerInventory(ctx)
+	check(err)
+	if len(inventory.Credentials) != 1 || !inventory.Credentials[0].Revoked || inventory.Credentials[0].Version != 3 {
+		t.Fatal("invalid credential inventory")
+	}
+}
+
+func TestUpgradeV6KeepsExistingDirectProfile(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.db.Exec(`ALTER TABLE remote_read_profiles DROP COLUMN credential_id;
+ DROP TABLE remote_agent_credentials; PRAGMA user_version=6;
+ INSERT INTO remote_hosts VALUES ('legacy','localhost:22');
+ INSERT INTO remote_workspaces VALUES ('docs','legacy','/docs');
+ INSERT INTO remote_read_grants VALUES('docs','user','operator');
+ INSERT INTO remote_read_profiles VALUES ('legacy','reader','old-host','old-identity');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	target, err := db.ReadTarget(ctx, "docs", []domain.Principal{{Kind: "user", ID: "operator"}})
+	if err != nil || target.Profile.Identity != "old-identity" || target.Profile.CredentialID != "" {
+		t.Fatal("upgrade changed legacy identity")
+	}
+}

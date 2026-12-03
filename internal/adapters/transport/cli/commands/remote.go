@@ -56,6 +56,30 @@ func remoteCommand(opts Options) *ucli.Command {
 		sub("read-profile", "绑定主机与 SSH Agent 公钥指纹", "HOST_ID USER HOST_FINGERPRINT IDENTITY_FINGERPRINT", 4, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.SetReadProfile(ctx, a[0], remote.ReadProfile{Username: a[1], HostKey: a[2], Identity: a[3]})
 		}),
+		sub("credential-add", "登记 SSH Agent 凭证引用", "CREDENTIAL_ID FINGERPRINT", 2, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.CreateAgentCredential(ctx, a[0], a[1])
+		}),
+		sub("credential-list", "查看 SSH Agent 凭证及版本", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) {
+			inventory, err := c.OwnerInventory(ctx)
+			return inventory.Credentials, err
+		}),
+		sub("credential-rotate", "轮换指定版本的凭证", "CREDENTIAL_ID VERSION FINGERPRINT", 3, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			v, err := strconv.ParseInt(a[1], 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			return nil, c.RotateAgentCredential(ctx, a[0], a[2], v)
+		}),
+		sub("credential-revoke", "永久撤销指定版本的凭证", "CREDENTIAL_ID VERSION", 2, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			v, err := strconv.ParseInt(a[1], 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			return nil, c.RevokeAgentCredential(ctx, a[0], v)
+		}),
+		sub("read-profile-ref", "绑定主机信任与受管凭证", "HOST_ID USER HOST_FINGERPRINT CREDENTIAL_ID", 4, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.SetReadProfile(ctx, a[0], remote.ReadProfile{Username: a[1], HostKey: a[2], CredentialID: a[3]})
+		}),
 		sub("host-list", "查看主机", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) { return c.Hosts(ctx) }),
 		sub("host-remove", "移除未使用的主机", "HOST_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.DeleteHost(ctx, a[0])

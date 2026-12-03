@@ -111,8 +111,9 @@ PRAGMA user_version=3;`
 
 // SetReadProfile 原子更新单台主机的只读连接身份。
 func (d *Database) SetReadProfile(ctx context.Context, id string, p remote.ReadProfile) error {
-	return d.changeResource(ctx, event.ActionRemoteBindProfile, id, nil, `INSERT INTO remote_read_profiles(host_id,username,host_key,identity) VALUES(?,?,?,?)
- ON CONFLICT(host_id) DO UPDATE SET username=excluded.username, host_key=excluded.host_key, identity=excluded.identity`, id, p.Username, p.HostKey, p.Identity)
+	return d.changeResource(ctx, event.ActionRemoteBindProfile, id, nil, `INSERT INTO remote_read_profiles(host_id,username,host_key,identity,credential_id)
+ SELECT ?,?,?,?,NULLIF(?,'') WHERE ?='' OR EXISTS(SELECT 1 FROM remote_agent_credentials WHERE id=? AND revoked=0)
+ ON CONFLICT(host_id) DO UPDATE SET username=excluded.username, host_key=excluded.host_key, identity=excluded.identity, credential_id=excluded.credential_id`, id, p.Username, p.HostKey, p.Identity, p.CredentialID, p.CredentialID, p.CredentialID)
 }
 
 // ReadTarget 在同一查询内检查授权并解析目标，隐藏不可见资源。
@@ -122,10 +123,11 @@ func (d *Database) ReadTarget(ctx context.Context, id string, chain []remote.Pri
 		return t, port.ErrDenied
 	}
 	var q strings.Builder
-	q.WriteString(`SELECT w.id,w.host_id,w.root,h.address,p.username,p.host_key,p.identity
- FROM remote_workspaces w JOIN remote_hosts h ON h.id=w.host_id JOIN remote_read_profiles p ON p.host_id=h.id WHERE w.id=?`)
+	q.WriteString(`SELECT w.id,w.host_id,w.root,h.address,p.username,p.host_key,COALESCE(c.fingerprint,p.identity),COALESCE(p.credential_id,'')
+ FROM remote_workspaces w JOIN remote_hosts h ON h.id=w.host_id JOIN remote_read_profiles p ON p.host_id=h.id LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id
+ WHERE w.id=? AND (p.credential_id IS NULL OR c.revoked=0)`)
 	args := append([]any{id}, appendGrantFilter(&q, chain)...)
-	err := d.db.QueryRowContext(ctx, q.String(), args...).Scan(&t.Workspace.ID, &t.Workspace.HostID, &t.Workspace.Root, &t.Address, &t.Profile.Username, &t.Profile.HostKey, &t.Profile.Identity)
+	err := d.db.QueryRowContext(ctx, q.String(), args...).Scan(&t.Workspace.ID, &t.Workspace.HostID, &t.Workspace.Root, &t.Address, &t.Profile.Username, &t.Profile.HostKey, &t.Profile.Identity, &t.Profile.CredentialID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = port.ErrDenied
 	}

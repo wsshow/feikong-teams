@@ -56,6 +56,20 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		OK(c, data)
 	})
+	type credentialChange struct {
+		ID          string `json:"id"`
+		Fingerprint string `json:"fingerprint"`
+		Version     int64  `json:"version"`
+	}
+	routes.POST("/credentials", ownerMutation(func(ctx context.Context, _ string, p credentialChange) error {
+		return rt.RemoteCatalog.CreateAgentCredential(ctx, p.ID, p.Fingerprint)
+	}))
+	routes.PUT("/credentials/:id", ownerMutation(func(ctx context.Context, id string, p credentialChange) error {
+		return rt.RemoteCatalog.RotateAgentCredential(ctx, id, p.Fingerprint, p.Version)
+	}))
+	routes.POST("/credentials/:id/revoke", ownerMutation(func(ctx context.Context, id string, p credentialChange) error {
+		return rt.RemoteCatalog.RevokeAgentCredential(ctx, id, p.Version)
+	}))
 	routes.POST("/hosts", ownerMutation(func(ctx context.Context, _ string, h remote.Host) error { return rt.RemoteCatalog.CreateHost(ctx, h) }))
 	routes.PUT("/hosts/:id/profile", ownerMutation(func(ctx context.Context, id string, p remote.ReadProfile) error {
 		return rt.RemoteCatalog.SetReadProfile(ctx, id, p)

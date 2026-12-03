@@ -64,14 +64,27 @@ test("owner uses the credential picker, registers a host and locks the inventory
   const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
   const originals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis,k)]));
   const proof = crypto.randomUUID();
-  const hosts: {id:string;address:string}[] = [];
+  const hosts: {id:string;address:string;profile?:unknown}[] = [];
+  const credentials: {id:string;fingerprint:string;version:number;revoked:boolean}[] = [];
+  dom.window.confirm = () => true;
   Object.assign(globalThis, { window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true,
     fetch: async (path:string, init:RequestInit) => {
       let data: unknown = [];
       if (path.includes("/admin/")) {
         expect(new Headers(init.headers).get("X-Fkteams-Remote-Owner")).toBe(proof);
         if (path.endsWith("/hosts")) hosts.push(JSON.parse(String(init.body)));
-        if (path.endsWith("/catalog")) data={hosts, workspaces:[],keys:[],managers:[]};
+        if (path.endsWith("/credentials")) credentials.push({...JSON.parse(String(init.body)),version:1,revoked:false});
+        if (path.endsWith("/profile")) hosts[0].profile = JSON.parse(String(init.body));
+        if (path.endsWith("/credentials/signer")) {
+          const payload=JSON.parse(String(init.body));
+          expect(payload.version).toBe(1);
+          Object.assign(credentials[0], {version:2, fingerprint:payload.fingerprint});
+        }
+        if (path.endsWith("/credentials/signer/revoke")) {
+          expect(JSON.parse(String(init.body)).version).toBe(2);
+          Object.assign(credentials[0], {version:3, revoked:true});
+        }
+        if (path.endsWith("/catalog")) data={hosts, credentials, workspaces:[],keys:[],managers:[]};
       }
       return Response.json({code:0,data});
     },
@@ -89,6 +102,28 @@ test("owner uses the credential picker, registers a host and locks the inventory
     await act(async () => form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
     expect(hosts).toEqual([{id:"build",address:"localhost:22"}]);
     expect(container.textContent).toContain("localhost:22");
+    async function press(label: string) {
+      const button=[...container.querySelectorAll("button")].find(b=>b.textContent===label)!;
+      await act(async()=>button.click());
+    }
+    async function submit(label:string,values:Record<string,string>) {
+      const form=[...container.querySelectorAll("form")].find(f=>f.querySelector("button")?.textContent===label)!;
+      for(const [name,value] of Object.entries(values)) form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value=value;
+      await act(async()=>form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
+    }
+    await press("SSH 凭证");
+    await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
+    await press("主机");
+    const select=container.querySelector<HTMLSelectElement>('select[name="credential_id"]')!;
+    await act(async()=>{select.value="signer";select.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
+    await submit("保存读取身份",{username:"reader",host_key:"pin"});
+    expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
+    await press("SSH 凭证");
+    expect(container.textContent).toContain("绑定主机：build");
+    await submit("轮换公钥",{fingerprint:"second"});
+    expect(credentials[0].fingerprint).toBe("second");
+    await press("撤销 SSH 凭证");
+    expect(container.textContent).toContain("已撤销");
     await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent==="锁定管理")!.click());
     expect(container.textContent).not.toContain("localhost:22");
     expect(container.querySelector("input[type=file]")).not.toBeNull();

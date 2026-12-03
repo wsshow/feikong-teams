@@ -154,7 +154,11 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		if err := catalog.CreateWorkspace(ctx, domain.Workspace{ID: "docs", HostID: "target", Root: root}); err != nil {
 			t.Fatal(err)
 		}
-		if err := catalog.SetReadProfile(ctx, "target", target.Profile); err != nil {
+		if err := catalog.CreateAgentCredential(ctx, "signer", target.Profile.Identity); err != nil {
+			t.Fatal(err)
+		}
+		bound := domain.ReadProfile{Username: target.Profile.Username, HostKey: target.Profile.HostKey, CredentialID: "signer"}
+		if err := catalog.SetReadProfile(ctx, "target", bound); err != nil {
 			t.Fatal(err)
 		}
 		user := domain.Principal{Kind: "user", ID: "operator"}

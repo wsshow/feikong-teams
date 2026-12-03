@@ -17,9 +17,9 @@ import (
 )
 
 type fileRead struct {
-	workspace, host string
-	chain           []domain.Principal
-	cancel          context.CancelCauseFunc
+	workspace, host, credential string
+	chain                       []domain.Principal
+	cancel                      context.CancelCauseFunc
 }
 
 // ErrReadCapacity 表示实例的并发读取名额已满。
@@ -28,17 +28,26 @@ var ErrReadCapacity = errors.New("remote read capacity reached")
 // ErrInvalidPath 表示目标不是有效的相对文件路径。
 var ErrInvalidPath = errors.New("invalid workspace-relative file path")
 
+func validFingerprint(fp string) bool {
+	raw, ok := strings.CutPrefix(fp, "SHA256:")
+	digest, err := base64.RawStdEncoding.Strict().DecodeString(raw)
+	return ok && err == nil && len(digest) == 32 && base64.RawStdEncoding.EncodeToString(digest) == raw
+}
+
 // SetReadProfile 更换主机信任或认证身份时中断使用旧身份的读取。
 func (c *Catalog) SetReadProfile(ctx context.Context, host string, p domain.ReadProfile) error {
 	if !resourceID.MatchString(host) || p.Username == "" || len(p.Username) > 255 || strings.TrimSpace(p.Username) != p.Username || strings.IndexFunc(p.Username, unicode.IsControl) >= 0 {
 		return errors.New("invalid SSH login identity")
 	}
-	for _, fp := range []string{p.HostKey, p.Identity} {
-		raw, ok := strings.CutPrefix(fp, "SHA256:")
-		digest, err := base64.RawStdEncoding.Strict().DecodeString(raw)
-		if !ok || err != nil || len(digest) != 32 {
-			return errors.New("expected SHA256 SSH fingerprint")
+	if !validFingerprint(p.HostKey) {
+		return errors.New("invalid host key fingerprint")
+	}
+	if p.CredentialID != "" {
+		if !resourceID.MatchString(p.CredentialID) || p.Identity != "" {
+			return errors.New("expected one credential source")
 		}
+	} else if !validFingerprint(p.Identity) {
+		return errors.New("invalid identity fingerprint")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -94,7 +103,7 @@ func (c *Catalog) ReadFile(ctx context.Context, chain []domain.Principal, id, na
 		c.mu.Unlock()
 		return nil, ErrReadCapacity
 	}
-	active = &fileRead{workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
+	active = &fileRead{credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
 	c.active[active] = struct{}{}
 	c.mu.Unlock()
 	data, err = c.reader.ReadFile(ctx, target, name)
