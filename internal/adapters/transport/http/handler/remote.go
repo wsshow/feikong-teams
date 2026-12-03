@@ -78,3 +78,32 @@ func (rt *Runtime) RemoteFileHandler() gin.HandlerFunc {
 		c.Data(http.StatusOK, "application/octet-stream", data)
 	}
 }
+
+// RemoteGrantHandler 以经过认证的管理员身份在线变更远程资源读取授权。
+func (rt *Runtime) RemoteGrantHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		chain := rt.remotePrincipal(c)
+		if chain == nil {
+			return
+		}
+		var req struct {
+			Subject remote.Principal `json:"subject"`
+			Allow   *bool            `json:"allow"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil || req.Allow == nil {
+			Fail(c, http.StatusBadRequest, "需提供授权主体与 allow 布尔值")
+			return
+		}
+		err := rt.RemoteCatalog.ManageReadGrant(c.Request.Context(), chain[0], c.Param("workspaceID"), req.Subject, *req.Allow)
+		switch {
+		case err == nil:
+			OK(c, nil)
+		case errors.Is(err, port.ErrDenied):
+			Fail(c, http.StatusForbidden, "需要远程授权管理权限")
+		case errors.Is(err, appremote.ErrInvalidGrant):
+			Fail(c, http.StatusBadRequest, "无效的工作空间或授权主体")
+		default:
+			Fail(c, http.StatusConflict, "授权未保存，请确认工作空间存在")
+		}
+	}
+}

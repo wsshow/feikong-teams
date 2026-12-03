@@ -21,7 +21,8 @@ type Catalog interface {
 	DeleteHost(context.Context, string) error
 	CreateWorkspace(context.Context, remote.Workspace) error
 	DeleteWorkspace(context.Context, string) error
-	SetReadGrant(context.Context, string, remote.Principal, bool) error
+	SetManager(context.Context, string, bool) error
+	SetReadGrant(context.Context, remote.Principal, string, remote.Principal, bool) error
 	Workspaces(context.Context, []remote.Principal) ([]remote.Workspace, error)
 }
 

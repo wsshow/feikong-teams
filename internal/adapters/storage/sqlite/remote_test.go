@@ -108,7 +108,7 @@ func TestRemoteCatalogUpgradeRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 制造 v1 表名冲突，验证整个 v2 迁移回滚。
-	_, err = db.db.Exec("DROP TABLE remote_audit; DROP TABLE remote_read_profiles; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
+	_, err = db.db.Exec("DROP TABLE remote_grant_managers; DROP TABLE remote_audit; DROP TABLE remote_read_profiles; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,5 +242,47 @@ func TestRemoteAuditAtomicGrantsAndCursor(t *testing.T) {
 	visible, err := c.Visible(ctx, []domain.Principal{p})
 	if err != nil || len(visible) != 1 {
 		t.Fatalf("grant did not roll back: %v %v", visible, err)
+	}
+}
+
+func TestOnlineGrantManagerCannotSelfElevate(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := appremote.NewCatalog(db, nil)
+	p := domain.Principal{Kind: "user", ID: "operator"}
+	if err := c.CreateHost(ctx, domain.Host{ID: "h", Address: "localhost:22"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateWorkspace(ctx, domain.Workspace{ID: "w", HostID: "h", Root: "/docs"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ManageReadGrant(ctx, p, "w", p, true); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+	if err := c.SetManager(ctx, p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ManageReadGrant(ctx, p, "w", p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ManageReadGrant(ctx, p, "w", p, false); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := c.AuditBefore(ctx, 0)
+	if err != nil || entries[0].Actors[0] != p || entries[0].Action != event.ActionRemoteRevokeRead {
+		t.Fatalf("manager audit: %v %v", entries, err)
+	}
+	if err := c.SetManager(ctx, p.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ManageReadGrant(ctx, p, "w", p, true); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+	if err := c.ManageReadGrant(ctx, domain.LocalAdmin(), "w", p, true); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
 	}
 }

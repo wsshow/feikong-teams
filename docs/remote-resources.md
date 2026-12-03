@@ -28,4 +28,8 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 ## 查询操作审计
 
-本地管理员使用 `fkteams remote audit 0` 获取最新的 100 条记录。传入本页最后一条的 sequence 获取更早的记录。主机、工作空间、身份绑定和授权变更与审计记录在同一事务中提交。文件读取记录主体链、工作空间、结果和时间，省略文件名、文件内容和签名材料；持久化审计失败时不交付文件。当前管理命令的审计主体为应用目录的本地管理员。
+本地管理员使用 `fkteams remote audit 0` 获取最新的 100 条记录。传入本页最后一条的 sequence 获取更早的记录。主机、工作空间、身份绑定和授权变更与审计记录在同一事务中提交。文件读取记录主体链、工作空间、结果和时间，省略文件名、文件内容和签名材料；持久化审计失败时不交付文件。本机管理命令记录为应用目录管理员，通过 HTTP 修改授权记录实际登录的主体。
+
+## 运行中授权与撤权
+
+本机管理员可在启动服务前执行 `fkteams remote manager-add alice` 授予指定 Web 用户管理工作空间读取授权的权限。登录后调用 `PUT /api/fkteams/remote/workspaces/docs/read-grants`，请求体示例为 `{"subject":{"kind":"user","id":"alice"},"allow":false}`。allow 为 true 时授予权限，为 false 时撤销。管理权限和文件读取权限分别检查。已认证但未获管理权限的用户收到 HTTP 403。变更与操作人审计同时提交，撤权也会中止相关的在途文件读取。使用 `manager-remove` 可移除该用户的管理权限。

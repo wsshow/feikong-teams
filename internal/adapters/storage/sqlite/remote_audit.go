@@ -8,6 +8,7 @@ import (
 
 	"fkteams/internal/domain/event"
 	"fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
 )
 
 const remoteAuditSchema = `
@@ -41,11 +42,27 @@ func (d *Database) RecordAudit(ctx context.Context, e remote.AuditEntry) error {
 }
 
 func (d *Database) changeResource(ctx context.Context, action, id string, subject *remote.Principal, query string, args ...any) error {
+	return d.changeResourceAs(ctx, remote.LocalAdmin(), action, id, subject, query, args...)
+}
+
+func (d *Database) changeResourceAs(ctx context.Context, actor remote.Principal, action, id string, subject *remote.Principal, query string, args ...any) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if actor != remote.LocalAdmin() {
+		if actor.Kind != "user" {
+			return port.ErrDenied
+		}
+		var enabled bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM remote_grant_managers WHERE username=?)", actor.ID).Scan(&enabled); err != nil {
+			return err
+		}
+		if !enabled {
+			return port.ErrDenied
+		}
+	}
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -60,7 +77,7 @@ func (d *Database) changeResource(ctx context.Context, action, id string, subjec
 		}
 		return tx.Commit()
 	}
-	entry := remote.AuditEntry{Action: action, Resource: id, Actors: []remote.Principal{{Kind: "system", ID: "local-admin"}}, Subject: subject, Outcome: "ok"}
+	entry := remote.AuditEntry{Action: action, Resource: id, Actors: []remote.Principal{actor}, Subject: subject, Outcome: "ok"}
 	if err := writeRemoteAudit(ctx, tx, entry); err != nil {
 		return err
 	}
@@ -91,4 +108,18 @@ func (d *Database) AuditBefore(ctx context.Context, before int64) ([]remote.Audi
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+const remoteManagerSchema = `CREATE TABLE remote_grant_managers(username TEXT PRIMARY KEY NOT NULL);
+PRAGMA user_version=5;`
+
+// SetManager 在本机管理员事务内变更 Web 用户的授权管理权限。
+func (d *Database) SetManager(ctx context.Context, id string, allow bool) error {
+	query := "DELETE FROM remote_grant_managers WHERE username=?"
+	action := event.ActionRemoteRevokeManager
+	if allow {
+		query = "INSERT INTO remote_grant_managers(username) VALUES(?) ON CONFLICT DO NOTHING"
+		action = event.ActionRemoteGrantManager
+	}
+	return d.changeResource(ctx, action, id, &remote.Principal{Kind: "user", ID: id}, query, id)
 }

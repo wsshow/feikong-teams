@@ -61,14 +61,14 @@ func (d *Database) DeleteWorkspace(ctx context.Context, id string) error {
 }
 
 // SetReadGrant 幂等修改指定主体的授权。
-func (d *Database) SetReadGrant(ctx context.Context, id string, p remote.Principal, allow bool) error {
+func (d *Database) SetReadGrant(ctx context.Context, actor remote.Principal, id string, p remote.Principal, allow bool) error {
 	action := event.ActionRemoteRevokeRead
 	query := "DELETE FROM remote_read_grants WHERE workspace_id=? AND kind=? AND principal=?"
 	if allow {
 		action = event.ActionRemoteGrantRead
 		query = "INSERT INTO remote_read_grants(workspace_id,kind,principal) VALUES(?,?,?) ON CONFLICT DO NOTHING"
 	}
-	return d.changeResource(ctx, action, id, &p, query, id, p.Kind, p.ID)
+	return d.changeResourceAs(ctx, actor, action, id, &p, query, id, p.Kind, p.ID)
 }
 
 // Workspaces 在同一数据库快照中过滤调用链的全部授权。

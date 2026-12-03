@@ -105,12 +105,35 @@ func validPrincipal(p domain.Principal) bool {
 
 // SetReadGrant 增加或撤销主体对工作空间的显式读取授权。
 func (c *Catalog) SetReadGrant(ctx context.Context, id string, p domain.Principal, allow bool) error {
+	return c.setReadGrant(ctx, domain.LocalAdmin(), id, p, allow)
+}
+
+// SetManager 由本机管理员授权或撤销某个 Web 用户管理读取权限的能力。
+func (c *Catalog) SetManager(ctx context.Context, id string, allow bool) error {
+	if !validPrincipal(domain.Principal{Kind: "user", ID: id}) {
+		return errors.New("invalid manager identity")
+	}
+	return c.store.SetManager(ctx, id, allow)
+}
+
+// ManageReadGrant 以已认证的 Web 用户身份申请修改资源授权。
+func (c *Catalog) ManageReadGrant(ctx context.Context, actor domain.Principal, id string, p domain.Principal, allow bool) error {
+	if actor.Kind != "user" || !validPrincipal(actor) {
+		return port.ErrDenied
+	}
+	return c.setReadGrant(ctx, actor, id, p, allow)
+}
+
+// ErrInvalidGrant 表示无效的工作空间或权限主体。
+var ErrInvalidGrant = errors.New("invalid workspace or principal")
+
+func (c *Catalog) setReadGrant(ctx context.Context, actor domain.Principal, id string, p domain.Principal, allow bool) error {
 	if !resourceID.MatchString(id) || !validPrincipal(p) {
-		return errors.New("invalid workspace or principal")
+		return ErrInvalidGrant
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.store.SetReadGrant(ctx, id, p, allow); err != nil {
+	if err := c.store.SetReadGrant(ctx, actor, id, p, allow); err != nil {
 		return err
 	}
 	if !allow {

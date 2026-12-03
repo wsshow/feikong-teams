@@ -44,3 +44,6 @@ type AuditEntry struct {
 	Subject  *Principal  `json:"subject,omitempty"`
 	Outcome  string      `json:"outcome"`
 }
+
+// LocalAdmin 表示已持有应用目录锁的本机管理入口。
+func LocalAdmin() Principal { return Principal{Kind: "system", ID: "local-admin"} }

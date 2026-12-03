@@ -66,6 +66,12 @@ func remoteCommand(opts Options) *ucli.Command {
 		sub("workspace-remove", "移除工作空间及其授权", "WORKSPACE_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.DeleteWorkspace(ctx, a[0])
 		}),
+		sub("manager-add", "允许某个 Web 用户管理远程工作空间读取授权", "USERNAME", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.SetManager(ctx, a[0], true)
+		}),
+		sub("manager-remove", "撤销 Web 用户的授权管理权限", "USERNAME", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.SetManager(ctx, a[0], false)
+		}),
 		sub("audit", "分页查询操作审计，0 表示最新一页", "BEFORE_SEQUENCE", 1, func(ctx context.Context, c *appremote.Catalog, args []string) (any, error) {
 			before, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil {
