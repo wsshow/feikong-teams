@@ -67,6 +67,9 @@ func remoteCommand(opts Options) *ucli.Command {
 		sub("credential-add", "登记 SSH Agent 凭证引用", "CREDENTIAL_ID FINGERPRINT", 2, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.CreateAgentCredential(ctx, a[0], a[1])
 		}),
+		sub("credential-status", "检查已登记指纹是否加载在服务端 SSH Agent 中", "CREDENTIAL_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return c.InspectAgentCredential(ctx, a[0])
+		}),
 		sub("credential-list", "查看 SSH Agent 凭证及版本", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) {
 			inventory, err := c.OwnerInventory(ctx)
 			return inventory.Credentials, err

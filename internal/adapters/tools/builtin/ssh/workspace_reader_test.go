@@ -102,7 +102,12 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 			go func() { defer conn.Close(); _ = agent.ServeAgent(ring, conn) }()
 		}
 	}()
+	_, ca := testReadIdentity(t)
+	checker := gossh.CertChecker{IsUserAuthority: func(key gossh.PublicKey) bool { return bytes.Equal(key.Marshal(), ca.PublicKey().Marshal()) }}
 	cfg := &gossh.ServerConfig{PublicKeyCallback: func(meta gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
+		if _, ok := key.(*gossh.Certificate); ok {
+			return checker.Authenticate(meta, key)
+		}
 		if meta.User() != "reader" || !bytes.Equal(key.Marshal(), identity.PublicKey().Marshal()) {
 			return nil, os.ErrPermission
 		}
@@ -189,8 +194,8 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 			}
 		}
 		invoke(runCtx, false)
-		agent := domain.Principal{Kind: "agent", ID: "remote"}
-		if err := catalog.SetReadGrant(ctx, "docs", agent, true); err != nil {
+		agentUser := domain.Principal{Kind: "agent", ID: "remote"}
+		if err := catalog.SetReadGrant(ctx, "docs", agentUser, true); err != nil {
 			t.Fatal(err)
 		}
 		invoke(runCtx, true)
@@ -199,7 +204,30 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		enabled = false
 		invoke(runCtx, false)
 		enabled = true
-		if err := catalog.SetReadGrant(ctx, "docs", agent, false); err != nil {
+		// 换成经本地 CA 签署的用户证书，先验证未加载时不会退回旧密钥。
+		certKey, certSigner := testReadIdentity(t)
+		cert := &gossh.Certificate{Key: certSigner.PublicKey(), CertType: gossh.UserCert, ValidPrincipals: []string{"reader"}, ValidBefore: gossh.CertTimeInfinity}
+		if err := cert.SignCert(rand.Reader, ca); err != nil {
+			t.Fatal(err)
+		}
+		fp := gossh.FingerprintSHA256(cert)
+		if err := catalog.RotateAgentCredential(ctx, "signer", fp, 1); err != nil {
+			t.Fatal(err)
+		}
+		status, err := catalog.InspectAgentCredential(ctx, "signer")
+		if err != nil || status.Loaded || status.Version != 2 {
+			t.Fatalf("unexpected absent identity status: %v %v", status, err)
+		}
+		invoke(runCtx, false)
+		if err := ring.Add(agent.AddedKey{PrivateKey: certKey, Certificate: cert}); err != nil {
+			t.Fatal(err)
+		}
+		status, err = catalog.InspectAgentCredential(ctx, "signer")
+		if err != nil || !status.Loaded || status.Algorithm != cert.Type() {
+			t.Fatalf("certificate identity not loaded: %v %v", status, err)
+		}
+		invoke(runCtx, true)
+		if err := catalog.SetReadGrant(ctx, "docs", agentUser, false); err != nil {
 			t.Fatal(err)
 		}
 		invoke(runCtx, false)

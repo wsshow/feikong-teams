@@ -184,6 +184,8 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	}
 	run("POST", prefix+"credentials/shared/revoke", proof, `{"version":2}`, secret.Data.Token, 403)
 	command := `{"nodes":["dev"],"max_jumps":0}`
+	run("GET", prefix+"credentials/shared/status", "", "", "", 403)
+	run("GET", prefix+"credentials/shared/status", proof, "", secret.Data.Token, 403)
 	run("POST", prefix+"route-review", "", command, "", 403)
 	run("POST", prefix+"route-review", proof, command, secret.Data.Token, 403)
 	run("POST", prefix+"route-review", proof, `{"nodes":[],"max_jumps":0}`, "", 400)

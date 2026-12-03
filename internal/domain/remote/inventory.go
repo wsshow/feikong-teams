@@ -29,3 +29,10 @@ type OwnerInventory struct {
 	Managers    []string          `json:"managers"`
 	Keys        []ReadKeyInfo     `json:"keys"`
 }
+
+// SignerStatus 是已登记身份在服务端 SSH Agent 中的公开状态。
+type SignerStatus struct {
+	Loaded    bool   `json:"loaded"`
+	Algorithm string `json:"algorithm,omitempty"`
+	Version   int64  `json:"version"`
+}

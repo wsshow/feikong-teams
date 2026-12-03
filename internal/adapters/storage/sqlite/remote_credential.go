@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"fkteams/internal/domain/event"
+	"fkteams/internal/domain/remote"
 )
 
 const remoteCredentialSchema = `
@@ -28,4 +29,11 @@ func (d *Database) RotateAgentCredential(ctx context.Context, id, fingerprint st
 // RevokeAgentCredential 保留引用墓碑，禁止同名凭证恢复原绑定。
 func (d *Database) RevokeAgentCredential(ctx context.Context, id string, version int64) error {
 	return d.changeResource(ctx, event.ActionRemoteRevokeCredential, id, nil, "UPDATE remote_agent_credentials SET revoked=1,version=version+1 WHERE id=? AND version=? AND revoked=0", id, version)
+}
+
+// AgentCredential 根据 ID 读取签名身份的当前版本和状态。
+func (d *Database) AgentCredential(ctx context.Context, id string) (remote.AgentCredential, error) {
+	var c remote.AgentCredential
+	err := d.db.QueryRowContext(ctx, "SELECT id,fingerprint,version,revoked FROM remote_agent_credentials WHERE id=?", id).Scan(&c.ID, &c.Fingerprint, &c.Version, &c.Revoked)
+	return c, err
 }

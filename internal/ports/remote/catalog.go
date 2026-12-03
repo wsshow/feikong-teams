@@ -12,6 +12,7 @@ var ErrDenied = errors.New("remote workspace access denied")
 
 // Catalog 保存主机、工作空间和显式的读取授权。
 type Catalog interface {
+	AgentCredential(context.Context, string) (remote.AgentCredential, error)
 	RouteNodeFacts(context.Context, []string) ([]remote.RouteNodeFacts, error)
 	CreateAgentCredential(context.Context, string, string) error
 	RotateAgentCredential(context.Context, string, string, int64) error
@@ -38,6 +39,11 @@ type Catalog interface {
 // FileReader 在指定目标的工作空间内读取单个普通文件。
 type FileReader interface {
 	ReadFile(context.Context, remote.ReadTarget, string) ([]byte, error)
+}
+
+// SignerInspector 检查单个公开指纹在本机 SSH Agent 中的加载状态。
+type SignerInspector interface {
+	InspectSigner(context.Context, string) (remote.SignerStatus, error)
 }
 
 type auditActorKey struct{}

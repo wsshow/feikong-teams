@@ -32,6 +32,8 @@
 - `/p/*`、`/s/*`、文件预览读取/密码验证及公开会话分享接口；这些入口仍执行分享自身的密码和期限校验。
 - 远程工作空间列表与单文件下载也接受限时只读凭据。读取和授权管理的权限要求见[远程资源](../remote-resources.md)。
 - 远程实例管理位于 `/api/fkteams/remote/admin`，同时校验 Web 登录和 `X-Fkteams-Remote-Owner` 请求头。GET `catalog` 返回目录快照，GET `audit?before=序号` 分页读取审计。
+- 在同一管理入口下，POST `credentials` 登记 SSH Agent 签名身份，GET `credentials/:id/status` 检查已登记指纹的加载状态。PUT `credentials/:id` 轮换指纹，POST `credentials/:id/revoke` 撤销引用，两者请求体都需提供当前 `version`。主机读取配置可使用 `credential_id` 引用该身份。
+- POST `route-review` 接收有序主机 ID 列表 `nodes` 和本次检查的中间跳板数上限 `max_jumps`。响应逐节点报告目录配置问题；此接口不进行网络拨号。
 - `/v1/*`，使用独立的 `[openai_api] api_keys` 和 Bearer Header。
 
 ## 接口导航

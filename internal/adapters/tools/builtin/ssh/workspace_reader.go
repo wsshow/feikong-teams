@@ -19,20 +19,46 @@ import (
 // WorkspaceReader 使用管理员固定的主机密钥及本机 SSH Agent 身份进行只读 SFTP 访问。
 type WorkspaceReader struct{}
 
-// ReadFile 从远端工作空间中读取至多 1 MiB 的普通文件。
-func (WorkspaceReader) ReadFile(ctx context.Context, t domain.ReadTarget, name string) ([]byte, error) {
+func openReadAgent(ctx context.Context) (net.Conn, func(), error) {
 	socket := os.Getenv("SSH_AUTH_SOCK")
 	if socket == "" {
-		return nil, errors.New("SSH agent socket unavailable")
+		return nil, nil, errors.New("SSH agent socket unavailable")
 	}
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", socket)
 	if err != nil {
-		return nil, fmt.Errorf("connect to SSH agent: %w", err)
+		return nil, nil, fmt.Errorf("connect to SSH agent: %w", err)
 	}
-	defer conn.Close()
-	stopAgent := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stopAgent()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	return conn, func() { stop(); _ = conn.Close() }, nil
+}
+
+// InspectSigner 匹配一个已登记的公钥指纹，不签名、不拨号目标主机。
+func (WorkspaceReader) InspectSigner(ctx context.Context, fp string) (domain.SignerStatus, error) {
+	conn, closeAgent, err := openReadAgent(ctx)
+	if err != nil {
+		return domain.SignerStatus{}, err
+	}
+	defer closeAgent()
+	keys, err := agent.NewClient(conn).List()
+	if err != nil {
+		return domain.SignerStatus{}, err
+	}
+	for _, key := range keys {
+		if gossh.FingerprintSHA256(key) == fp {
+			return domain.SignerStatus{Loaded: true, Algorithm: key.Type()}, nil
+		}
+	}
+	return domain.SignerStatus{}, nil
+}
+
+// ReadFile 从远端工作空间中读取至多 1 MiB 的普通文件。
+func (WorkspaceReader) ReadFile(ctx context.Context, t domain.ReadTarget, name string) ([]byte, error) {
+	conn, closeAgent, err := openReadAgent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeAgent()
 	signers, err := agent.NewClient(conn).Signers()
 	if err != nil {
 		return nil, fmt.Errorf("list SSH agent identities: %w", err)
@@ -53,6 +79,7 @@ func (WorkspaceReader) ReadFile(ctx context.Context, t domain.ReadTarget, name s
 		}
 		return nil
 	}}
+	dialer := net.Dialer{}
 	raw, err := dialer.DialContext(ctx, "tcp", t.Address)
 	if err != nil {
 		return nil, err

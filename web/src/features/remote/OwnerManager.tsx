@@ -40,6 +40,15 @@ function Edit({ title, submit, children }: { title: string; submit: (data: FormD
   </form>;
 }
 
+interface SignerStatus { loaded: boolean; algorithm?: string; version: number }
+function CheckSigner({ check }: { check: () => Promise<SignerStatus | undefined> }) {
+  const [status,setStatus]=useState<SignerStatus>();
+  return <div className="flex flex-wrap items-center gap-2">
+    <Button type="button" variant="outline" onClick={async () => { setStatus(undefined); setStatus(await check()); }}>检查 Agent 加载状态</Button>
+    {status && <span role="status" className="text-sm">{status.loaded ? `已加载 · ${status.algorithm}` : "当前 Agent 中未找到该公钥"}</span>}
+  </div>;
+}
+
 function ProfileIdentity({ profile, credentials }: { profile?: Profile; credentials: Credential[] }) {
   const [selected, setSelected] = useState(profile?.credential_id || "");
   return <>
@@ -173,6 +182,14 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
             <p className="break-all font-mono text-sm">{c.fingerprint}</p>
             <p className="break-all text-sm">绑定主机：{bound.join("、") || "无"}</p>
             {!c.revoked && <>
+              <CheckSigner key={c.version} check={async () => {
+                let result: SignerStatus | undefined;
+                const ok = await run(async signal => {
+                  result = await call<SignerStatus>(owner,signal,`${endpoint}/status`);
+                  if (result.version !== c.version) throw new Error("凭证版本已变更，请刷新目录。");
+                });
+                return ok ? result : undefined;
+              }}/>
               <Edit title="轮换公钥" submit={f => window.confirm(`轮换 ${c.id} 并中断使用旧身份的读取？`) ? mutate(endpoint, "PUT", {fingerprint:field(f,"fingerprint"),version:c.version}) : Promise.resolve(false)}>
                 <Text name="fingerprint" label="新公钥指纹" placeholder="SHA256:…"/>
               </Edit>

@@ -192,3 +192,60 @@ func TestRouteReviewChecksStoredFactsWithoutDialing(t *testing.T) {
 		}
 	}
 }
+
+type delayedInspection struct {
+	delayedReader
+	startedInspection chan struct{}
+	complete          chan struct{}
+}
+
+func (i *delayedInspection) InspectSigner(ctx context.Context, _ string) (domain.SignerStatus, error) {
+	close(i.startedInspection)
+	select {
+	case <-ctx.Done():
+		return domain.SignerStatus{}, ctx.Err()
+	case <-i.complete:
+		return domain.SignerStatus{Loaded: true}, nil
+	}
+}
+
+func TestRotationDiscardsStaleSignerStatus(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	inspector := &delayedInspection{startedInspection: make(chan struct{}), complete: make(chan struct{})}
+	c := appremote.NewCatalog(db, inspector)
+	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	if err := c.CreateAgentCredential(ctx, "signer", fp); err != nil {
+		t.Fatal(err)
+	}
+	checked := make(chan error, 1)
+	go func() {
+		s, err := c.InspectAgentCredential(ctx, "signer")
+		if s.Loaded {
+			err = errors.New("returned stale signer status")
+		}
+		checked <- err
+	}()
+	select {
+	case <-inspector.startedInspection:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := c.RotateAgentCredential(ctx, "signer", fp, 1); err != nil {
+		t.Fatal(err)
+	}
+	close(inspector.complete)
+	select {
+	case err := <-checked:
+		if !errors.Is(err, port.ErrDenied) {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}

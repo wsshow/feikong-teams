@@ -34,9 +34,11 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 在 **远程资源 → 实例管理 → SSH 凭证** 登记一个稳定 ID 和 SSH Agent 公钥的 SHA-256 指纹。在主机详情的“签名身份”中选中该 ID，再保存读取身份。每台主机仍需分别填写登录用户和经独立核对的主机指纹。SSH Agent 持有私钥，目录只保存公开指纹、版本和撤销状态。
 
-凭证详情列出绑定主机。轮换时先将新身份加入服务进程使用的 SSH Agent，并在目标账号部署相应公钥。随后在页面提交新指纹，当前版本匹配才生效。一次轮换更新所有显式绑定的读取，并中止使用该引用的在途读取。撤销永久停用此 ID，重新绑定需要选取其他有效身份。直接填写指纹的旧配置保持独立；只有改为引用后才参与该引用的轮换与撤销。
+凭证详情列出绑定主机。“检查 Agent 加载状态”只比对已登记的公钥或用户证书指纹，显示服务端 SSH Agent 当前是否持有对应身份。证书配置使用证书自身的指纹，远端仍须信任签发 CA 及登录主体。此检查不会测试目标服务器登录。
 
-本机 CLI 的对应入口是 `credential-add`、`credential-list`、`read-profile-ref`、`credential-rotate` 和 `credential-revoke`。轮换和撤销使用列表中的版本号。凭证变更和审计在同一事务中提交。
+轮换时先将新身份加入服务进程使用的 SSH Agent，并在目标账号部署相应公钥。随后在页面提交新指纹，当前版本匹配才生效。一次轮换更新所有显式绑定的读取，并中止使用该引用的在途读取。撤销永久停用此 ID，重新绑定需要选取其他有效身份。直接填写指纹的旧配置保持独立；只有改为引用后才参与该引用的轮换与撤销。
+
+本机 CLI 的对应入口是 `credential-add`、`credential-list`、`credential-status`、`read-profile-ref`、`credential-rotate` 和 `credential-revoke`。轮换和撤销使用列表中的版本号。凭证变更和审计在同一事务中提交。
 
 ## 多跳候选路线检查
 

@@ -75,6 +75,7 @@ test("owner uses the credential picker, registers a host and locks the inventory
         if (path.endsWith("/hosts")) hosts.push(JSON.parse(String(init.body)));
         if (path.endsWith("/credentials")) credentials.push({...JSON.parse(String(init.body)),version:1,revoked:false});
         if (path.endsWith("/profile")) hosts[0].profile = JSON.parse(String(init.body));
+        if (path.endsWith("/credentials/signer/status")) data={version:1,loaded:true,algorithm:"ssh-ed25519"};
         if (path.endsWith("/credentials/signer")) {
           const payload=JSON.parse(String(init.body));
           expect(payload.version).toBe(1);
@@ -124,6 +125,8 @@ test("owner uses the credential picker, registers a host and locks the inventory
     expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
     await press("SSH 凭证");
     expect(container.textContent).toContain("绑定主机：build");
+    await press("检查 Agent 加载状态");
+    expect(container.textContent).toContain("已加载 · ssh-ed25519");
     await submit("轮换公钥",{fingerprint:"second"});
     expect(credentials[0].fingerprint).toBe("second");
     await press("撤销 SSH 凭证");

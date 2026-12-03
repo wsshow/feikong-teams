@@ -3,7 +3,9 @@ package remote
 import (
 	"context"
 	"errors"
+	domain "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
+	"time"
 )
 
 // CreateAgentCredential 保存本机 SSH Agent 中某个身份的公钥指纹。
@@ -48,4 +50,38 @@ func (c *Catalog) cancelCredentialReads(id string) {
 			r.cancel(port.ErrDenied)
 		}
 	}
+}
+
+// InspectAgentCredential 只检查登记的有效指纹，读取期间若身份变更便丢弃旧结果。
+func (c *Catalog) InspectAgentCredential(ctx context.Context, id string) (domain.SignerStatus, error) {
+	var zero domain.SignerStatus
+	if !resourceID.MatchString(id) {
+		return zero, errors.New("invalid credential ID")
+	}
+	inspector, ok := c.reader.(port.SignerInspector)
+	if !ok {
+		return zero, errors.New("SSH agent inspection unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	before, err := c.store.AgentCredential(ctx, id)
+	if err != nil {
+		return zero, err
+	}
+	if before.Revoked {
+		return zero, port.ErrDenied
+	}
+	status, err := inspector.InspectSigner(ctx, before.Fingerprint)
+	if err != nil {
+		return zero, err
+	}
+	after, err := c.store.AgentCredential(ctx, id)
+	if err != nil {
+		return zero, err
+	}
+	if after.Revoked || before.Version != after.Version {
+		return zero, port.ErrDenied
+	}
+	status.Version = after.Version
+	return status, nil
 }

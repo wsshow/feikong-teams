@@ -88,6 +88,18 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.PUT("/credentials/:id", ownerMutation(func(ctx context.Context, id string, p credentialChange) error {
 		return rt.RemoteCatalog.RotateAgentCredential(ctx, id, p.Fingerprint, p.Version)
 	}))
+	routes.GET("/credentials/:id/status", func(c *gin.Context) {
+		status, err := rt.RemoteCatalog.InspectAgentCredential(c.Request.Context(), c.Param("id"))
+		if errors.Is(err, port.ErrDenied) {
+			Fail(c, 409, "凭证已撤销或版本已变更，请刷新目录")
+			return
+		}
+		if err != nil {
+			Fail(c, 503, "无法检查本机 SSH Agent，请确认凭证和服务端 Agent 可用")
+			return
+		}
+		OK(c, status)
+	})
 	routes.POST("/credentials/:id/revoke", ownerMutation(func(ctx context.Context, id string, p credentialChange) error {
 		return rt.RemoteCatalog.RevokeAgentCredential(ctx, id, p.Version)
 	}))
