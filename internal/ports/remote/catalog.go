@@ -132,6 +132,8 @@ type BrowserFiles interface {
 	ReadBlock(context.Context, remote.ReadTarget, string, int64, int) (*remote.FileBlock, error)
 	FileCapabilities() remote.FileCapabilities
 	HostInfo(context.Context, remote.ReadTarget, string) (*remote.HostInfo, error)
+	CreateDirectory(context.Context, remote.ReadTarget, string, func(func() error) error) error
+	ReplaceFile(context.Context, remote.ReadTarget, string, string, []byte, func(func() error) error) error
 	UploadTarget(remote.ReadTarget, string) remote.UploadTarget
 	RemoveUploadPart(context.Context, remote.ReadTarget, string, string, int) error
 	CreateFile(context.Context, remote.ReadTarget, string, []byte, func(func() error) error) error

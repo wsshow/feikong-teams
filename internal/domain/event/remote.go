@@ -17,6 +17,8 @@ const (
 	ActionRemoteTaskOutput       = "remote_task_output"
 	ActionRemoteTaskCancel       = "remote_task_cancel"
 	ActionRemoteReadMany         = "remote_read_many"
+	ActionRemoteSyncTree         = "remote_sync_tree"
+	ActionRemoteSyncApply        = "remote_sync_apply"
 	ActionRemoteSync             = "remote_sync"
 	ActionRemoteDownloadPublish  = "remote_download_publish"
 	ActionRemoteUpload           = "remote_upload"

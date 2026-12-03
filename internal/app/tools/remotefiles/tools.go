@@ -143,7 +143,7 @@ func GetTools(agent, localRoot string, downloads *Transfers) ([]rt.Tool, error) 
 		return result, nil
 	}
 	definitions = append(definitions,
-		syncTool(agent),
+		syncTool(agent), syncTreeTool(agent),
 		rt.ToolDefinition{Name: event.ActionRemoteStat, Description: "查询工作空间内指定文件或目录的类型、字节数和修改时间。", Handler: func(ctx context.Context, req *statInput) (*statResult, error) {
 			c, _, err := appremote.DirectAccess(ctx, agent)
 			if err != nil || req == nil {

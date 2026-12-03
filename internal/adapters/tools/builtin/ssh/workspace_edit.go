@@ -26,6 +26,16 @@ func (WorkspaceReader) ReplaceText(ctx context.Context, t domain.ReadTarget, nam
 }
 
 func replaceWorkspaceText(files *sftp.Client, root, name, version string, data []byte, authorize func(func() error) error) error {
+	return replaceWorkspaceFile(files, root, name, version, data, true, authorize)
+}
+
+func (s *browserFiles) ReplaceFile(ctx context.Context, t domain.ReadTarget, name, version string, data []byte, authorize func(func() error) error) error {
+	stop := s.interruptOn(ctx)
+	defer stop()
+	return replaceWorkspaceFile(s.files, t.Workspace.Root, name, version, data, false, authorize)
+}
+
+func replaceWorkspaceFile(files *sftp.Client, root, name, version string, data []byte, textOnly bool, authorize func(func() error) error) error {
 	if _, ok := files.HasExtension("posix-rename@openssh.com"); !ok {
 		return errors.New("atomic remote replacement unavailable")
 	}
@@ -34,7 +44,7 @@ func replaceWorkspaceText(files *sftp.Client, root, name, version string, data [
 		if err != nil {
 			return err
 		}
-		if !utf8.Valid(current) || workspace.TextVersion(current) != version {
+		if textOnly && !utf8.Valid(current) || workspace.TextVersion(current) != version {
 			return workspace.ErrVersionConflict
 		}
 		return nil
@@ -150,4 +160,23 @@ func (s *browserFiles) RemoveUploadPart(ctx context.Context, t domain.ReadTarget
 		return errors.New("invalid upload part type")
 	}
 	return s.files.Remove(part)
+}
+
+// CreateDirectory 在已存在且经过校验的父目录下创建单层目录。
+func (s *browserFiles) CreateDirectory(ctx context.Context, t domain.ReadTarget, name string, authorize func(func() error) error) error {
+	if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") {
+		return errors.New("invalid directory name")
+	}
+	stop := s.interruptOn(ctx)
+	defer stop()
+	dest := path.Join(t.Workspace.Root, name)
+	return authorize(func() error {
+		if err := checkWorkspaceRoot(s.files, path.Dir(dest)); err != nil {
+			return err
+		}
+		if err := s.files.Mkdir(dest); err != nil {
+			return err
+		}
+		return checkWorkspaceRoot(s.files, dest)
+	})
 }

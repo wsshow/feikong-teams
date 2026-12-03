@@ -11,7 +11,9 @@ import (
 	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/app/tools/ask"
 	"fkteams/internal/app/workspace"
+	"fkteams/internal/domain/event"
 	d "fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
 	rt "fkteams/internal/ports/runtime"
 )
 
@@ -83,4 +85,42 @@ func syncTool(agent string) rt.ToolDefinition {
 		return result, nil
 	}
 	return rt.ToolDefinition{Name: "remote_sync", Description: "在两个明确的工作空间之间比较并单向同步一个 UTF-8 文本文件。先预览源和目标版本，提交按版本确认。", Handler: handler}
+}
+
+type treeSyncResult struct {
+	*appremote.TreeSyncResult
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+
+func syncTreeTool(agent string) rt.ToolDefinition {
+	return rt.ToolDefinition{Name: event.ActionRemoteSyncTree, Description: "单向同步指定目录中的普通文件和空目录，保留目标独有文件。默认预览，提交时传回 version。最多 128 项，单文件 1 MiB，源文件合计 16 MiB。", Handler: func(ctx context.Context, req *appremote.TreeSyncRequest) (*treeSyncResult, error) {
+		c, _, err := appremote.DirectAccess(ctx, agent)
+		if err != nil || req == nil {
+			return &treeSyncResult{ErrorMessage: "需要已连接的源与目标工作空间"}, nil
+		}
+		result, err := c.AgentSyncTree(ctx, agent, *req, func(ctx context.Context, entries []appremote.TreeSyncEntry) bool {
+			var writes int
+			for _, item := range entries {
+				if item.Action != "unchanged" {
+					writes++
+				}
+			}
+			return ask.ConfirmOnce(ctx, fmt.Sprintf("将 %q 的目录 %q 同步到 %q 的 %q，按预览提交 %d 项变更？", req.SourceWorkspace, req.SourcePath, req.TargetWorkspace, req.TargetPath, writes), "应用目录同步")
+		})
+		if err != nil {
+			msg := "无法同步目录，请核对路径、连接、目录是否重叠以及文件大小和数量"
+			switch {
+			case errors.Is(err, appremote.ErrTextReadOnly), errors.Is(err, port.ErrDenied), errors.Is(err, workspace.ErrVersionConflict):
+				msg = writeError(err)
+			case errors.Is(err, port.ErrFileTooLarge):
+				msg = "超过同步大小上限"
+			}
+			return &treeSyncResult{ErrorMessage: msg}, nil
+		}
+		reply := &treeSyncResult{TreeSyncResult: result}
+		if result.Failed != nil {
+			reply.ErrorMessage = "同步中断，请检查失败路径并重新预览；之前确认的变更已保留"
+		}
+		return reply, nil
+	}}
 }

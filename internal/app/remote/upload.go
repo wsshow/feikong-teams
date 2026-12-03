@@ -85,7 +85,7 @@ func (c *Catalog) CheckAgentUpload(ctx context.Context, agent string, target d.U
 	return c.withUploadTarget(ctx, agent, target, event.ActionRemoteUploadPrepare, func(context.Context, d.ReadTarget, port.BrowserFiles) error { return nil })
 }
 
-func (c *Catalog) publishUpload(ctx context.Context, agent string, target d.ReadTarget, files port.BrowserFiles, publish func() error) error {
+func (c *Catalog) publishWorkspaceChange(ctx context.Context, agent string, target d.ReadTarget, files port.BrowserFiles, action string, publish func() error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	_, chain, err := DirectAccess(ctx, agent)
@@ -106,7 +106,7 @@ func (c *Catalog) publishUpload(ctx context.Context, agent string, target d.Read
 	if !ok {
 		return ErrTextReadOnly
 	}
-	if err := c.store.RecordAudit(ctx, d.AuditEntry{Action: event.ActionRemoteUpload, Resource: target.Workspace.ID, Actors: chain, Outcome: "publishing"}); err != nil {
+	if err := c.store.RecordAudit(ctx, d.AuditEntry{Action: action, Resource: target.Workspace.ID, Actors: chain, Outcome: "publishing"}); err != nil {
 		return err
 	}
 	return publish()
@@ -119,7 +119,9 @@ func (c *Catalog) WriteAgentUploadPart(ctx context.Context, agent string, target
 	}
 	return c.withUploadTarget(ctx, agent, target, event.ActionRemoteUploadPart, func(ctx context.Context, t d.ReadTarget, files port.BrowserFiles) error {
 		name := d.UploadPartPath(target.Path, id, index)
-		err := files.CreateFile(ctx, t, name, data, func(publish func() error) error { return c.publishUpload(ctx, agent, t, files, publish) })
+		err := files.CreateFile(ctx, t, name, data, func(publish func() error) error {
+			return c.publishWorkspaceChange(ctx, agent, t, files, event.ActionRemoteUpload, publish)
+		})
 		if errors.Is(err, fs.ErrExist) {
 			part, e := files.ReadFile(ctx, t, name)
 			if e == nil && workspace.TextVersion(part) == hash {
@@ -156,7 +158,9 @@ func (c *Catalog) FinishAgentUpload(ctx context.Context, agent string, target d.
 			}
 			data = append(data, part...)
 		}
-		err = files.CreateFile(ctx, t, target.Path, data, func(publish func() error) error { return c.publishUpload(ctx, agent, t, files, publish) })
+		err = files.CreateFile(ctx, t, target.Path, data, func(publish func() error) error {
+			return c.publishWorkspaceChange(ctx, agent, t, files, event.ActionRemoteUpload, publish)
+		})
 		if !errors.Is(err, fs.ErrExist) {
 			return err
 		}
@@ -220,6 +224,8 @@ func (c *Catalog) CreateAgentUpload(ctx context.Context, agent string, target d.
 		return port.ErrFileTooLarge
 	}
 	return c.withUploadTarget(ctx, agent, target, event.ActionRemoteUploadPublish, func(ctx context.Context, t d.ReadTarget, files port.BrowserFiles) error {
-		return files.CreateFile(ctx, t, target.Path, data, func(publish func() error) error { return c.publishUpload(ctx, agent, t, files, publish) })
+		return files.CreateFile(ctx, t, target.Path, data, func(publish func() error) error {
+			return c.publishWorkspaceChange(ctx, agent, t, files, event.ActionRemoteUpload, publish)
+		})
 	})
 }

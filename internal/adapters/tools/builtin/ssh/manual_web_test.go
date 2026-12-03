@@ -929,6 +929,68 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if got := syncFile(); !strings.Contains(got, "版本与预览不一致") {
 			t.Fatal("stale preview accepted")
 		}
+		t.Run("sync directories by confirmed version", func(t *testing.T) {
+			if err := os.MkdirAll(filepath.Join(root, "tree-src", "empty"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			value := []byte{255, 0, 10}
+			source := filepath.Join(root, "tree-src", "archive.bin")
+			if err := os.WriteFile(source, value, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := map[string]string{"source_workspace": "docs", "source_path": "tree-src", "target_workspace": "second-docs", "target_path": "new-tree"}
+			invoke := func() string {
+				raw, _ := json.Marshal(args)
+				return runTool(w, "remote", "remote_sync_tree", string(raw))
+			}
+			preview := func() string {
+				delete(args, "apply_version")
+				var p struct{ Version string }
+				out := invoke()
+				if err := json.Unmarshal([]byte(out), &p); err != nil || p.Version == "" {
+					t.Fatal(out)
+				}
+				return p.Version
+			}
+			args["apply_version"] = preview()
+			if _, err := os.Stat(filepath.Join(secondRoot, "new-tree")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("preview created directory")
+			}
+			if out := invoke(); !strings.Contains(out, `"completed":3`) {
+				t.Fatal(out)
+			}
+			<-prompts
+			if got, err := os.ReadFile(filepath.Join(secondRoot, "new-tree", "archive.bin")); err != nil || !bytes.Equal(got, value) {
+				t.Fatal(err, got)
+			}
+			if info, err := os.Stat(filepath.Join(secondRoot, "new-tree", "empty")); err != nil || !info.IsDir() {
+				t.Fatal("missing empty directory")
+			}
+			if out := invoke(); !strings.Contains(out, "error_message") {
+				t.Fatal("accepted stale tree preview", out)
+			}
+			if err := os.WriteFile(source, []byte{0, 2}, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args["apply_version"] = preview()
+			if out := invoke(); !strings.Contains(out, `"completed":1`) {
+				t.Fatal(out)
+			}
+			<-prompts
+			if got, err := os.ReadFile(filepath.Join(secondRoot, "new-tree", "archive.bin")); err != nil || !bytes.Equal(got, []byte{0, 2}) {
+				t.Fatal("binary replacement failed")
+			}
+			delete(args, "apply_version")
+			args["target_path"] = "../escape"
+			if out := invoke(); !strings.Contains(out, "error_message") {
+				t.Fatal("escaped destination", out)
+			}
+			args["target_workspace"] = "docs"
+			args["target_path"] = "tree-src/nested"
+			if out := invoke(); !strings.Contains(out, "error_message") {
+				t.Fatal("overlapping directories accepted", out)
+			}
+		})
 		status("docs", "server")
 		status("second-docs", "second")
 		if output := chatTool(&other, "remote_info", `{"workspace_id":"docs"}`); !strings.Contains(output, "error_message") {

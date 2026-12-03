@@ -63,6 +63,7 @@ var toolPolicies = map[string]ToolPolicy{
 	"remote_stat":            readOnlyPolicy("", false),
 	"remote_find":            readOnlyPolicy("", false),
 	"remote_info":            readOnlyPolicy("", false),
+	"remote_sync_tree":       destructivePolicy(approval.StoreFile, false),
 	"remote_sync":            destructivePolicy(approval.StoreFile, false),
 	"remote_upload":          destructivePolicy(approval.StoreFile, false),
 	"remote_upload_start":    destructivePolicy(approval.StoreFile, false),
