@@ -30,9 +30,10 @@ type RouteReview struct {
 
 // ProbeStep 记录手动实连中一个节点的验证结果。
 type ProbeStep struct {
-	Reused bool   `json:"reused,omitempty"`
-	ID     string `json:"id"`
-	Status string `json:"status"`
+	Reused         bool   `json:"reused,omitempty"`
+	ID             string `json:"id"`
+	Status         string `json:"status"`
+	OfferedHostKey string `json:"offered_host_key,omitempty"` // 首次密码登录时供用户独立核对的主机指纹
 }
 
 // ProbeResult 记录本次操作共享的跳板和分别验证的目标。

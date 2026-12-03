@@ -9,8 +9,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"strings"
-	"unicode"
 
 	domain "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
@@ -42,7 +40,7 @@ func (p *ManualProbe) SaveLogin(ctx context.Context, profile domain.VaultProfile
 	default:
 		return ErrRouteInput
 	}
-	if !resourceID.MatchString(profile.HostID) || profile.Username == "" || len(profile.Username) > 255 || strings.TrimSpace(profile.Username) != profile.Username || strings.IndexFunc(profile.Username, unicode.IsControl) >= 0 || !validFingerprint(profile.HostKey) || profile.Kind != login.Kind || len(login.Secret) == 0 || len(login.Secret) > 32<<10 || len(login.Passphrase) > 4096 || !p.transport.ValidateLogin(login) {
+	if !resourceID.MatchString(profile.HostID) || !validLoginName(profile.Username) || !validFingerprint(profile.HostKey) || profile.Kind != login.Kind || len(login.Secret) == 0 || len(login.Secret) > 32<<10 || len(login.Passphrase) > 4096 || !p.transport.ValidateLogin(login) {
 		return ErrRouteInput
 	}
 	crypt, err := vaultCipher(key)

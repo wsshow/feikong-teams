@@ -16,11 +16,12 @@ const issues: Record<string, string> = {
   missing_identity: "缺少有效的签名身份",
 };
 
-interface ProbeStep { id: string; status: string; reused?: boolean }
+interface ProbeStep { id: string; status: string; offered_host_key?: string; reused?: boolean }
 export interface ProbeResult { prefix: ProbeStep[]; targets: ProbeStep[] }
-const statusNames: Record<string, string> = {
+export const probeStatusNames: Record<string, string> = {
   capacity: "跳板连接已满，请稍后重试", verified: "指纹和登录均已验证", identity_unavailable: "登录凭证不可用",
   unreachable: "无法到达该节点或转发被拒绝", authentication_failed: "SSH 握手或登录失败",
+  host_trust_unavailable: "无法读取非空小队服务端的 known_hosts 文件",
   host_key_changed: "主机指纹不匹配", timeout: "验证超时", disconnected: "连接已断开",
   unconfirmed: "上游检查超时，当前状态待确认", invalidated: "上游断开，验证已失效", skipped: "未尝试",
 };
@@ -112,7 +113,7 @@ export function RouteReview({ hosts, review, probe, routes, save, remove }: {
       }}>实连验证</Button>
     {live && <div role="status"><h3 className="font-medium">本次实连结果</h3>
       <ul className="text-sm">{[...live.prefix,...live.targets].map((step,i) => <li key={step.id}>
-        {i < live.prefix.length ? "跳板" : "目标"} {step.id} · {statusNames[step.status] || step.status}{step.reused && "（复用已认证跳板）"}
+        {i < live.prefix.length ? "跳板" : "目标"} {step.id} · {probeStatusNames[step.status] || step.status}{step.reused && "（复用已认证跳板）"}
       </li>)}</ul>
     </div>}
     {result && <div role="status" className="space-y-2">

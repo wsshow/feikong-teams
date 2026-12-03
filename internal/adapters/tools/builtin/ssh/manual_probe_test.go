@@ -25,13 +25,15 @@ import (
 )
 
 type testProbeHost struct {
-	node    domain.RouteNodeFacts
-	accepts atomic.Int32
+	node             domain.RouteNodeFacts
+	accepts          atomic.Int32
+	passwordAttempts atomic.Int32
 }
 
 func startProbeHost(t *testing.T, id string, identity gossh.Signer, allowed []string, drop *atomic.Bool, password ...string) *testProbeHost {
 	t.Helper()
 	_, host := testReadIdentity(t)
+	h := &testProbeHost{}
 	cfg := &gossh.ServerConfig{PublicKeyCallback: func(m gossh.ConnMetadata, k gossh.PublicKey) (*gossh.Permissions, error) {
 		if m.User() != "probe" || !bytes.Equal(k.Marshal(), identity.PublicKey().Marshal()) {
 			return nil, os.ErrPermission
@@ -40,6 +42,7 @@ func startProbeHost(t *testing.T, id string, identity gossh.Signer, allowed []st
 	}}
 	if len(password) > 0 {
 		cfg.PasswordCallback = func(m gossh.ConnMetadata, s []byte) (*gossh.Permissions, error) {
+			h.passwordAttempts.Add(1)
 			if m.User() == "probe" && bytes.Equal(s, []byte(password[0])) {
 				return nil, nil
 			}
@@ -52,7 +55,7 @@ func startProbeHost(t *testing.T, id string, identity gossh.Signer, allowed []st
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listen.Close() })
-	h := &testProbeHost{node: domain.RouteNodeFacts{ID: id, Username: "probe", Address: listen.Addr().String(), HostKey: gossh.FingerprintSHA256(host.PublicKey()), Identity: gossh.FingerprintSHA256(identity.PublicKey())}}
+	h.node = domain.RouteNodeFacts{ID: id, Username: "probe", Address: listen.Addr().String(), HostKey: gossh.FingerprintSHA256(host.PublicKey()), Identity: gossh.FingerprintSHA256(identity.PublicKey())}
 	go func() {
 		for {
 			raw, err := listen.Accept()

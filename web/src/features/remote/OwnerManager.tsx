@@ -3,6 +3,7 @@ import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { HostPasswordLogin } from "./HostPasswordLogin";
 import { RouteReview, type ReviewResult, type ProbeResult, type StoredRoute } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
@@ -166,12 +167,15 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
         <Edit title="添加主机" submit={f => mutate("hosts", "POST", { id: field(f,"id"), address: field(f,"address") })}>
           <Text name="id" label="主机 ID"/><Text name="address" label="主机地址与端口" placeholder="server.example.org:22"/>
         </Edit>
-        {inventory.hosts.map(h => <details key={h.id} className="rounded-lg border p-3"><summary className="cursor-pointer break-all">{h.id} · {h.address} · {h.profile ? "已绑定身份" : "待绑定身份"}</summary>
-          <div className="mt-3 space-y-2"><Edit key={JSON.stringify(h.profile)} title="保存读取身份" submit={f => mutate(`hosts/${encodeURIComponent(h.id)}/profile`, "PUT", Object.fromEntries(f))}>
+        {inventory.hosts.map(h => <details key={h.id} className="rounded-lg border p-3"><summary className="cursor-pointer break-all">{h.id} · {h.address}</summary>
+          <div className="mt-3 space-y-4">
+            <HostPasswordLogin id={h.id} username={inventory.vault_profiles?.find(p => p.host_id === h.id)?.username || h.profile?.username} />
+            <details className="space-y-2"><summary className="cursor-pointer text-sm text-muted-foreground">工作空间读取身份（SSH Agent）</summary>
+            <Edit key={JSON.stringify(h.profile)} title="保存读取身份" submit={f => mutate(`hosts/${encodeURIComponent(h.id)}/profile`, "PUT", Object.fromEntries(f))}>
             <Text name="username" label="远端只读用户名" value={h.profile?.username}/>
             <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={h.profile?.host_key}/>
             <ProfileIdentity profile={h.profile} credentials={inventory.credentials || []} />
-          </Edit>
+          </Edit></details>
           {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</div>
         </details>)}
       </>}

@@ -145,6 +145,8 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	login, _ := json.Marshal(map[string]any{"username": auth.Username, "password": auth.Password, "cookie_only": true})
 	cookie = run("POST", "/api/fkteams/login", "", string(login), "", 200).Result().Cookies()[0]
 	run("GET", prefix+"catalog", "", "", "", 200)
+	// 非回环明文 HTTP 在读取密码请求体之前被拒绝。
+	run("POST", prefix+"hosts/dev/password-login", "", "{}", "", 400)
 	crossSite := httptest.NewRequest("POST", prefix+"hosts", strings.NewReader(`{"id":"dev","address":"localhost:22"}`))
 	crossSite.AddCookie(cookie)
 	crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -182,6 +184,7 @@ func TestWebOwnerLifecycle(t *testing.T) {
 		t.Fatal("missing issued key")
 	}
 	run("GET", prefix+"catalog", proof, "", secret.Data.Token, 403)
+	run("POST", prefix+"hosts/dev/password-login", proof, "{}", secret.Data.Token, 403)
 	snapshot := owner("GET", "catalog", "")
 	var view struct{ Data remote.OwnerInventory }
 	if err := json.Unmarshal(snapshot.Body.Bytes(), &view); err != nil || len(view.Data.Workspaces) != 1 || len(view.Data.Hosts) != 1 || view.Data.Hosts[0].Profile == nil || len(view.Data.Workspaces[0].Readers) != 1 || len(view.Data.Managers) != 2 || len(view.Data.Keys) != 1 {

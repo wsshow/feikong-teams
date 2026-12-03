@@ -81,6 +81,12 @@ test("signed-in owner manages hosts without a file and leaving management cancel
       let data: unknown = [];
       if (path.includes("/admin/")) {
         if (path.endsWith("/catalog")) catalogReads++;
+        if (path.endsWith("/hosts/build/password-login")) {
+          const input = JSON.parse(String(init.body));
+          expect(input.username).toBe("reader");
+          expect(atob(input.password) === password).toBe(true);
+          data = {prefix: [], targets: [{id: "build", status: input.host_key === "verified-pin" ? "verified" : "host_key_required", offered_host_key: "verified-pin"}]};
+        }
         if (path.endsWith("/hosts")) hosts.push(JSON.parse(String(init.body)));
         if (path.endsWith("/credentials")) credentials.push({...JSON.parse(String(init.body)),version:1,revoked:false});
         if (path.endsWith("/profile")) hosts[0].profile = JSON.parse(String(init.body));
@@ -152,6 +158,11 @@ test("signed-in owner manages hosts without a file and leaving management cancel
       for(const [name,value] of Object.entries(values)) form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value=value;
       await act(async()=>form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
     }
+    await submit("验证 SSH 登录", {username: "reader", password});
+    expect(container.textContent).toContain("首次连接，请核对主机指纹");
+    await submit("已核对指纹，验证登录", {});
+    expect(container.textContent).toContain("SSH 密码登录成功");
+    expect(container.querySelector<HTMLInputElement>('input[name="password"]')?.value).toBe("");
     await advanced("SSH 凭证");
     await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
     await press("主机");

@@ -96,6 +96,43 @@ func (w *probeWeb) request(t *testing.T, method, path string, payload any, want 
 	return result.Data
 }
 
+func TestWebDirectPasswordLogin(t *testing.T) {
+	w := startProbeWeb(t)
+	const endpoint = "remote/admin/hosts/direct/password-login"
+	w.request(t, "POST", endpoint, nil, 401)
+	w.request(t, "POST", "login", map[string]any{"username": "operator", "password": w.password, "cookie_only": true}, 200)
+	_, signer := testReadIdentity(t)
+	password := rand.Text()
+	host := startProbeHost(t, "direct", signer, nil, nil, password)
+	w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "direct", Address: host.node.Address}, 200)
+	check := func(pin, pw, want string) domain.ProbeStep {
+		t.Helper()
+		var result domain.ProbeResult
+		data := w.request(t, "POST", endpoint, map[string]any{"username": host.node.Username, "password": []byte(pw), "host_key": pin}, 200)
+		if err := json.Unmarshal(data, &result); err != nil || len(result.Targets) != 1 || result.Targets[0].Status != want {
+			t.Fatalf("login status = %s, want %s", data, want)
+		}
+		return result.Targets[0]
+	}
+	first := check("", password, "host_key_required")
+	if first.OfferedHostKey != host.node.HostKey {
+		t.Fatal("missing server fingerprint for first connection")
+	}
+	check(host.node.Identity, password, "host_key_changed")
+	if host.passwordAttempts.Load() != 0 {
+		t.Fatal("attempted password authentication before host verification")
+	}
+	check(host.node.HostKey, rand.Text(), "authentication_failed")
+	check(host.node.HostKey, password, "verified")
+	var catalog domain.OwnerInventory
+	if err := json.Unmarshal(w.request(t, "GET", "remote/admin/catalog", nil, 200), &catalog); err != nil || len(catalog.VaultProfiles) != 0 || catalog.Hosts[0].Profile != nil {
+		t.Fatal("one-time login changed the stored identities")
+	}
+	w.request(t, "PUT", "remote/admin/hosts/direct/profile", domain.ReadProfile{Username: "reader", HostKey: host.node.HostKey, Identity: host.node.Identity}, 200)
+	check("", password, "verified")
+	w.request(t, "POST", endpoint, map[string]any{"username": host.node.Username, "password": []byte(password), "host_key": host.node.Identity}, 409)
+}
+
 func TestWebVaultAndThreeHopPasswordLogin(t *testing.T) {
 	w := startProbeWeb(t)
 	w.request(t, "POST", "login", map[string]any{"username": "operator", "password": w.password, "cookie_only": true}, 200)

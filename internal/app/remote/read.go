@@ -36,9 +36,13 @@ func validFingerprint(fp string) bool {
 	return ok && err == nil && len(digest) == 32 && base64.RawStdEncoding.EncodeToString(digest) == raw
 }
 
+func validLoginName(name string) bool {
+	return name != "" && len(name) <= 255 && strings.TrimSpace(name) == name && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
 // SetReadProfile 更换主机信任或认证身份时中断使用旧身份的读取。
 func (c *Catalog) SetReadProfile(ctx context.Context, host string, p domain.ReadProfile) error {
-	if !resourceID.MatchString(host) || p.Username == "" || len(p.Username) > 255 || strings.TrimSpace(p.Username) != p.Username || strings.IndexFunc(p.Username, unicode.IsControl) >= 0 {
+	if !resourceID.MatchString(host) || !validLoginName(p.Username) {
 		return errors.New("invalid SSH login identity")
 	}
 	if !validFingerprint(p.HostKey) {

@@ -47,6 +47,7 @@ func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
 // RegisterRemoteOwnerRoutes 接入实例所有者可用的目录用例。
 func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.Use(rt.RequireRemoteOwner)
+	routes.POST("/hosts/:id/password-login", rt.passwordLogin)
 	routes.POST("/probe-session/close", func(c *gin.Context) {
 		scope, ok := probeSessionScope(c)
 		if !ok || scope == "" {
@@ -243,6 +244,41 @@ func probeSessionScope(c *gin.Context) (string, bool) {
 	return hex.EncodeToString(digest[:]), true
 }
 
+func (rt *Runtime) passwordLogin(c *gin.Context) {
+	if !origin.AllowsCredentialInput(c.Request) {
+		Fail(c, 400, "请通过 HTTPS 或本机回环地址打开页面后再输入 SSH 密码")
+		return
+	}
+	var input struct {
+		Username string `json:"username"`
+		Password []byte `json:"password"`
+		HostKey  string `json:"host_key"`
+	}
+	defer func() { clear(input.Password) }()
+	if err := c.ShouldBindJSON(&input); err != nil {
+		Fail(c, 400, "密码登录参数无效")
+		return
+	}
+	if rt.ManualProbe == nil {
+		Fail(c, 503, "实连验证服务不可用")
+		return
+	}
+	release, ok := rt.beginTask()
+	if !ok {
+		Fail(c, 503, "服务正在关闭")
+		return
+	}
+	defer release()
+	ctx, cancel := rt.newTaskContext(c.Request.Context())
+	defer cancel()
+	result, err := rt.ManualProbe.VerifyPassword(ctx, c.Param("id"), input.Username, input.HostKey, input.Password)
+	if errors.Is(err, appremote.ErrRouteInput) {
+		Fail(c, 400, "请检查已登记的主机、用户名、密码长度和主机指纹")
+		return
+	}
+	writeProbeResult(c, result, err)
+}
+
 func (rt *Runtime) probeRoute(c *gin.Context) {
 	var input struct {
 		Route    string   `json:"route"`
@@ -285,6 +321,10 @@ func (rt *Runtime) probeRoute(c *gin.Context) {
 	} else {
 		result, err = rt.ManualProbe.VerifySession(ctx, scope, input.Prefix, input.Targets, *input.Limit, input.Key)
 	}
+	writeProbeResult(c, result, err)
+}
+
+func writeProbeResult(c *gin.Context, result remote.ProbeResult, err error) {
 	switch {
 	case errors.Is(err, appremote.ErrRouteInput):
 		Fail(c, 400, "请检查重复节点、跳数、主机指纹和登录身份")
