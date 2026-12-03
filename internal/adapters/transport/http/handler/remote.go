@@ -45,8 +45,12 @@ func (rt *Runtime) remotePrincipal(c *gin.Context) []remote.Principal {
 		return []remote.Principal{p}
 	}
 	auth := config.Get().Server.Auth
-	if !auth.Enabled || auth.Validate() != nil || !validateAuthToken(RequestAuthToken(c), auth) {
-		Fail(c, http.StatusUnauthorized, "需要登录后查看远程工作空间")
+	if !auth.Enabled {
+		Fail(c, http.StatusUnauthorized, "请在「配置 → 服务 → Web 认证」中启用认证，再登录非空小队查看远程工作空间。")
+		return nil
+	}
+	if auth.Validate() != nil || !validateAuthToken(RequestAuthToken(c), auth) {
+		Fail(c, http.StatusUnauthorized, "请先登录非空小队，再访问远程工作空间。")
 		return nil
 	}
 	if rt.RemoteCatalog == nil {

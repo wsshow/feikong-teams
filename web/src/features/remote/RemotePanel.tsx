@@ -77,7 +77,7 @@ export function RemotePanel() {
     const expire = () => {
       controller.abort();
       setAuthenticated(false);
-      setResult({ error: "请重新登录以查看远程资源" });
+      setResult({ error: "请重新登录非空小队，查看已授权的远程工作空间。" });
     };
     const refresh = () => setRevision((value) => value + 1);
     window.addEventListener(authExpiredEvent, expire);
@@ -101,7 +101,7 @@ export function RemotePanel() {
     <div className="h-full overflow-auto p-3 sm:p-6">
       <Panel className="mx-auto max-w-6xl">
         <PanelHeader className="flex items-center justify-between gap-4">
-          <h1 className="text-lg font-semibold">远程资源</h1>
+          <h1 className="text-lg font-semibold">远程</h1>
           <Button variant="outline" className="min-h-11" disabled={result === null} onClick={() => setRevision((value) => value + 1)}>
             <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新
           </Button>

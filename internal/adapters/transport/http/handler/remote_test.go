@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"context"
@@ -32,7 +33,7 @@ func TestRemoteInventoryRequiresVerifiedPrincipal(t *testing.T) {
 	rt.RemoteCatalog = appremote.NewCatalog(store, nil)
 	router := gin.New()
 	router.GET("/inventory", rt.RemoteWorkspacesHandler())
-	run := func(token string, want int) {
+	run := func(token string, want int) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/inventory?user=other", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -47,6 +48,7 @@ func TestRemoteInventoryRequiresVerifiedPrincipal(t *testing.T) {
 				t.Fatal("expected JSON list")
 			}
 		}
+		return rec.Body.String()
 	}
 	previous := config.Get()
 	saveHandlerConfig(t, config.Config{})
@@ -55,10 +57,14 @@ func TestRemoteInventoryRequiresVerifiedPrincipal(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	run("", 401)
+	if body := run("", 401); !strings.Contains(body, "配置 → 服务 → Web 认证") {
+		t.Fatalf("missing Web authentication setup instructions: %s", body)
+	}
 	auth := config.ServerAuth{Enabled: true, Username: "operator", Password: t.TempDir(), Secret: t.TempDir()}
 	saveHandlerConfig(t, config.Config{Server: config.Server{Auth: auth}})
-	run("", 401)
+	if body := run("", 401); !strings.Contains(body, "请先登录非空小队") {
+		t.Fatalf("missing Web sign-in instructions: %s", body)
+	}
 	run(generateToken("other"), 401)
 	if len(store.chain) > 0 {
 		t.Fatal("queried unauthenticated catalog")
