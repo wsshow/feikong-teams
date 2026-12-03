@@ -19,14 +19,14 @@ CREATE TABLE remote_jobs(
 CREATE INDEX remote_jobs_ready ON remote_jobs(state,seq);
 CREATE INDEX remote_jobs_owner ON remote_jobs(owner,seq);
 PRAGMA user_version=11;`
-const jobColumns = "id,owner,spec,state,updated"
+const jobColumns = "id,owner,spec,state,updated,COALESCE(batch_id,'')"
 
 type jobScanner interface{ Scan(...any) error }
 
 func scanJob(row jobScanner) (d.Job, error) {
 	var j d.Job
 	var data string
-	err := row.Scan(&j.ID, &j.Owner, &data, &j.State, &j.Updated)
+	err := row.Scan(&j.ID, &j.Owner, &data, &j.State, &j.Updated, &j.Batch)
 	if err == nil {
 		err = json.Unmarshal([]byte(data), &j.CheckSpec)
 	}
@@ -89,11 +89,7 @@ func (s *Database) Jobs(ctx context.Context, owner string) ([]d.Job, error) {
 
 // NextJob 原子领取一个排队作业。
 func (s *Database) NextJob(ctx context.Context) (d.Job, error) {
-	j, err := scanJob(s.db.QueryRowContext(ctx, "UPDATE remote_jobs SET state='running',updated=unixepoch() WHERE seq=(SELECT seq FROM remote_jobs WHERE state='queued' ORDER BY seq LIMIT 1) RETURNING "+jobColumns))
-	if errors.Is(err, sql.ErrNoRows) {
-		return d.Job{}, nil
-	}
-	return j, err
+	return s.claimReadyJob(ctx)
 }
 
 // EndJob 持久化已领取作业的结果；已请求的取消优先。

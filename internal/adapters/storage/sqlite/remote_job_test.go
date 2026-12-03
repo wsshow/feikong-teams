@@ -8,6 +8,7 @@ import (
 	d "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -121,5 +122,92 @@ func TestJobWaitCancellationAndTimeout(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+func TestBatchTwoRootsJoinAndFailurePolicy(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		ctx := context.Background()
+		db, err := Open(ctx, filepath.Join(t.TempDir(), "docs.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := d.BatchSpec{StopOnFailure: stop}
+		for i, after := range [][]int{nil, nil, {0, 1}, {2}, nil} {
+			b.Steps = append(b.Steps, d.BatchStep{CheckSpec: d.CheckSpec{Path: strconv.Itoa(i)}, After: after})
+		}
+		id, err := db.AddBatch(ctx, "first", "daily", "digest", b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := db.AddBatch(ctx, "first", "daily", "digest", b); err != nil || again != id {
+			t.Fatal("batch replay", again, err)
+		}
+		if _, err := db.AddBatch(ctx, "first", "daily", "different", b); !errors.Is(err, port.ErrJobConflict) {
+			t.Fatal(err)
+		}
+		first, err := db.NextJob(ctx)
+		if err != nil || first.Path != "0" {
+			t.Fatal(first, err)
+		}
+		second, err := db.NextJob(ctx)
+		if err != nil || second.Path != "1" {
+			t.Fatal(second, err)
+		}
+		if err := db.EndJob(ctx, first.ID, d.Changed); err != nil {
+			t.Fatal(err)
+		}
+		next, err := db.NextJob(ctx)
+		if err != nil || (stop && next.ID != "") || (!stop && next.Path != "4") {
+			t.Fatal("failure policy", next, err)
+		}
+		if err := db.EndJob(ctx, second.ID, d.Succeeded); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.Jobs(ctx, "first")
+		if err != nil || len(rows) != 5 {
+			t.Fatal(rows, err)
+		}
+		for _, r := range rows {
+			if r.Batch != id || ((r.Path == "2" || r.Path == "3") && r.State != d.Skipped) {
+				t.Fatal(r)
+			}
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestBatchDependencyStartsAfterBothSucceed(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	b := d.BatchSpec{Steps: []d.BatchStep{{}, {}, {After: []int{0, 1}}}}
+	if _, err := db.AddBatch(ctx, "owner", "batch", "digest", b); err != nil {
+		t.Fatal(err)
+	}
+	a, err := db.NextJob(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := db.NextJob(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EndJob(ctx, a.ID, d.Succeeded); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := db.NextJob(ctx); err != nil || j.ID != "" {
+		t.Fatal("join ran early", j, err)
+	}
+	if err := db.EndJob(ctx, c.ID, d.Succeeded); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := db.NextJob(ctx); err != nil || j.ID == "" {
+		t.Fatal("join never ran", j, err)
 	}
 }

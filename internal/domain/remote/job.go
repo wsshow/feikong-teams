@@ -30,6 +30,19 @@ type Job struct {
 	ID    string `json:"id"`
 	Owner string `json:"-"`
 	CheckSpec
+	Batch   string   `json:"batch,omitempty"`
 	State   JobState `json:"state"`
 	Updated int64    `json:"updated"`
+}
+
+// BatchStep 以同一批次内的先序下标引用前置核验。
+type BatchStep struct {
+	CheckSpec
+	After []int `json:"after"`
+}
+
+// BatchSpec 保存整批核验及失败处理策略。
+type BatchSpec struct {
+	Steps         []BatchStep `json:"steps"`
+	StopOnFailure bool        `json:"stop_on_failure"`
 }

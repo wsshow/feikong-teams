@@ -205,6 +205,39 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+		spec := domain.CheckSpec{Workspace: "docs", Path: "doc", Version: initial.Version, Timeout: 5}
+		steps := []domain.BatchStep{{CheckSpec: spec}, {CheckSpec: spec, After: []int{0}}}
+		payload := map[string]any{"key": "batch-test", "steps": steps}
+		steps[0].After = []int{1}
+		w.request(t, "POST", "remote/jobs/batch", payload, 400)
+		steps[0].After = nil
+		steps[1].Workspace = "private"
+		w.request(t, "POST", "remote/jobs/batch", payload, 403)
+		steps[1].Workspace = "docs"
+		var batch struct{ ID string }
+		if err := json.Unmarshal(w.request(t, "POST", "remote/jobs/batch", payload, 200), &batch); err != nil || batch.ID == "" {
+			t.Fatal("missing batch", err)
+		}
+		end = time.Now().Add(5 * time.Second)
+		for {
+			var rows []domain.Job
+			if err := json.Unmarshal(w.request(t, "GET", "remote/jobs", nil, 200), &rows); err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, row := range rows {
+				if row.Batch == batch.ID && row.State == domain.Succeeded {
+					n++
+				}
+			}
+			if n == 2 {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("batch did not finish")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		edit := map[string]any{"path": "doc", "expected_version": initial.Version, "content": "first draft"}
 		w.request(t, "PUT", endpoint, edit, 403)
 		w.request(t, "PUT", admin+"workspaces/docs/edit-grants", map[string]any{"user": "operator", "allow": true}, 200)

@@ -53,6 +53,17 @@ func (rt *Runtime) RegisterWorkspaceJobRoutes(routes *gin.RouterGroup) {
 		}
 		return rt.WorkspaceJobs.Submit(c.Request.Context(), p, req.Key, req.CheckSpec)
 	}))
+	routes.POST("/batch", dispatch(func(c *gin.Context, p d.Principal) (any, error) {
+		var req struct {
+			Key string `json:"key"`
+			d.BatchSpec
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			return nil, app.ErrInvalidText
+		}
+		id, err := rt.WorkspaceJobs.SubmitBatch(c.Request.Context(), p, req.Key, req.BatchSpec)
+		return gin.H{"id": id}, err
+	}))
 	routes.POST("/:id/cancel", dispatch(func(c *gin.Context, p d.Principal) (any, error) {
 		return nil, rt.WorkspaceJobs.Cancel(c.Request.Context(), p, c.Param("id"))
 	}))

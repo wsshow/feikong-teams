@@ -8,6 +8,7 @@ import (
 
 // JobStore 保存按用户隔离的核验作业和恢复所需状态。
 type JobStore interface {
+	AddBatch(context.Context, string, string, string, remote.BatchSpec) (string, error)
 	AddJob(context.Context, string, string, string, remote.CheckSpec) (remote.Job, error)
 	Jobs(context.Context, string) ([]remote.Job, error)
 	NextJob(context.Context) (remote.Job, error)

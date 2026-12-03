@@ -195,3 +195,36 @@ func (s *Jobs) Cancel(ctx context.Context, user d.Principal, id string) error {
 	}
 	return nil
 }
+
+// SubmitBatch 校验每步的权限和前置关系，然后一次性持久化。
+func (s *Jobs) SubmitBatch(ctx context.Context, p d.Principal, key string, b d.BatchSpec) (string, error) {
+	if !resourceID.MatchString(key) || len(b.Steps) == 0 || len(b.Steps) > 32 {
+		return "", ErrInvalidText
+	}
+	for i, step := range b.Steps {
+		if err := s.validate(ctx, p, step.CheckSpec); err != nil {
+			return "", err
+		}
+		seen := map[int]bool{}
+		for _, j := range step.After {
+			if j < 0 || j >= i || seen[j] {
+				return "", ErrInvalidText
+			}
+			seen[j] = true
+		}
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return "", err
+	}
+	id, err := s.store.AddBatch(ctx, p.ID, key, workspace.TextVersion(raw), b)
+	if err == nil {
+		for range min(3, len(b.Steps)) {
+			select {
+			case s.wake <- struct{}{}:
+			default:
+			}
+		}
+	}
+	return id, err
+}
