@@ -170,6 +170,13 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		w.request(t, "POST", admin+"hosts", domain.Host{ID: "target", Address: editHost.Addr().String()}, 200)
 		w.request(t, "PUT", admin+"hosts/target/profile", target.Profile, 200)
 		w.request(t, "POST", admin+"workspaces", domain.Workspace{ID: "docs", HostID: "target", Root: root}, 200)
+		middle := startProbeHost(t, "middle", identity, []string{editHost.Addr().String()}, nil)
+		entry := startProbeHost(t, "entry", identity, []string{middle.node.Address}, nil)
+		for _, jump := range []domain.RouteNodeFacts{entry.node, middle.node} {
+			w.request(t, "POST", admin+"hosts", domain.Host{ID: jump.ID, Address: jump.Address}, 200)
+			w.request(t, "PUT", admin+"hosts/"+jump.ID+"/profile", domain.ReadProfile{Username: jump.Username, Identity: jump.Identity, HostKey: jump.HostKey}, 200)
+		}
+		w.request(t, "PUT", admin+"routes/edit", map[string]any{"max_jumps": 2, "prefix": []string{"entry", "middle"}, "targets": []string{"target"}}, 200)
 		grant := map[string]any{"subject": domain.Principal{Kind: "user", ID: "operator"}, "allow": true}
 		w.request(t, "PUT", admin+"workspaces/docs/grants", grant, 200)
 		const endpoint = "remote/workspaces/docs/text"
@@ -258,9 +265,46 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		edit := map[string]any{"path": "doc", "expected_version": initial.Version, "content": "first draft"}
 		w.request(t, "PUT", endpoint, edit, 403)
 		w.request(t, "PUT", admin+"workspaces/docs/edit-grants", map[string]any{"user": "operator", "allow": true}, 200)
-		w.request(t, "PUT", endpoint, edit, 200)
-		edit["content"] = "second draft"
-		w.request(t, "PUT", endpoint, edit, 409)
+		// 两个已打开同一快照的 Web 请求同时发布不同内容。
+		start := make(chan struct{})
+		type saveResult struct {
+			status int
+			draft  string
+			err    error
+		}
+		results := make(chan saveResult, 2)
+		for _, draft := range []string{"first draft", "second draft"} {
+			go func() {
+				<-start
+				payload, err := json.Marshal(map[string]string{"path": "doc", "expected_version": initial.Version, "content": draft})
+				if err != nil {
+					results <- saveResult{err: err}
+					return
+				}
+				req, err := http.NewRequest("PUT", w.url+"/api/fkteams/"+endpoint, bytes.NewReader(payload))
+				if err != nil {
+					results <- saveResult{err: err}
+					return
+				}
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := w.client.Do(req)
+				if err != nil {
+					results <- saveResult{err: err}
+					return
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+				results <- saveResult{status: resp.StatusCode, draft: draft}
+			}()
+		}
+		close(start)
+		winner, loser := <-results, <-results
+		if winner.status != 200 {
+			winner, loser = loser, winner
+		}
+		if winner.err != nil || loser.err != nil || winner.status != 200 || loser.status != 409 {
+			t.Fatal("competing saves", winner, loser)
+		}
 		edit["path"] = "../outside"
 		w.request(t, "PUT", endpoint, edit, 400)
 		edit["path"] = "link/note"
@@ -272,7 +316,7 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		w.request(t, "PUT", admin+"workspaces/docs/grants", grant, 200)
 		w.request(t, "PUT", endpoint, edit, 403)
 		current, err := os.ReadFile(filepath.Join(root, "doc"))
-		if err != nil || string(current) != "first draft" {
+		if err != nil || string(current) != winner.draft {
 			t.Fatal("stale writer changed file", err)
 		}
 		if err := os.WriteFile(filepath.Join(root, "doc"), []byte("published"), 0600); err != nil {

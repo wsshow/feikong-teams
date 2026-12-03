@@ -39,7 +39,7 @@ export function RemoteTextEditor({ workspace, path }: { workspace: string; path:
       }
     } catch (error) {
       if (controller.signal.aborted) return;
-      if (error instanceof APIError && error.status === 409) setConflict(true);
+      if (save && (!(error instanceof APIError) || [409, 502, 504].includes(error.status))) setConflict(true);
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       active.current = null;

@@ -80,6 +80,8 @@ func (rt *Runtime) RemoteTextHandler() gin.HandlerFunc {
 }
 func remoteEditError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, appremote.ErrPublishUnconfirmed):
+		Fail(c, 502, "远端可能已替换文件，请对照服务器版本后再保存")
 	case errors.Is(err, port.ErrDenied):
 		Fail(c, 403, "工作空间权限不足")
 	case errors.Is(err, workspace.ErrVersionConflict):

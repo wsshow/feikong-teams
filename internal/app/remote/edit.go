@@ -17,6 +17,9 @@ import (
 // ErrInvalidText 表示编辑请求的文本、大小或路径不符合约束。
 var ErrInvalidText = errors.New("invalid workspace text")
 
+// ErrPublishUnconfirmed 表示远端可能已经执行了替换，需要重新读取核对。
+var ErrPublishUnconfirmed = errors.New("remote text replacement unconfirmed")
+
 // SetEditGrant 仅向已拥有读取权限的 Web 用户授予交互编辑权限。
 func (c *Catalog) SetEditGrant(ctx context.Context, id, user string, allow bool) error {
 	p := domain.Principal{Kind: "user", ID: user}
@@ -88,6 +91,7 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 	audit := func(auditCtx context.Context, outcome string) error {
 		return c.store.RecordAudit(auditCtx, domain.AuditEntry{Action: event.ActionRemoteSaveText, Resource: id, Actors: chain, Outcome: outcome})
 	}
+	publishAttempted := false
 	err = writer.ReplaceText(ctx, target, name, version, []byte(content), func(publish func() error) error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -100,6 +104,7 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 		if err := audit(ctx, "publishing"); err != nil {
 			return err
 		}
+		publishAttempted = true
 		return publish()
 	})
 	if err != nil && context.Cause(ctx) != nil {
@@ -107,7 +112,12 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 	}
 	final, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer done()
-	return errors.Join(err, audit(final, readOutcome(err)))
+	outcome := readOutcome(err)
+	if publishAttempted && err != nil {
+		outcome = "unconfirmed"
+		err = errors.Join(ErrPublishUnconfirmed, err)
+	}
+	return errors.Join(err, audit(final, outcome))
 }
 
 // CanEditText 查询当前 Web 用户的独立编辑授权。
