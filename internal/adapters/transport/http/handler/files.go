@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"fkteams/internal/app/appdata"
+	"fkteams/internal/app/workspace"
 	"fkteams/internal/runtime/atomicfile"
 	"fkteams/internal/runtime/log"
 	"fkteams/internal/runtime/pathguard"
@@ -543,6 +544,7 @@ func GetFileContentHandler() gin.HandlerFunc {
 			"path":     resolved.RelPath,
 			"name":     filepath.Base(resolved.RelPath),
 			"content":  string(data),
+			"version":  workspace.TextVersion(data),
 			"size":     info.Size(),
 			"mod_time": info.ModTime().Unix(),
 		})
@@ -550,8 +552,8 @@ func GetFileContentHandler() gin.HandlerFunc {
 }
 
 // SaveFileContentHandler 保存工作目录中的文本文件内容。
-// JSON body: {"path": "相对路径", "content": "文件内容"}
 func SaveFileContentHandler() gin.HandlerFunc {
+	var editor workspace.TextEditor
 	return func(c *gin.Context) {
 		baseDir, err := getWorkspaceDir()
 		if err != nil {
@@ -560,8 +562,9 @@ func SaveFileContentHandler() gin.HandlerFunc {
 		}
 
 		var req struct {
-			Path    string `json:"path" binding:"required"`
-			Content string `json:"content"`
+			Path     string  `json:"path" binding:"required"`
+			Content  string  `json:"content"`
+			Expected *string `json:"expected_version"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			Fail(c, http.StatusBadRequest, "缺少 path 参数")
@@ -578,50 +581,64 @@ func SaveFileContentHandler() gin.HandlerFunc {
 			return
 		}
 
-		opened, info, err := openWorkspaceRegularFileNoSymlinks(baseDir, resolved.RelPath)
-		if err != nil {
-			Fail(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err := opened.Close(); err != nil {
-			Fail(c, http.StatusInternalServerError, "failed to close file before saving")
-			return
-		}
 		if !utf8.ValidString(req.Content) {
 			Fail(c, http.StatusBadRequest, "内容不是 UTF-8 文本")
 			return
 		}
-
 		root, err := os.OpenRoot(baseDir)
 		if err != nil {
 			Fail(c, http.StatusInternalServerError, "failed to open workspace")
 			return
 		}
 		defer root.Close()
-		if err := rejectRootSymlinkComponents(root, resolved.RelPath); err != nil {
-			Fail(c, http.StatusConflict, "file changed before saving")
-			return
+		data := []byte(req.Content)
+		var checked, nextInfo os.FileInfo
+		inspect := func(read bool) ([]byte, error) {
+			f, info, err := openWorkspaceRegularFileNoSymlinks(baseDir, resolved.RelPath)
+			if err != nil {
+				return nil, err
+			}
+			checked = info
+			var current []byte
+			if read {
+				current, err = io.ReadAll(io.LimitReader(f, editableFileMaxBytes+1))
+				if len(current) > editableFileMaxBytes {
+					err = workspace.ErrVersionConflict
+				}
+			}
+			return current, errors.Join(err, f.Close())
 		}
-		currentInfo, err := root.Lstat(resolved.RelPath)
-		if err != nil || !os.SameFile(info, currentInfo) || !currentInfo.Mode().IsRegular() {
-			Fail(c, http.StatusConflict, "file changed before saving")
-			return
-		}
-		if err := atomicfile.WriteFileInRoot(root, resolved.RelPath, []byte(req.Content), info.Mode().Perm()); err != nil {
-			log.Printf("failed to save file content: path=%s, err=%v", resolved.RelPath, err)
-			Fail(c, http.StatusInternalServerError, "保存文件失败")
-			return
-		}
-
-		nextInfo, err := root.Lstat(resolved.RelPath)
+		err = editor.Save(c.Request.Context(), resolved.BaseAbs, req.Expected, inspect, func() error {
+			if err := rejectRootSymlinkComponents(root, resolved.RelPath); err != nil {
+				return workspace.ErrVersionConflict
+			}
+			current, err := root.Lstat(resolved.RelPath)
+			if err != nil || !current.Mode().IsRegular() || !os.SameFile(checked, current) {
+				return workspace.ErrVersionConflict
+			}
+			if err := atomicfile.WriteFileInRoot(root, resolved.RelPath, data, checked.Mode().Perm()); err != nil {
+				return err
+			}
+			nextInfo, err = root.Lstat(resolved.RelPath)
+			return err
+		})
 		if err != nil {
-			Fail(c, http.StatusInternalServerError, "读取文件状态失败")
+			switch {
+			case errors.Is(err, workspace.ErrVersionConflict):
+				Fail(c, http.StatusConflict, "文件已变更，草稿尚未保存")
+			case errors.Is(err, workspace.ErrInvalidVersion) || checked == nil:
+				Fail(c, http.StatusBadRequest, err.Error())
+			default:
+				log.Printf("failed to save file content: path=%s, err=%v", resolved.RelPath, err)
+				Fail(c, http.StatusInternalServerError, "保存文件失败")
+			}
 			return
 		}
 		OK(c, gin.H{
 			"path":     resolved.RelPath,
 			"name":     filepath.Base(resolved.RelPath),
 			"size":     nextInfo.Size(),
+			"version":  workspace.TextVersion(data),
 			"mod_time": nextInfo.ModTime().Unix(),
 		})
 	}

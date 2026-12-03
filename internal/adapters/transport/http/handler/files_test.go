@@ -184,6 +184,65 @@ func TestFileContentHandlers(t *testing.T) {
 	}
 }
 
+func TestConcurrentTextEditorsRejectStaleVersion(t *testing.T) {
+	dir := setupWorkspaceDir(t)
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("base"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.GET("/content", GetFileContentHandler())
+	router.PUT("/content", SaveFileContentHandler())
+	type snapshot struct{ Version, Content string }
+	read := func() snapshot {
+		t.Helper()
+		var got snapshot
+		decodeRawData(t, performRequest(router, http.MethodGet, "/content?path=note.txt", nil), &got)
+		return got
+	}
+	first := read()
+	if first.Content != "base" || len(first.Version) != 64 {
+		t.Fatalf("invalid snapshot: %+v", first)
+	}
+	save := func(version, content string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"path": "note.txt", "content": content, "expected_version": version})
+		return performJSON(router, http.MethodPut, "/content", string(body))
+	}
+	for _, invalid := range []string{"", "wrong"} {
+		if got := save(invalid, "invalid"); got.Code != http.StatusBadRequest {
+			t.Fatalf("malformed version accepted: %d", got.Code)
+		}
+	}
+	start := make(chan struct{})
+	type result struct {
+		content string
+		resp    *httptest.ResponseRecorder
+	}
+	results := make(chan result, 2)
+	for _, value := range []string{"left", "next"} {
+		go func() {
+			<-start
+			results <- result{value, save(first.Version, value)}
+		}()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if a.resp.Code != http.StatusOK {
+		a, b = b, a
+	}
+	if a.resp.Code != http.StatusOK || b.resp.Code != http.StatusConflict {
+		t.Fatalf("writers returned %d and %d", a.resp.Code, b.resp.Code)
+	}
+	var published snapshot
+	decodeRawData(t, a.resp, &published)
+	current := read()
+	if current.Content != a.content || current.Version == first.Version || current.Version != published.Version {
+		t.Fatalf("winner %+v; persisted %+v", published, current)
+	}
+	if got := save(current.Version, b.content); got.Code != http.StatusOK || read().Content != b.content {
+		t.Fatal("resolving conflict against refreshed version failed")
+	}
+}
+
 func TestServeFileHandler(t *testing.T) {
 	workspace := setupWorkspaceDir(t)
 	siteDir := filepath.Join(workspace, "site")

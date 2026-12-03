@@ -22,16 +22,16 @@
 `GET /api/fkteams/files/content?path=docs/report.txt`：
 
 ```json
-{"path":"docs/report.txt","name":"report.txt","content":"正文","size":6,"mod_time":1700000000}
+{"path":"docs/report.txt","name":"report.txt","content":"正文","version":"d661c3d96d53ebc0ca8a55aae24b5df4a4d1bf28d37337b982fe8ebf54846eeb","size":6,"mod_time":1700000000}
 ```
 
 `PUT /api/fkteams/files/content` 保存已有文件：
 
 ```json
-{"path":"docs/report.txt","content":"更新后的正文"}
+{"path":"docs/report.txt","content":"更新后的正文","expected_version":"d661c3d96d53ebc0ca8a55aae24b5df4a4d1bf28d37337b982fe8ebf54846eeb"}
 ```
 
-成功返回 path、name、size、mod_time。仅支持不超过 2 MiB 的 UTF-8 普通文件；内容为空表示清空文件。目标类型或路径无效返回 400，保存前文件被替换返回 409，IO 失败返回 500。
+成功返回 path、name、size、mod_time 和更新后的 version。version 是文件原始字节的 SHA-256 摘要。Web 编辑器保存时带上打开文件时取得的版本；同一实例的两个编辑者从同一版本写入不同内容时，后提交者收到 HTTP 409。页面保留草稿，可对照服务器上的最新内容后继续编辑。旧 API 客户端省略 expected_version 时沿用直接保存语义。编辑接口的版本检查覆盖本实例编辑请求之间的并发，外部程序和上传入口各自写入的竞争窗口仍然存在。仅支持不超过 2 MiB 的 UTF-8 普通文件；内容为空表示清空文件。目标类型或路径无效返回 400，保存前文件被替换返回 409，IO 失败返回 500。
 
 ## 下载与内联访问
 

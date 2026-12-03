@@ -28,8 +28,8 @@ export function readFileContent(path: string) {
   return get<FileContent>(`/api/fkteams/files/content?path=${encodeURIComponent(path)}`);
 }
 
-export function saveFileContent(path: string, content: string) {
-  return put<Omit<FileContent, "content">>("/api/fkteams/files/content", { path, content });
+export function saveFileContent(path: string, content: string, version: string) {
+  return put<Omit<FileContent, "content">>("/api/fkteams/files/content", { path, content, expected_version: version });
 }
 
 export interface CreatePreviewLinkOptions {

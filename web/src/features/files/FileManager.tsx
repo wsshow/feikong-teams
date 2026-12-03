@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
+import { APIError } from "@/api/client";
 import { deleteFile, listFiles, readFileContent, saveFileContent, uploadFile } from "@/api/files";
 import { filesActions, appActions } from "@/app/store";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
@@ -48,6 +49,8 @@ export function FileManager() {
   const [viewMode, setViewMode] = useState<FileViewMode>("preview");
   const [draft, setDraft] = useState("");
   const [viewerError, setViewerError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [latest, setLatest] = useState<FileContent | null>(null);
   const [saving, setSaving] = useState(false);
   const [shareTarget, setShareTarget] = useState<FileEntry | null>(null);
   const [openActionPath, setOpenActionPath] = useState("");
@@ -74,6 +77,8 @@ export function FileManager() {
     setOpenActionPath("");
     setViewerError("");
     setDraft("");
+    setConflict(false);
+    setLatest(null);
     const kind = filePreviewKind(entry);
     const nextMode = preferredMode || defaultViewMode(entry);
     setViewMode(nextMode);
@@ -107,10 +112,23 @@ export function FileManager() {
     setSaving(true);
     setViewerError("");
     try {
-      const saved = await saveFileContent(viewer.content.path, draft);
+      const saved = await saveFileContent(viewer.content.path, draft, viewer.content.version);
       setViewer({ ...viewer, content: { ...viewer.content, ...saved, content: draft } });
       dispatch(appActions.showToast("已保存"));
       await load();
+    } catch (error) {
+      if (error instanceof APIError && error.status === 409) setConflict(true);
+      setViewerError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function compareLatest() {
+    if (!viewer?.content) return;
+    setSaving(true);
+    try {
+      setLatest(await readFileContent(viewer.content.path));
     } catch (error) {
       setViewerError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -164,12 +182,12 @@ export function FileManager() {
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <FileModeSwitch entry={viewer.entry} mode={viewMode} onChange={changeViewMode} />
-                <Button className="whitespace-nowrap" variant="outline" onClick={() => setViewer(null)}>
+                <Button className="whitespace-nowrap" variant="outline" disabled={saving} onClick={() => setViewer(null)}>
                   <ArrowLeft className="h-4 w-4" />
                   返回
                 </Button>
                 {viewMode === "edit" ? (
-                  <Button className="min-w-20 whitespace-nowrap" onClick={() => void saveEditor()} disabled={saving || !viewer.content}>
+                  <Button className="min-w-20 whitespace-nowrap" onClick={() => void saveEditor()} disabled={saving || conflict || !viewer.content?.version}>
                     <Save className="h-4 w-4" />
                     {saving ? "保存中" : "保存"}
                   </Button>
@@ -212,6 +230,24 @@ export function FileManager() {
           {viewer ? (
             <div className="flex min-h-0 flex-1 flex-col gap-3">
               {viewerError ? <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">{viewerError}</div> : null}
+              {conflict && viewMode === "edit" && (
+                <section className="space-y-2 rounded-lg border p-3 text-sm" aria-label="版本冲突">
+                  {latest ? (
+                    <>
+                      <div>服务器上的最新内容</div>
+                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap">{latest.content}</pre>
+                      <Button variant="outline" onClick={() => {
+                        setViewer({ ...viewer, content: latest });
+                        setLatest(null);
+                        setConflict(false);
+                        setViewerError("");
+                      }}>保留我的草稿，以此版本继续编辑</Button>
+                    </>
+                  ) : (
+                    <Button variant="outline" disabled={saving} onClick={() => void compareLatest()}>对照最新内容</Button>
+                  )}
+                </section>
+              )}
               <FileViewerContent viewer={viewer} mode={viewMode} draft={draft} onDraftChange={setDraft} />
             </div>
           ) : (

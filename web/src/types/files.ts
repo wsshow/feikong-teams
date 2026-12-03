@@ -10,6 +10,7 @@ export interface FileContent {
   name?: string;
   path: string;
   content: string;
+  version: string;
   size?: number;
   mod_time?: string | number;
 }
