@@ -12,6 +12,7 @@ import (
 	mcpadapter "fkteams/internal/adapters/tools/mcp"
 	"fkteams/internal/app/config"
 	apptools "fkteams/internal/app/tools"
+	"fkteams/internal/domain/session"
 	runtimeport "fkteams/internal/ports/runtime"
 )
 
@@ -154,7 +155,7 @@ func TestToolCatalogMatchesResolvedBuiltinNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := apptools.WithResolveContextPatch(context.Background(), apptools.ToolResolveContext{WorkspaceDir: filepath.Join(root, "workspace"), SessionsDir: filepath.Join(root, "sessions"), RuntimeDir: filepath.Join(root, "runtime")})
+	ctx := apptools.WithResolveContextPatch(context.Background(), apptools.ToolResolveContext{AgentID: session.AssistantAgent, WorkspaceDir: filepath.Join(root, "workspace"), SessionsDir: filepath.Join(root, "sessions"), RuntimeDir: filepath.Join(root, "runtime")})
 	for _, group := range registry.Infos() {
 		if !group.Builtin || group.Name == "ssh" {
 			continue

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	domain "fkteams/internal/domain/remote"
+	"fkteams/internal/domain/session"
 	port "fkteams/internal/ports/remote"
 )
 
@@ -102,4 +103,53 @@ func TestAgentBrowserAccessEndsWithOriginalLeaseAndTurn(t *testing.T) {
 	connect()
 	check(first, false)
 	check(bind(), true)
+}
+
+type browserEditStore struct {
+	connectedWorkspaceStore
+	writable bool
+}
+
+func (s *browserEditStore) CanEdit(context.Context, string, string) (bool, error) {
+	return s.writable, nil
+}
+
+func (s *browserEditStore) SetEditGrant(_ context.Context, _, _ string, allow bool) error {
+	s.writable = allow
+	return nil
+}
+
+func TestAgentTextGrantRequiresCurrentBrowserOwner(t *testing.T) {
+	w := domain.Workspace{ID: "docs", HostID: "host", Root: "/docs"}
+	store := &browserEditStore{connectedWorkspaceStore: connectedWorkspaceStore{target: domain.ReadTarget{Workspace: w, Address: "host:22"}}}
+	c := NewCatalog(store, nil)
+	key := browserKey{scope: "browser", host: w.HostID}
+	c.mu.Lock()
+	c.installBrowser(key, domain.RouteNodeFacts{Address: "host:22"}, &idleTestFiles{closed: make(chan struct{})})
+	c.mu.Unlock()
+	defer c.DisconnectBrowser(key.scope, "")
+	ctx := WithDirectAccess(WithBrowserScope(context.Background(), key.scope), c, "operator", session.AssistantAgent, func() bool { return true })
+	unexpected := func(context.Context, domain.Workspace, bool) bool {
+		t.Fatal("unexpected edit grant prompt")
+		return false
+	}
+	if err := c.CreateAgentText(ctx, w.ID, "index.html", "html", unexpected); !errors.Is(err, ErrTextReadOnly) {
+		t.Fatalf("unexpected non-owner result: %v", err)
+	}
+	owner := WithBrowserEditOwner(ctx)
+	if err := c.CreateAgentText(WithoutBrowserConnections(owner), w.ID, "index.html", "html", unexpected); !errors.Is(err, port.ErrDenied) {
+		t.Fatalf("queued turn retained permission: %v", err)
+	}
+	err := c.CreateAgentText(owner, w.ID, "index.html", "html", func(ctx context.Context, space domain.Workspace, grant bool) bool {
+		if space != w || !grant {
+			t.Fatal("incorrect scope for first write")
+		}
+		if err := c.SetEditGrant(ctx, w.ID, "operator", false); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	})
+	if !errors.Is(err, port.ErrDenied) || store.writable {
+		t.Fatalf("stale confirmation reopened edit access: %v", err)
+	}
 }

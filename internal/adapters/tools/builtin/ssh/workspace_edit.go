@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"io/fs"
 	"os"
 	"path"
+	"strings"
 	"unicode/utf8"
 
 	"fkteams/internal/app/workspace"
 	domain "fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
 	"github.com/pkg/sftp"
 )
 
@@ -66,4 +69,52 @@ func replaceWorkspaceText(files *sftp.Client, root, name, version string, data [
 		return err
 	}
 	return authorize(func() error { return files.PosixRename(tmp, dest) })
+}
+
+// CreateText 先写同目录临时文件，再用硬链接一次性发布；同名目标始终保留。
+func (s *browserFiles) CreateText(ctx context.Context, t domain.ReadTarget, name string, data []byte, authorize func(func() error) error) (err error) {
+	stop := s.interruptOn(ctx)
+	defer stop()
+	if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") {
+		return errors.New("invalid remote file name")
+	}
+	if _, ok := s.files.HasExtension("hardlink@openssh.com"); !ok {
+		return port.ErrAtomicCreateUnavailable
+	}
+	dest := path.Join(t.Workspace.Root, name)
+	parent := path.Dir(dest)
+	check := func() error {
+		if err := checkWorkspaceRoot(s.files, parent); err != nil {
+			return err
+		}
+		_, err := s.files.Lstat(dest)
+		switch {
+		case err == nil:
+			return fs.ErrExist
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		default:
+			return err
+		}
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	tmp := path.Join(parent, ".fkteams-"+rand.Text())
+	f, err := s.files.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, s.files.Remove(tmp)) }()
+	err = f.Chmod(0600)
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if err = check(); err != nil {
+		return err
+	}
+	return authorize(func() error { return s.files.Link(tmp, dest) })
 }

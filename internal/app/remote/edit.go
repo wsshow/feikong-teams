@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"fkteams/internal/app/workspace"
 	"fkteams/internal/domain/event"
 	domain "fkteams/internal/domain/remote"
+	"fkteams/internal/domain/session"
 	port "fkteams/internal/ports/remote"
 )
 
@@ -50,29 +52,53 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 	if err != nil || len(hash) != 32 || hex.EncodeToString(hash) != version {
 		return workspace.ErrInvalidVersion
 	}
+	return c.writeText(ctx, []domain.Principal{user}, id, name, content, version, sessionValid, nil)
+}
+
+// ErrTextReadOnly 表示用户可访问工作空间，但尚未开通文本写权限。
+var ErrTextReadOnly = errors.New("workspace text write permission required")
+
+// CreateAgentText 通过本回合绑定的连接新建文本，所有者可在同一次确认中开通自己的编辑权限。
+func (c *Catalog) CreateAgentText(ctx context.Context, id, name, content string, confirm func(context.Context, domain.Workspace, bool) bool) error {
+	catalog, chain, err := DirectAccess(ctx, session.AssistantAgent)
+	if err != nil || catalog != c {
+		return port.ErrDenied
+	}
+	if !resourceID.MatchString(id) || strings.ContainsRune(content, 0) {
+		return ErrInvalidText
+	}
+	if confirm == nil {
+		return port.ErrDenied
+	}
+	return c.writeText(ctx, chain, id, name, content, "", ctx.Value(callerKey{}).(callerAccess).valid, confirm)
+}
+
+func (c *Catalog) writeText(ctx context.Context, chain []domain.Principal, id, name, content, version string, sessionValid func() bool, confirm func(context.Context, domain.Workspace, bool) bool) error {
 	if !validFileName(name) || len(content) > 1<<20 || !utf8.ValidString(content) {
 		return ErrInvalidText
 	}
-	ctx, timeout := context.WithTimeout(ctx, 30*time.Second)
-	defer timeout()
+	create := confirm != nil
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	chain := []domain.Principal{user}
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, true)
 	writer, _ := c.reader.(port.TextWriter)
 	if lease != nil {
 		writer = lease.files
 	}
+	if err == nil && create && lease == nil {
+		err = ErrConnectFirst
+	}
 	if err == nil && writer == nil {
 		err = errors.New("workspace editor unavailable")
 	}
+	var canEdit bool
 	if err == nil {
-		var granted bool
-		granted, err = c.store.CanEdit(ctx, id, user.ID)
-		if err == nil && !granted {
-			err = port.ErrDenied
-		}
+		canEdit, err = c.store.CanEdit(ctx, id, chain[0].ID)
+	}
+	access, _ := ctx.Value(callerKey{}).(callerAccess)
+	if err == nil && !canEdit && (!create || !access.editOwner) {
+		err = errors.Join(port.ErrDenied, ErrTextReadOnly)
 	}
 	if err == nil && len(c.active) >= 32 {
 		err = ErrReadCapacity
@@ -85,17 +111,43 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 	c.active[op] = struct{}{}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.active, op); c.mu.Unlock() }()
+	if create {
+		if !confirm(ctx, target.Workspace, !canEdit) {
+			return port.ErrDenied
+		}
+		if !canEdit {
+			// 在原权限和连接仍有效时处理所有者对本工作空间的明确授权。
+			c.mu.Lock()
+			err = context.Cause(ctx)
+			if err == nil && !sessionValid() {
+				err = port.ErrDenied
+			}
+			if err == nil {
+				err = c.store.SetEditGrant(port.WithAdminAuditActor(ctx, chain[0]), id, chain[0].ID, true)
+			}
+			c.mu.Unlock()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	ctx, timeout := context.WithTimeout(ctx, 30*time.Second)
+	defer timeout()
 	// 重叠工作空间及主机别名可能指向同一个文件。
 	release, err := c.edits.Acquire(ctx, "publish")
 	if err != nil {
 		return context.Cause(ctx)
 	}
 	defer release()
+	action := event.ActionRemoteSaveText
+	if create {
+		action = event.ActionRemoteCreateText
+	}
 	audit := func(auditCtx context.Context, outcome string) error {
-		return c.store.RecordAudit(auditCtx, domain.AuditEntry{Action: event.ActionRemoteSaveText, Resource: id, Actors: chain, Outcome: outcome})
+		return c.store.RecordAudit(auditCtx, domain.AuditEntry{Action: action, Resource: id, Actors: chain, Outcome: outcome})
 	}
 	publishAttempted := false
-	err = writer.ReplaceText(ctx, target, name, version, []byte(content), func(publish func() error) error {
+	authorize := func(publish func() error) error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if err := context.Cause(ctx); err != nil {
@@ -109,7 +161,12 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 		}
 		publishAttempted = true
 		return publish()
-	})
+	}
+	if create {
+		err = lease.files.CreateText(ctx, target, name, []byte(content), authorize)
+	} else {
+		err = writer.ReplaceText(ctx, target, name, version, []byte(content), authorize)
+	}
 	if err != nil && context.Cause(ctx) != nil {
 		err = context.Cause(ctx)
 	}

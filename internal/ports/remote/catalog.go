@@ -12,11 +12,12 @@ var ErrDenied = errors.New("remote workspace access denied")
 
 // 工作空间根目录的状态由完成认证后的 SFTP 文件检查确定。
 var (
-	ErrRootMissing         = errors.New("workspace root does not exist")
-	ErrRootParentMissing   = errors.New("workspace parent directory does not exist")
-	ErrRootInvalid         = errors.New("workspace root must be a canonical directory without symlinks")
-	ErrDirectoryMissing    = errors.New("remote directory no longer exists")
-	ErrDirectoryPermission = errors.New("remote directory permission denied")
+	ErrRootMissing             = errors.New("workspace root does not exist")
+	ErrRootParentMissing       = errors.New("workspace parent directory does not exist")
+	ErrRootInvalid             = errors.New("workspace root must be a canonical directory without symlinks")
+	ErrDirectoryMissing        = errors.New("remote directory no longer exists")
+	ErrDirectoryPermission     = errors.New("remote directory permission denied")
+	ErrAtomicCreateUnavailable = errors.New("atomic remote file creation unavailable")
 )
 
 // RootCreator 只在用例层批准写入后创建已登记的工作空间根目录。
@@ -123,6 +124,7 @@ type TextWriter interface {
 
 // BrowserFiles 绑定已认证的临时 SFTP 连接，供当前浏览器操作工作空间文件。
 type BrowserFiles interface {
+	CreateText(context.Context, remote.ReadTarget, string, []byte, func(func() error) error) error
 	FileReader
 	DirectoryReader
 	TextWriter

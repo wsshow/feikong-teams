@@ -18,6 +18,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func checkBrowserOwnerOrigin(r *http.Request) error {
+	var protection http.CrossOriginProtection
+	return protection.Check(r)
+}
+
 // RequireRemoteOwner 接受单用户 Web 登录会话；通过 Bearer 调用的客户端还需提供实例凭据。
 func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
 	chain := rt.remotePrincipal(c)
@@ -26,8 +31,7 @@ func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
 		return
 	}
 	if c.GetHeader("Authorization") == "" {
-		var protection http.CrossOriginProtection
-		if err := protection.Check(c.Request); err != nil {
+		if err := checkBrowserOwnerOrigin(c.Request); err != nil {
 			Fail(c, http.StatusForbidden, "请在当前实例页面中修改远程配置")
 			c.Abort()
 			return

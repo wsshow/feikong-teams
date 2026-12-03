@@ -239,10 +239,16 @@ func (rt *Runtime) RemoteGrantHandler() gin.HandlerFunc {
 }
 
 func (rt *Runtime) withBrowserRemoteCaller(ctx context.Context, c *gin.Context, agent string) context.Context {
-	if scope := browserScope(c); scope != "" {
-		ctx = appremote.WithBrowserScope(ctx, scope)
+	scope := browserScope(c)
+	if scope == "" {
+		return rt.withRemoteCaller(ctx, RequestAuthToken(c), agent)
 	}
-	return rt.withRemoteCaller(ctx, RequestAuthToken(c), agent)
+	ctx = rt.withRemoteCaller(appremote.WithBrowserScope(ctx, scope), RequestAuthToken(c), agent)
+	// 对话内开通本人编辑权限，与目录管理入口使用相同的 Cookie 登录和同源检查。
+	if checkBrowserOwnerOrigin(c.Request) == nil {
+		ctx = appremote.WithBrowserEditOwner(ctx)
+	}
+	return ctx
 }
 
 // 在 Runner 解析完成后绑定用户，避免缓存声明捕获会话身份。

@@ -19,6 +19,7 @@ import (
 	"fkteams/internal/app/config"
 	"fkteams/internal/app/execution"
 	appremote "fkteams/internal/app/remote"
+	"fkteams/internal/app/tools/ask"
 	"fkteams/internal/app/tools/remotefiles"
 	"fkteams/internal/domain/message"
 	domain "fkteams/internal/domain/remote"
@@ -236,6 +237,7 @@ func TestWebVaultAndThreeHopPasswordLogin(t *testing.T) {
 type remoteToolRunner struct {
 	tools   []rtport.Tool
 	results chan string
+	answer  ask.RuntimeHandler
 }
 
 func (r remoteToolRunner) Run(ctx context.Context, input message.TurnInput, _ rtport.RunOptions) (*rtport.RunResult, error) {
@@ -249,7 +251,7 @@ func (r remoteToolRunner) Run(ctx context.Context, input message.TurnInput, _ rt
 			return nil, err
 		}
 		if info.Name == invocation.Name {
-			result, err := tool.Invoke(ctx, invocation)
+			result, err := tool.Invoke(ask.WithRuntimeHandler(ctx, r.answer), invocation)
 			if err != nil {
 				return nil, err
 			}
@@ -321,7 +323,19 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := make(chan string, 1)
-	_, err = w.rt.RunnerCache.GetOrCreate("agent_"+domainsession.AssistantAgent, func() (rtport.Runner, error) { return remoteToolRunner{tools: tools, results: results}, nil })
+	var allow atomic.Bool
+	prompts := make(chan string, 1)
+	answer := func(_ context.Context, req ask.RuntimeRequest) (*ask.AskResponse, error) {
+		option := req.Info.Options[1]
+		prompts <- option
+		if !allow.Load() {
+			option = req.Info.Options[0]
+		}
+		return &ask.AskResponse{AskID: req.ID, Selected: []string{option}}, nil
+	}
+	_, err = w.rt.RunnerCache.GetOrCreate("agent_"+domainsession.AssistantAgent, func() (rtport.Runner, error) {
+		return remoteToolRunner{tools: tools, results: results, answer: answer}, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +476,54 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	}
 	save := map[string]string{"path": "note", "expected_version": snapshot.Version, "content": "updated"}
 	w.request(t, "PUT", textPath, save, 403)
-	w.request(t, "PUT", "remote/admin/workspaces/docs/edit-grants", map[string]any{"user": "operator", "allow": true}, 200)
+	create := func(browser *probeWeb, path, content string, expected bool, prompt string) {
+		t.Helper()
+		args, err := json.Marshal(map[string]string{"workspace_id": "docs", "path": path, "content": content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Created bool
+			Error   string `json:"error_message"`
+		}
+		output := chatTool(browser, "remote_create_text", string(args))
+		if err := json.Unmarshal([]byte(output), &result); err != nil || result.Created != expected || (result.Error == "") != expected {
+			t.Fatalf("create %q: %s", path, output)
+		}
+		select {
+		case actual := <-prompts:
+			if actual != prompt {
+				t.Fatalf("unexpected confirmation %q, expected %q", actual, prompt)
+			}
+		default:
+			if prompt != "" {
+				t.Fatalf("missing confirmation %q", prompt)
+			}
+		}
+	}
+	create(&other, "index.html", "other browser", false, "")
+	create(w, "../escaped", "escape", false, "")
+	create(w, "index.html", "denied", false, "开启编辑并创建")
+	if _, err := os.Lstat(filepath.Join(root, "index.html")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("declined creation published a file")
+	}
+	w.request(t, "PUT", textPath, save, 403)
+	allow.Store(true)
+	create(w, "index.html", "<h1>Hello</h1>", true, "开启编辑并创建")
+	create(w, "index.html", "overwrite", false, "创建此文件")
+	if got, err := os.ReadFile(filepath.Join(root, "index.html")); err != nil || string(got) != "<h1>Hello</h1>" {
+		t.Fatal("unexpected remote HTML content")
+	}
+	create(w, "another.txt", "next", true, "创建此文件")
+	if runtime.GOOS != "windows" {
+		create(w, "outside/escaped", "escape", false, "创建此文件")
+		if _, err := os.Lstat(filepath.Join(root, "outside", "escaped")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("wrote through a symlink")
+		}
+	}
+	if matches, err := filepath.Glob(filepath.Join(root, ".fkteams-*")); err != nil || len(matches) != 0 {
+		t.Fatal("temporary files left in workspace")
+	}
 	w.request(t, "PUT", textPath, save, 200)
 	w.request(t, "PUT", textPath, save, 409)
 	if got, err := os.ReadFile(filepath.Join(root, "note")); err != nil || string(got) != "updated" {
