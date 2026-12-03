@@ -146,6 +146,12 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		return rt.RemoteCatalog.RevokeAgentCredential(ctx, id, p.Version)
 	}))
 	routes.POST("/hosts", ownerMutation(func(ctx context.Context, _ string, h remote.Host) error { return rt.RemoteCatalog.CreateHost(ctx, h) }))
+	routes.PUT("/hosts/:id", ownerMutation(func(ctx context.Context, id string, req struct {
+		Address  string `json:"address"`
+		Previous string `json:"previous_address"`
+	}) error {
+		return rt.RemoteCatalog.UpdateHostAddress(ctx, id, req.Previous, req.Address)
+	}))
 	routes.PUT("/hosts/:id/profile", ownerMutation(func(ctx context.Context, id string, p remote.ReadProfile) error {
 		return rt.RemoteCatalog.SetReadProfile(ctx, id, p)
 	}))
@@ -186,6 +192,21 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		return rt.RemoteCatalog.SetEditGrant(ctx, id, req.User, *req.Allow)
 	}))
+	routes.POST("/hosts/:id/remove", func(c *gin.Context) {
+		var req struct {
+			Address    string             `json:"address" binding:"required"`
+			Workspaces []remote.Workspace `json:"workspaces" binding:"required"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			Fail(c, 400, "请确认要删除的连接及工作空间")
+			return
+		}
+		if err := rt.RemoteCatalog.RemoveConnection(c.Request.Context(), remote.Host{ID: c.Param("id"), Address: req.Address}, req.Workspaces); err != nil {
+			Fail(c, 409, "连接或关联配置已变更，请刷新连接列表后重新确认")
+			return
+		}
+		OK(c, nil)
+	})
 	routes.DELETE("/hosts/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.DeleteHost(ctx, id) }))
 	routes.DELETE("/workspaces/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.DeleteWorkspace(ctx, id) }))
 	routes.POST("/managers", ownerMutation(func(ctx context.Context, _ string, p struct {

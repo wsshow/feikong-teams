@@ -8,6 +8,7 @@ import { RemotePanel } from "./RemotePanel";
 
 test("expired authentication clears workspaces and discards pending responses", async () => {
   const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
+  installDialogStub(dom);
   const originals = Object.fromEntries(["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Reflect.get(globalThis, key)]));
   let answer!: (value: Response) => void;
   Object.assign(globalThis, {
@@ -20,6 +21,7 @@ test("expired authentication clears workspaces and discards pending responses", 
   try {
     await act(async () => root.render(<RemotePanel />));
     await act(async () => answer(reply()));
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "文件浏览")!.click());
     expect(container.textContent).toContain("/srv/docs");
     await act(async () => container.querySelector("button")!.click());
     await act(async () => dom.window.dispatchEvent(new dom.window.Event(authExpiredEvent)));
@@ -35,6 +37,7 @@ test("expired authentication clears workspaces and discards pending responses", 
 
 test("manager revokes the displayed subject on the selected workspace", async () => {
   const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
+  installDialogStub(dom);
   const originals = Object.fromEntries(["window", "document", "fetch", "Node", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Reflect.get(globalThis, key)]));
   const writes: unknown[] = [];
   Object.assign(globalThis, {
@@ -42,13 +45,14 @@ test("manager revokes the displayed subject on the selected workspace", async ()
     fetch: async (path: string, options: RequestInit) => {
       if (options.method === "PUT") writes.push([path, JSON.parse(String(options.body))]);
       const groups = [{ workspace: { id: "shared" }, readers: [{ kind: "agent", id: "remote" }] }];
-      return Response.json({ code: 0, data: path.endsWith("/grant-management") ? groups : [] });
+      return Response.json({ code: 0, data: path.endsWith("/grant-management") ? groups : path.endsWith("/catalog") ? {hosts:[],workspaces:[],routes:[]} : [] });
     },
   });
   const container = dom.window.document.getElementById("app")!;
   const root = createRoot(container);
   try {
     await act(async () => root.render(<RemotePanel />));
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "文件浏览")!.click());
     await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "管理共享访问")!.click());
     await act(async () => container.querySelector<HTMLButtonElement>("#remote-grant-workspace")!.click());
     const option = [...container.querySelectorAll<HTMLElement>("[role=option]")].find((el) => el.textContent === "shared")!;
@@ -64,6 +68,7 @@ test("manager revokes the displayed subject on the selected workspace", async ()
 
 test("signed-in owner manages hosts without a file and leaving management cancels pending work", async () => {
   const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
+  installDialogStub(dom);
   const originals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis,k)]));
   let catalogReads = 0;
   const vaultKey = crypto.getRandomValues(new Uint8Array(32));
@@ -77,7 +82,6 @@ test("signed-in owner manages hosts without a file and leaving management cancel
   Object.defineProperty(dom.window,"isSecureContext",{value:true});
   const hosts: {id:string;address:string;profile?:unknown}[] = [];
   const credentials: {id:string;fingerprint:string;version:number;revoked:boolean}[] = [];
-  installDialogStub(dom);
   Object.assign(globalThis, { window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true,
     fetch: async (path:string, init:RequestInit) => {
       let data: unknown = [];
@@ -137,13 +141,14 @@ test("signed-in owner manages hosts without a file and leaving management cancel
   const root = createRoot(container);
   try {
     await act(async () => root.render(<RemotePanel/>));
-    expect(catalogReads).toBe(0);
+    expect(catalogReads).toBe(1);
     expect(container.querySelector("input[type=file]")).toBeNull();
-    await press("设置工作空间");
+    await press("新建连接");
     expect(catalogReads).toBe(1);
     expect(container.querySelector("input[type=file]")).toBeNull();
     async function press(label: string) {
-      const button=[...container.querySelectorAll("button")].find(b=>b.textContent===label && !b.closest("[hidden]") && b.getAttribute("role") !== "combobox")!;
+      const scope = [...container.querySelectorAll("dialog[open]")].at(-1) || container;
+      const button=[...scope.querySelectorAll("button")].find(b=>(b.textContent===label || b.getAttribute("aria-label")===label) && !b.closest("[hidden]") && b.getAttribute("role") !== "combobox")!;
       await act(async()=>button.click());
     }
     async function pick(label: string, option: string) {
@@ -161,16 +166,19 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     expect(container.textContent).toContain("localhost:22");
     expect(container.textContent).toContain("首次连接，请核对主机指纹");
     await submit("已核对指纹，连接服务器", {});
-    expect(container.textContent).toContain("服务器已连接");
+    expect(container.textContent).toContain("已连接");
     expect(container.querySelector('input[name="password"]')).toBeNull();
-    await press("高级设置");
+    await press("关闭");
+    await press("远程设置");
     await press("SSH 密钥");
     await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
-    await press("SSH 连接");
-    await press("高级连接设置");
+    await press("关闭");
+    await press("编辑");
+    await press("SSH 密钥登录");
     await pick("签名身份", "signer · v1");
     await submit("保存读取身份",{username:"reader",host_key:"pin"});
     expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
+    await press("远程设置");
     await press("SSH 密钥");
     await press("signer · v1 · 可用");
     expect(container.textContent).toContain("绑定主机：build");
@@ -235,12 +243,12 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     }});
     await act(async () => saving.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
     expect(typeof finish).toBe("function");
-    await press("返回工作空间");
+    await press("关闭");
     await act(async()=>finish(new ArrayBuffer(32)));
     expect(vaultWrites).toBe(1);
     expect(releasedSession===probeSession).toBe(true);
     expect(vaultProfiles).toHaveLength(0);
-    expect(container.textContent).not.toContain("localhost:22");
+    expect(container.textContent).toContain("localhost:22");
     expect(container.querySelector("input[type=file]")).toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -251,6 +259,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
 
 test("saving an address alone works without a secure context and keeps existing connection IDs", async () => {
   const dom = new JSDOM("<!doctype html><main></main>", { url: "http://localhost/remote" });
+  installDialogStub(dom);
   const originals = Object.fromEntries(["window", "document", "fetch", "FormData", "IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis, k)]));
   const hosts = [{id: "server", address: "example.org:2222"}];
   const writes: string[] = [];
@@ -259,6 +268,14 @@ test("saving an address alone works without a secure context and keeps existing 
     fetch: async (path: string, init: RequestInit) => {
       if (init.method === "POST") writes.push(path);
       if (path.endsWith("/admin/hosts")) hosts.push(JSON.parse(String(init.body)));
+      if (path.endsWith("/hosts/server-2") && init.method==="PUT") {
+        expect(JSON.parse(String(init.body)).previous_address).toBe("server:22");
+        hosts[1].address=JSON.parse(String(init.body)).address;
+      }
+      if (path.endsWith("/hosts/server-2/remove")) {
+        expect(JSON.parse(String(init.body))).toEqual({address:"server:2222",workspaces:[]});
+        hosts.splice(1,1);
+      }
       return Response.json({code: 0, data: path.endsWith("/catalog") ? {hosts, workspaces: [], credentials: [], keys: []} : []});
     },
   });
@@ -270,8 +287,6 @@ test("saving an address alone works without a secure context and keeps existing 
   }
   try {
     await act(async () => root.render(<RemotePanel/>));
-    await click("设置工作空间");
-    await click("SSH 连接");
     await click("新建连接");
     const address = container.querySelector<HTMLInputElement>("input[name=address]")!;
     address.value = "server:2222";
@@ -286,6 +301,24 @@ test("saving an address alone works without a secure context and keeps existing 
     await click("仅保存连接");
     expect(hosts[2]).toEqual({id: "2001-db8-2", address: "[2001:db8::2]:22"});
     expect(writes).toEqual(Array(2).fill("/api/fkteams/remote/admin/hosts"));
+    const row = () => container.querySelector('li[aria-label="server-2"]')!;
+    const inRow = async (name:string) => {
+      const button = [...row().querySelectorAll("button")].find(b=>b.textContent===name)!;
+      await act(async()=>button.click());
+    };
+    await inRow("编辑");
+    expect(container.querySelector<HTMLInputElement>("dialog input[name=address]")?.value).toBe("server");
+    container.querySelector<HTMLInputElement>("dialog input[name=port]")!.value = "2222";
+    await click("保存连接");
+    expect(row().textContent).toContain("server:2222");
+    await inRow("删除");
+    expect(container.querySelector("dialog[open]")?.textContent).toContain("server:2222");
+    await click("取消");
+    expect(row()).not.toBeNull();
+    await inRow("删除");
+    await click("确认删除");
+    expect(row()).toBeNull();
+    expect(hosts).toHaveLength(2);
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, originals);
@@ -295,6 +328,7 @@ test("saving an address alone works without a secure context and keeps existing 
 
 test("a directory becomes a visible workspace and files can be opened without typing paths", async () => {
   const dom = new JSDOM("<!doctype html><main></main>", {url: "http://localhost/remote"});
+  installDialogStub(dom);
   const globals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Reflect.get(globalThis,key)]));
   const spaces: {id: string; host_id: string; root: string}[] = [];
   const requests: string[] = [];
@@ -335,11 +369,12 @@ test("a directory becomes a visible workspace and files can be opened without ty
   }
   try {
     await act(async () => root.render(<RemotePanel/>));
-    await click("设置工作空间");
+    await click("工作空间");
     view.querySelector<HTMLInputElement>("input[name=root]")!.value = "/srv/project";
     await click("添加并打开");
     expect(spaces).toEqual([{id:"project",host_id:"server",root:"/srv/project"}]);
     expect(requests.some(path => path.includes("/grants"))).toBe(false);
+    await click("登录服务器");
     view.querySelector<HTMLInputElement>("input[name=username]")!.value = "reader";
     view.querySelector<HTMLInputElement>("input[name=password]")!.value = crypto.randomUUID();
     await click("连接服务器");

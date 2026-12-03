@@ -6,13 +6,13 @@ import { errorMessage } from "@/lib/errors";
 import { encodeBytes } from "./ProbeVault";
 import { probeStatusNames, type ProbeResult } from "./RouteReview";
 
-export function HostPasswordLogin({ id, username, saveHost, connection, onCancel, onConnected }: {
+export function HostPasswordLogin({ id, username, saveHost, connection, onSaved, onConnected }: {
   id?: string;
   username?: string;
   onConnected: (id: string) => void;
   saveHost?: (form: HTMLFormElement) => Promise<string | undefined>;
   connection?: ReactNode;
-  onCancel?: () => void;
+  onSaved?: () => void;
 }) {
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,7 +36,7 @@ export function HostPasswordLogin({ id, username, saveHost, connection, onCancel
     try {
       const hostId = id || await saveHost?.(form);
       if (!hostId || controller.signal.aborted) return;
-      if (saveOnly) { if (password) password.value = ""; return; }
+      if (saveOnly) { if (password) password.value = ""; onSaved?.(); return; }
       const result = await post<ProbeResult>(`/api/fkteams/remote/admin/hosts/${encodeURIComponent(hostId)}/password-login`, {
         username: loginUser, password: encodeBytes(bytes), host_key: offeredKey, connect_files: true,
       }, { signal: controller.signal });
@@ -61,7 +61,7 @@ export function HostPasswordLogin({ id, username, saveHost, connection, onCancel
     }
   }
 
-  return <form className="space-y-4 rounded-xl border p-4" onSubmit={login} onChange={() => setError("")}>
+  return <form className="space-y-4" onSubmit={login} onChange={() => setError("")}>
     {connection}
     {window.isSecureContext ? <fieldset disabled={busy} className={"grid gap-3 sm:grid-cols-2" + (connection ? " border-t pt-4" : "")}>
       <legend className="sr-only">密码登录</legend>
@@ -77,7 +77,6 @@ export function HostPasswordLogin({ id, username, saveHost, connection, onCancel
     <div className="flex flex-wrap gap-2">
       {window.isSecureContext && <Button type="submit" disabled={busy}>{busy ? "正在处理…" : offeredKey ? "已核对指纹，连接服务器" : id ? "连接服务器" : "保存并连接"}</Button>}
       {!id && <Button type="submit" value="save" formNoValidate variant={window.isSecureContext ? "outline" : "default"} disabled={busy}>仅保存连接</Button>}
-      {onCancel && <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>取消</Button>}
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </form>;

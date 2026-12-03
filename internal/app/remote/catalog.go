@@ -58,16 +58,62 @@ func (c *Catalog) CreateHost(ctx context.Context, h domain.Host) error {
 	if !resourceID.MatchString(h.ID) {
 		return errors.New("invalid host ID")
 	}
-	host, portText, err := net.SplitHostPort(h.Address)
+	address, err := normalizeHostAddress(h.Address)
+	if err != nil {
+		return err
+	}
+	h.Address = address
+	return c.store.CreateHost(ctx, h)
+}
+
+func normalizeHostAddress(address string) (string, error) {
+	host, portText, err := net.SplitHostPort(address)
 	if err != nil || !validHost(host) {
-		return errors.New("expected hostname or IP and port")
+		return "", errors.New("expected hostname or IP and port")
 	}
 	n, err := strconv.ParseUint(portText, 10, 16)
 	if err != nil || n == 0 {
-		return errors.New("invalid port")
+		return "", errors.New("invalid port")
 	}
-	h.Address = net.JoinHostPort(host, strconv.FormatUint(n, 10))
-	return c.store.CreateHost(ctx, h)
+	return net.JoinHostPort(host, strconv.FormatUint(n, 10)), nil
+}
+
+// UpdateHostAddress 更换服务器地址时验证既有路线、中断旧连接，并保留固定的主机指纹。
+func (c *Catalog) UpdateHostAddress(ctx context.Context, id, previous, address string) error {
+	if !resourceID.MatchString(id) || previous == "" {
+		return errors.New("invalid host")
+	}
+	address, err := normalizeHostAddress(address)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snapshot, err := c.store.OwnerInventory(ctx)
+	if err != nil {
+		return err
+	}
+	for _, route := range snapshot.Routes {
+		members := append(slices.Clone(route.Prefix), route.Targets...)
+		if !slices.Contains(members, id) {
+			continue
+		}
+		for _, h := range snapshot.Hosts {
+			if h.ID != id && slices.Contains(members, h.ID) && canonicalEndpoint(address) == canonicalEndpoint(h.Address) {
+				return ErrRouteInput
+			}
+		}
+	}
+	if err := c.store.UpdateHostAddress(ctx, id, previous, address); err != nil {
+		return err
+	}
+	c.invalidateProbe(id, "")
+	for read := range c.active {
+		if read.host == id || slices.ContainsFunc(read.prefix, func(n domain.RouteNodeFacts) bool { return n.ID == id }) {
+			read.cancel(port.ErrDenied)
+		}
+	}
+	return nil
 }
 
 // Hosts 列出管理目录中的主机。
@@ -81,6 +127,30 @@ func (c *Catalog) DeleteHost(ctx context.Context, id string) error {
 		return err
 	}
 	c.invalidateProbe(id, "")
+	return nil
+}
+
+// RemoveConnection 移除已确认的连接及工作空间登记，并中止使用旧登记的读取。
+func (c *Catalog) RemoveConnection(ctx context.Context, host domain.Host, spaces []domain.Workspace) error {
+	if !resourceID.MatchString(host.ID) || host.Address == "" {
+		return errors.New("invalid host")
+	}
+	for _, w := range spaces {
+		if w.HostID != host.ID || !resourceID.MatchString(w.ID) || w.Root == "" {
+			return errors.New("invalid workspace confirmation")
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.store.RemoveConnection(ctx, host, spaces); err != nil {
+		return err
+	}
+	c.invalidateProbe(host.ID, "")
+	for read := range c.active {
+		if read.host == host.ID {
+			read.cancel(port.ErrDenied)
+		}
+	}
 	return nil
 }
 

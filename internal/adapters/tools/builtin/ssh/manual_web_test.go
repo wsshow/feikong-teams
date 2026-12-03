@@ -350,8 +350,53 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	other.request(t, "GET", directory, nil, 428)
 	w.request(t, "POST", "login", login, 200)
 	tryConnect(pin, "verified")
+	_, serverPort, err := net.SplitHostPort(server.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.request(t, "PUT", "remote/admin/hosts/server", map[string]string{"previous_address": server.Addr().String(), "address": net.JoinHostPort("localhost", serverPort)}, 200)
+	w.request(t, "GET", directory, nil, 428)
+	tryConnect(pin, "verified")
 	w.request(t, "PUT", "remote/admin/routes/via", domain.Route{ID: "via", Targets: []string{"server"}}, 200)
 	w.request(t, "GET", directory, nil, 403)
 	w.request(t, "POST", connect, map[string]any{"username": "reader", "password": []byte(password), "host_key": pin, "connect_files": true}, 409)
 
+}
+
+func TestWebEditAndRemoveSavedConnection(t *testing.T) {
+	w := startProbeWeb(t)
+	const hostPath = "remote/admin/hosts/build"
+	const address = "localhost:2222"
+	update := map[string]string{"previous_address": address, "address": "localhost:2200"}
+	w.request(t, "PUT", hostPath, update, 401)
+	w.request(t, "POST", hostPath+"/remove", nil, 401)
+	w.request(t, "POST", "login", map[string]any{"username": "operator", "password": w.password, "cookie_only": true}, 200)
+	w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "build", Address: address}, 200)
+	w.request(t, "PUT", hostPath, update, 200)
+	w.request(t, "PUT", hostPath, update, 409)
+	docs := domain.Workspace{ID: "docs", HostID: "build", Root: "/srv/docs"}
+	src := domain.Workspace{ID: "src", HostID: "build", Root: "/srv/src"}
+	for _, space := range []domain.Workspace{docs, src} {
+		w.request(t, "POST", "remote/admin/workspaces", space, 200)
+	}
+	remove := func(endpoint string, spaces []domain.Workspace, status int) {
+		t.Helper()
+		w.request(t, "POST", hostPath+"/remove", map[string]any{"address": endpoint, "workspaces": spaces}, status)
+	}
+	remove(address, []domain.Workspace{docs, src}, 409)
+	remove(update["address"], []domain.Workspace{docs}, 409)
+	w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "jump", Address: "gateway.test:22"}, 200)
+	w.request(t, "PUT", "remote/admin/routes/route", domain.Route{ID: "route", Prefix: []string{"jump"}, Targets: []string{"build"}, MaxJumps: 1}, 200)
+	w.request(t, "PUT", hostPath, map[string]string{"previous_address": update["address"], "address": "GATEWAY.TEST.:22"}, 409)
+	remove(update["address"], []domain.Workspace{docs, src}, 409)
+	var inv domain.OwnerInventory
+	if err := json.Unmarshal(w.request(t, "GET", "remote/admin/catalog", nil, 200), &inv); err != nil || len(inv.Workspaces) != 2 || len(inv.Routes) != 1 {
+		t.Fatal("failed deletion changed the catalog")
+	}
+	w.request(t, "POST", "remote/admin/routes/route/remove", map[string]string{"revision": inv.Routes[0].Revision}, 200)
+	remove(update["address"], []domain.Workspace{docs, src}, 200)
+	if err := json.Unmarshal(w.request(t, "GET", "remote/admin/catalog", nil, 200), &inv); err != nil || len(inv.Workspaces) != 0 || len(inv.Hosts) != 1 || inv.Hosts[0].ID != "jump" {
+		t.Fatal("unexpected catalog after removal")
+	}
+	remove(update["address"], []domain.Workspace{}, 409)
 }

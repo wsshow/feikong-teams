@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ClipboardList, Download, FileText, FolderOpen, RefreshCcw, Server, Settings2 } from "lucide-react";
+import { ClipboardList, Download, FileText, FolderOpen, RefreshCcw, Server } from "lucide-react";
 import { DirectoryBrowser } from "./DirectoryBrowser";
 import { Choice, Disclosure } from "./RemoteControls";
 import { WorkspaceJobs } from "./WorkspaceJobs";
@@ -91,9 +91,9 @@ export function RemotePanel() {
   const [authenticated, setAuthenticated] = useState(false);
   const [jobsRevision, setJobsRevision] = useState(0);
   const refreshJobs = () => setJobsRevision(value => value + 1);
-  const [view, setView] = useState<"files" | "jobs">("files");
-  const [managing, setManaging] = useState(false);
-  const [identityHost, setIdentityHost] = useState("");
+  const [view, setView] = useState<"hosts" | "files" | "jobs">("hosts");
+  const [settings, setSettings] = useState<{section:string; host?:string}>();
+  const [hostRevision,setHostRevision] = useState(0);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -101,7 +101,7 @@ export function RemotePanel() {
     const expire = () => {
       controller.abort();
       setAuthenticated(false);
-      setManaging(false);
+      setSettings(undefined);
       setResult({ error: "请重新登录非空小队，查看已授权的远程工作空间。" });
     };
     const refresh = () => setRevision((value) => value + 1);
@@ -113,7 +113,7 @@ export function RemotePanel() {
     }).then((items) => {
       if (!controller.signal.aborted) { setAuthenticated(true); setResult({ items }); }
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) { setAuthenticated(false); setManaging(false); setResult({ error: errorMessage(error) }); }
+      if (!controller.signal.aborted) { setAuthenticated(false); setSettings(undefined); setResult({ error: errorMessage(error) }); }
     });
     return () => {
       controller.abort();
@@ -128,40 +128,40 @@ export function RemotePanel() {
     <div className="h-full overflow-auto p-3 sm:p-6">
       <Panel className="mx-auto max-w-6xl">
         <PanelHeader className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold">{managing ? "远程设置" : "远程"}</h1>
-          <div className="flex flex-wrap gap-2">
-            {!managing && <Button variant="outline" disabled={result === null} onClick={authenticated && view === "jobs" ? refreshJobs : () => setRevision((value) => value + 1)}>
-              <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新
-            </Button>}
-            {authenticated && (managing || (result && "items" in result && result.items.length > 0)) && <Button variant="outline" onClick={() => {setIdentityHost(""); setManaging(!managing);}}>
-              {managing ? <><ArrowLeft className="h-4 w-4" />返回工作空间</> : <><Settings2 className="h-4 w-4" />远程设置</>}
-            </Button>}
-          </div>
+          <h1 className="text-xl font-semibold">远程</h1>
+          <Button variant="outline" disabled={result === null} onClick={() => {
+            if(view === "jobs" && authenticated) refreshJobs();
+            else {setHostRevision(n=>n+1); setRevision(n=>n+1);}
+          }}><RefreshCcw className="size-4"/>刷新</Button>
         </PanelHeader>
-        <PanelBody hidden={managing} aria-busy={result === null}>
-          {authenticated && <nav aria-label="远程工作区视图" className="mb-5 flex gap-2 border-b pb-3">
-            <Button variant={view === "files" ? "secondary" : "ghost"} aria-pressed={view === "files"} onClick={() => setView("files")}><FolderOpen className="size-4"/>文件浏览</Button>
-            <Button variant={view === "jobs" ? "secondary" : "ghost"} aria-pressed={view === "jobs"} onClick={() => setView("jobs")}><ClipboardList className="size-4"/>作业记录</Button>
+        <PanelBody aria-busy={result === null}>
+          {authenticated && <nav aria-label="远程工作区视图" className="mb-5 flex flex-wrap gap-1 border-b pb-3">
+            <Button className="px-2 sm:px-4" variant={view === "hosts" ? "secondary" : "ghost"} aria-pressed={view === "hosts"} onClick={() => setView("hosts")}><Server className="size-4"/>SSH 连接</Button>
+            <Button className="px-2 sm:px-4" variant={view === "files" ? "secondary" : "ghost"} aria-pressed={view === "files"} onClick={() => setView("files")}><FolderOpen className="size-4"/>文件浏览</Button>
+            <Button className="px-2 sm:px-4" variant={view === "jobs" ? "secondary" : "ghost"} aria-pressed={view === "jobs"} onClick={() => setView("jobs")}><ClipboardList className="size-4"/>作业记录</Button>
           </nav>}
-          <div hidden={authenticated && view !== "files"}>
-          {result === null ? <p role="status">正在读取工作空间…</p>
-            : "error" in result ? <p role="alert">{result.error}</p>
+          {!authenticated && (result && "error" in result ? <p role="alert">{result.error}</p> : <p role="status">正在加载远程连接…</p>)}
+          {authenticated && (view === "hosts" || settings) && <OwnerManager key={hostRevision}
+            externalSection={settings?.section} initialHost={settings?.host} onDismiss={()=>setSettings(undefined)}
+            onChanged={()=>setRevision(n=>n+1)}
+            onOpen={id=>{setSettings(undefined); setSelected(id); setView("files"); setRevision(n=>n+1);}}/>}
+          {authenticated && view==="files" && <>
+          {result === null ? <p role="status">正在读取工作空间…</p> : "error" in result ? <p role="alert">{result.error}</p>
             : result.items.length === 0 ? <div role="status" className="rounded-xl border border-dashed bg-muted/20 px-4 py-8 text-center">
                 <FolderOpen aria-hidden="true" className="mx-auto h-6 w-6 text-muted-foreground" />
                 <h2 className="mt-2 font-semibold">暂无可访问的工作空间</h2>
                 <p className="mt-1 text-sm text-muted-foreground">选择服务器上的目录，即可添加到这里。</p>
-                <Button className="mt-4" onClick={() => {setIdentityHost(""); setManaging(true);}}>设置工作空间</Button>
+                <Button className="mt-4" onClick={() => setSettings({section:"工作空间"})}>设置工作空间</Button>
               </div>
-            : activeSpace && !managing && <div className="space-y-5">
+            : activeSpace && <div className="space-y-5">
                 <div className="max-w-sm"><Choice label="当前工作空间" options={spaces.map(w => w.id)} value={activeSpace.id} onChange={setSelected}/></div>
                 <WorkspaceFiles key={activeSpace.id} workspace={activeSpace} onJobSubmitted={refreshJobs}
-                  setup={() => {setIdentityHost(activeSpace.host_id); setManaging(true);}}/>
+                  setup={() => setSettings({section:"编辑",host:activeSpace.host_id})}/>
               </div>}
-        {result && !managing && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
-          </div>
-        {authenticated && !managing && view === "jobs" && <WorkspaceJobs refreshKey={jobsRevision} />}
+        {result && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
+          </>}
+        {authenticated && view === "jobs" && <WorkspaceJobs refreshKey={jobsRevision} />}
         </PanelBody>
-        {authenticated && managing && <PanelBody><OwnerManager initialHost={identityHost} onOpen={id => {setView("files"); setSelected(id); setManaging(false); setRevision(value => value + 1);}} onChanged={() => setRevision(value => value + 1)} /></PanelBody>}
       </Panel>
     </div>
   );

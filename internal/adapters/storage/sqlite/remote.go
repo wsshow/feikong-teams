@@ -27,6 +27,11 @@ func (d *Database) CreateHost(ctx context.Context, h remote.Host) error {
 	return d.changeResource(ctx, event.ActionRemoteCreateHost, h.ID, nil, "INSERT INTO remote_hosts(id,address) VALUES(?,?)", h.ID, h.Address)
 }
 
+// UpdateHostAddress 仅在编辑时读到的旧地址仍然有效时更新。
+func (d *Database) UpdateHostAddress(ctx context.Context, id, previous, address string) error {
+	return d.changeResource(ctx, event.ActionRemoteUpdateHost, id, nil, "UPDATE remote_hosts SET address=? WHERE id=? AND address=?", address, id, previous)
+}
+
 // Hosts 按 ID 返回所有主机。
 func (d *Database) Hosts(ctx context.Context) ([]remote.Host, error) {
 	rows, err := d.db.QueryContext(ctx, "SELECT id,address FROM remote_hosts ORDER BY id")
@@ -48,6 +53,38 @@ func (d *Database) Hosts(ctx context.Context) ([]remote.Host, error) {
 // DeleteHost 删除没有被工作空间引用的主机。
 func (d *Database) DeleteHost(ctx context.Context, id string) error {
 	return d.changeResource(ctx, event.ActionRemoteDeleteHost, id, nil, "DELETE FROM remote_hosts WHERE id=?", id)
+}
+
+// RemoveConnection 在同一事务中核对并移除用户确认的登记。未确认的工作空间或路线由外键保护。
+func (d *Database) RemoveConnection(ctx context.Context, h remote.Host, spaces []remote.Workspace) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	remove := func(action, id, query string, args ...any) error {
+		result, err := tx.ExecContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("remote catalog changed since confirmation")
+		}
+		return writeRemoteAudit(ctx, tx, remote.AuditEntry{Action: action, Resource: id, Actors: []remote.Principal{port.AdminAuditActor(ctx)}, Outcome: "ok"})
+	}
+	for _, w := range spaces {
+		if err := remove(event.ActionRemoteDeleteWorkspace, w.ID, "DELETE FROM remote_workspaces WHERE id=? AND host_id=? AND root=?", w.ID, h.ID, w.Root); err != nil {
+			return err
+		}
+	}
+	if err := remove(event.ActionRemoteDeleteHost, h.ID, "DELETE FROM remote_hosts WHERE id=? AND address=?", h.ID, h.Address); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // CreateWorkspace 原子保存工作空间、可选的首位读取者及对应的审计记录。

@@ -2,10 +2,12 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RefreshCcw } from "lucide-react";
 import { CheckOption, Choice, Disclosure, useConfirmAction } from "./RemoteControls";
 import { SettingsNav, sectionHint } from "./SettingsNav";
-import { HostConnections } from "./HostConnections";
+import { RefreshCcw } from "lucide-react";
+import { Dialog } from "@/components/ui/dialog";
+import { HostPasswordLogin } from "./HostPasswordLogin";
+import { EditConnection, HostConnections, NewConnection, type HostAction } from "./HostConnections";
 import { RouteReview, type ReviewResult, type ProbeResult, type StoredRoute } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
@@ -69,12 +71,16 @@ function ProfileIdentity({ profile, credentials }: { profile?: Profile; credenti
   </>;
 }
 
-export function OwnerManager({ onChanged, onOpen, initialHost }: { onChanged: () => void; onOpen: (id: string) => void; initialHost: string }) {
+export function OwnerManager({ onChanged, onOpen, initialHost = "", externalSection, onDismiss }: {
+  onChanged: () => void; onOpen: (id: string) => void; initialHost?: string;
+  externalSection?: string; onDismiss?: () => void;
+}) {
   const {confirm, dialog} = useConfirmAction();
   const [vaultKey,setVaultKey]=useState<Uint8Array>();
   useEffect(()=>()=>{vaultKey?.fill(0);},[vaultKey]);
   const [inventory, setInventory] = useState<Inventory>();
-  const [section, setSection] = useState<string | undefined>(initialHost ? "SSH 连接" : undefined);
+  const [section, setSection] = useState(externalSection || "");
+  const [showNav, setShowNav] = useState(false);
   const [chosenHost, setChosenHost] = useState(initialHost);
   const [probeSession,setProbeSession]=useState("");
   useEffect(() => () => {
@@ -154,7 +160,6 @@ export function OwnerManager({ onChanged, onOpen, initialHost }: { onChanged: ()
       const data = await call<Inventory>(signal, "catalog");
       if (!signal.aborted) {
         setInventory(data);
-        setSection(active => active ?? (data.hosts.length ? "工作空间" : "SSH 连接"));
       }
     });
   }
@@ -167,30 +172,91 @@ export function OwnerManager({ onChanged, onOpen, initialHost }: { onChanged: ()
   function remove(label: string, description: string, action: () => unknown) {
     return <Button type="button" variant="outline" className="min-h-11" onClick={async () => { if (await confirm(label, description)) action(); }}>{label}</Button>;
   }
-  return <section className="space-y-4" aria-label="远程设置">
-    {!inventory || !section ? (error
-      ? <Button variant="outline" onClick={() => void refresh()}>重新加载</Button>
-      : <p role="status" className="text-sm text-muted-foreground">正在读取主机和工作空间…</p>) : <fieldset disabled={busy} className="grid min-w-0 gap-5 md:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[12rem_minmax(0,1fr)] [&_input[type=number]]:[appearance:textfield] [&_input::-webkit-inner-spin-button]:appearance-none" aria-busy={busy}>
-      <SettingsNav section={section} change={name => { setSection(name); setMessage(""); setError(""); if (name === "操作记录") void audit(); }}/>
-      <div className="min-w-0 space-y-4">
-        <header className="flex items-start justify-between gap-2">
-          <div><h2 className="text-lg font-semibold">{section}</h2><p className="mt-1 text-sm text-muted-foreground">{sectionHint(section)}</p></div>
-          <Button type="button" variant="ghost" size="icon" aria-label="刷新当前设置" onClick={() => void (section === "操作记录" ? audit() : refresh())}><RefreshCcw className="size-4"/></Button>
-        </header>
-        {section === "SSH 连接" && <HostConnections hosts={inventory.hosts} initialHost={chosenHost} connectedHosts={inventory.connected_hosts || []}
-          routedHosts={(inventory.routes || []).flatMap(route => route.targets)}
-          onConnected={id => setInventory(prev => prev && ({...prev, connected_hosts:[...new Set([...(prev.connected_hosts || []),id])]}))}
-          disconnect={id => void mutate("hosts/" + encodeURIComponent(id) + "/disconnect","POST")}
-          addWorkspace={host => {setChosenHost(host); setSection("工作空间"); setMessage("");}}
-          add={addHost}
-          username={h => inventory.vault_profiles?.find(p => p.host_id === h.id)?.username || h.profile?.username}
-          settings={h => <>
-            <Edit key={JSON.stringify(h.profile)} title="保存读取身份" submit={f => mutate(`hosts/${encodeURIComponent(h.id)}/profile`, "PUT", Object.fromEntries(f))}>
-              <Text name="username" label="远端只读用户名" value={h.profile?.username}/>
-              <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={h.profile?.host_key}/>
-              <ProfileIdentity profile={h.profile} credentials={inventory.credentials || []} />
-            </Edit>
-            {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</>}/>}
+  function open(name: string, host = "", nav = false) {
+    setMessage(""); setError(""); setChosenHost(host); setShowNav(nav); setSection(name);
+    if (name === "操作记录") void audit();
+  }
+  function close() {
+    running.current?.abort();
+    setVaultKey(undefined); setProbeSession(""); setIssued(""); setEntries(undefined);
+    setSection(""); setMessage(""); setError(""); onDismiss?.();
+  }
+  const host = inventory?.hosts.find(h => h.id === chosenHost);
+  const linked = inventory?.workspaces.filter(item => item.workspace.host_id === chosenHost) || [];
+  const routes = inventory?.routes?.filter(r => r.targets?.includes(chosenHost) || r.prefix?.includes(chosenHost)) || [];
+  const readable = inventory?.workspaces.filter(w => w.readers.some(p => p.kind === "user" && p.id === inventory.current_user)).map(w=>w.workspace) || [];
+  function onAction(action: HostAction, id:string) {
+    if (action === "断开") { void mutate("hosts/" + encodeURIComponent(id) + "/disconnect","POST"); return; }
+    if (action === "连接" && inventory?.routes?.some(r=>r.targets.includes(id))) {
+      const spaces = readable.filter(w=>w.host_id===id);
+      if (spaces.length===1) onOpen(spaces[0].id);
+      else open("工作空间",id);
+      return;
+    }
+    open(action,id);
+  }
+  function connected(id:string) {
+    setInventory(prev => prev && ({...prev, connected_hosts:[...new Set([...(prev.connected_hosts || []),id])]}));
+    const spaces = readable.filter(w=>w.host_id===id);
+    if (spaces.length===1) {close(); onOpen(spaces[0].id);}
+    else if (!spaces.length) open("工作空间",id);
+    else close();
+  }
+  const feedback = <>{message && <p role="status" className="text-sm">{message}</p>}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}</>;
+  const loading = error ? <Button variant="outline" onClick={() => void refresh()}>重新加载</Button>
+    : <p role="status" className="text-sm text-muted-foreground">正在读取连接…</p>;
+  const title = showNav ? "远程设置" : chosenHost ? (section === "读取身份" ? "编辑" : section) + " · " + chosenHost : section;
+  return <>
+    {!externalSection && <fieldset className="min-w-0 space-y-3" disabled={busy}>
+      {inventory ? <HostConnections hosts={inventory.hosts} connected={inventory.connected_hosts || []}
+        workspaces={readable} onOpen={onOpen} onAction={onAction}
+        onAdd={()=>open("新建 SSH 连接")} onSettings={()=>open("工作空间","",true)}/> : loading}
+      {!section && feedback}
+    </fieldset>}
+    <Dialog open={!!section} title={title} className={showNav ? "max-w-5xl" : "max-w-xl"}
+      closeDisabled={busy && !showNav} onOpenChange={close}>
+      {!inventory ? loading : <fieldset disabled={busy} className={showNav ? "grid min-w-0 gap-5 md:grid-cols-[10rem_minmax(0,1fr)]" : "min-w-0"} aria-busy={busy}>
+        {showNav && <SettingsNav section={section} change={name=>open(name,"",true)}/>}
+        <div className="min-w-0 space-y-4">
+        {showNav && <header className="flex justify-between gap-2"><div><h3 className="font-semibold">{section}</h3><p className="text-sm text-muted-foreground">{sectionHint(section)}</p></div>
+          <Button variant="ghost" size="icon" aria-label="刷新当前设置" onClick={()=>void (section==="操作记录" ? audit() : refresh())}><RefreshCcw className="size-4"/></Button>
+        </header>}
+        {section === "新建 SSH 连接" && <NewConnection hosts={inventory.hosts} add={addHost} onSaved={close} onConnected={connected}/>}
+        {section === "连接" && host && <HostPasswordLogin id={host.id} username={host.profile?.username || inventory.vault_profiles?.find(p=>p.host_id===host.id)?.username} onConnected={connected}/>}
+        {(section === "编辑" || section === "读取身份") && host && <div className="flex gap-2 border-b pb-2">
+          <Button size="sm" variant={section==="编辑" ? "secondary":"ghost"} aria-pressed={section==="编辑"} onClick={()=>open("编辑",host.id)}>基本信息</Button>
+          <Button size="sm" variant={section==="读取身份" ? "secondary":"ghost"} aria-pressed={section==="读取身份"} onClick={()=>open("读取身份",host.id)}>SSH 密钥登录</Button>
+        </div>}
+        {section === "编辑" && host && <EditConnection host={host} save={async address=>{
+          if(address===host.address || await mutate(`hosts/${encodeURIComponent(host.id)}`,"PUT",{previous_address:host.address,address})) close();
+        }}/>}
+        {section === "读取身份" && host && <>
+          <p className="text-sm text-muted-foreground">后台作业、智能体和跳板路线使用此身份。密码登录可以直接在列表中点「连接」。</p>
+          <Edit key={JSON.stringify(host.profile)} title="保存读取身份" submit={async f => {
+            const saved=await mutate(`hosts/${encodeURIComponent(host.id)}/profile`,"PUT",Object.fromEntries(f));
+            if(saved) close();
+            return saved;
+          }}>
+            <Text name="username" label="远端只读用户名" value={host.profile?.username}/>
+            <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={host.profile?.host_key}/>
+            <ProfileIdentity profile={host.profile} credentials={inventory.credentials || []}/>
+          </Edit>
+        </>}
+        {section === "删除" && host && <>
+          <p className="break-all text-sm">{host.id} · {host.address}</p>
+          {routes.length ? <><p className="text-sm">以下路线正在使用此连接，请先调整或移除路线。</p>
+            <ul className="list-inside list-disc text-sm">{routes.map(r=><li key={r.id}>{r.id}</li>)}</ul>
+            <Button onClick={()=>open("跳板与路线","",true)}>管理路线</Button></>
+            : <><p className="text-sm">将从非空小队移除此 SSH 连接及其登录配置。远程服务器上的文件会保留。</p>
+              {linked.length>0 && <><p className="text-sm font-medium">同时移除以下工作空间登记及其访问权限</p>
+                <ul className="divide-y rounded-lg border px-3">{linked.map(({workspace:w})=><li key={w.id} className="break-all py-2 text-sm">{w.id} · {w.root}</li>)}</ul></>}
+              <div className="flex justify-end gap-2"><Button variant="outline" onClick={close}>取消</Button>
+                <Button variant="destructive" onClick={async()=>{
+                  const removed=await mutate(`hosts/${encodeURIComponent(host.id)}/remove`,"POST",{address:host.address,workspaces:linked.map(w=>w.workspace)});
+                  if(removed) close();
+                }}>确认删除</Button></div></>}
+        </>}
         {section === "保存的登录方式" && <>
           <VaultKey unlocked={!!vaultKey} select={setVaultKey}/>
           <ProbeVault confirm={confirm} hosts={inventory.hosts} profiles={inventory.vault_profiles || []} vaultKey={vaultKey} mutate={mutate}/>
@@ -247,18 +313,18 @@ export function OwnerManager({ onChanged, onOpen, initialHost }: { onChanged: ()
           })}
         </>}
         {section === "工作空间" && <>
-          {inventory.hosts.length === 0 ? <Button onClick={() => setSection("SSH 连接")}>添加服务器</Button> :
-            <WorkspaceSetup hosts={inventory.hosts} preferredHost={chosenHost} existing={inventory.workspaces.map(item => item.workspace)}
+          {inventory.hosts.length === 0 ? <Button onClick={() => open("新建 SSH 连接")}>添加服务器</Button> :
+            <WorkspaceSetup hosts={host ? [host] : inventory.hosts} preferredHost={chosenHost} existing={inventory.workspaces.map(item => item.workspace)}
               create={async w => {
                 const saved = await run(async signal => { await call(signal, "workspaces", "POST", w); });
-                if (saved) onOpen(w.id);
+                if (saved) {close(); onOpen(w.id);}
               }}/>}
-          {inventory.workspaces.map(({workspace:w, readers}) => {
+          {(host ? linked : inventory.workspaces).map(({workspace:w, readers}) => {
             const canRead = readers.some(p => p.kind === "user" && p.id === inventory.current_user);
             return <article key={w.id} className="space-y-3 border-t py-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0"><h3 className="break-all font-medium">{w.id}</h3><p className="break-all text-sm text-muted-foreground">{w.host_id} · {w.root}</p></div>
-                {canRead ? <Button variant="outline" onClick={() => onOpen(w.id)}>打开工作空间</Button> :
+                {canRead ? <Button variant="outline" onClick={() => {close(); onOpen(w.id);}}>打开工作空间</Button> :
                   <Button onClick={() => void mutate(`workspaces/${encodeURIComponent(w.id)}/grants`, "PUT", {subject:{kind:"user",id:inventory.current_user},allow:true})}>允许我访问</Button>}
               </div>
               <Disclosure title="共享与权限">
@@ -295,8 +361,8 @@ export function OwnerManager({ onChanged, onOpen, initialHost }: { onChanged: ()
         </div>}
       </div>
     </fieldset>}
+    {feedback}
+    </Dialog>
     {dialog}
-    {message && <p role="status">{message}</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-  </section>;
+  </>;
 }

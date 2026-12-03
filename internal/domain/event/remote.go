@@ -14,6 +14,7 @@ const (
 	ActionRemoteSaveText         = "remote_save_text"
 	ActionRemoteListDirectory    = "remote_list_directory"
 	ActionRemoteReadFile         = "remote_read_file"
+	ActionRemoteUpdateHost       = "remote_update_host"
 	ActionRemoteCreateHost       = "remote_create_host"
 	ActionRemoteDeleteHost       = "remote_delete_host"
 	ActionRemoteCreateWorkspace  = "remote_create_workspace"

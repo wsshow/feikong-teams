@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, FileText, Folder, FolderOpen, RefreshCcw, Search } from "lucide-react";
+import { Dialog } from "@/components/ui/dialog";
 import { HostPasswordLogin } from "./HostPasswordLogin";
 import { APIError, get } from "@/api/client";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,7 @@ function DirectoryContents({workspace, host, connectionRevision, path, navigate,
   const [filter, setFilter] = useState("");
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(true);
+  const [connecting,setConnecting] = useState(false);
   const [needsConnection, setNeedsConnection] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -46,7 +48,13 @@ function DirectoryContents({workspace, host, connectionRevision, path, navigate,
   const visible = entries.filter(e => e.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
   function refresh() {setCursor(""); setNext(""); setEntries([]); setRevision(r => r+1);}
-  if (needsConnection) return <HostPasswordLogin id={host} onConnected={() => {setNeedsConnection(false); refresh();}}/>;
+  if (needsConnection) return <div className="flex flex-wrap items-center gap-3 py-3">
+    <p className="text-sm text-muted-foreground">连接 {host} 后即可浏览此目录。</p>
+    <Button onClick={()=>setConnecting(true)}>登录服务器</Button>
+    <Dialog open={connecting} title={"连接 · " + host} className="max-w-xl" onOpenChange={setConnecting}>
+      <HostPasswordLogin id={host} onConnected={()=>{setConnecting(false); setNeedsConnection(false); refresh();}}/>
+    </Dialog>
+  </div>;
   return <div className="min-w-0 space-y-2">
     <div className="flex items-center gap-2">
       <div className="relative min-w-0 flex-1"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"/>
