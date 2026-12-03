@@ -180,6 +180,31 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		if err := json.Unmarshal(w.request(t, "GET", endpoint+"?path=doc", nil, 200), &initial); err != nil || initial.CanEdit || initial.Version == "" {
 			t.Fatal(initial, err)
 		}
+		body := map[string]any{"key": "check", "workspace": "docs", "path": "doc", "version": initial.Version, "timeout": 5}
+		var job domain.Job
+		if err := json.Unmarshal(w.request(t, "POST", "remote/jobs", body, 200), &job); err != nil || job.ID == "" {
+			t.Fatal("job not submitted", err)
+		}
+		var repeated domain.Job
+		if err := json.Unmarshal(w.request(t, "POST", "remote/jobs", body, 200), &repeated); err != nil || repeated.ID != job.ID {
+			t.Fatal("lost idempotency", err)
+		}
+		body["path"] = "other"
+		w.request(t, "POST", "remote/jobs", body, 409)
+		end := time.Now().Add(4 * time.Second)
+		for {
+			var rows []domain.Job
+			if err := json.Unmarshal(w.request(t, "GET", "remote/jobs", nil, 200), &rows); err != nil || len(rows) != 1 {
+				t.Fatal("job inventory", err)
+			}
+			if rows[0].State == domain.Succeeded {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("job did not verify", rows[0].State)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		edit := map[string]any{"path": "doc", "expected_version": initial.Version, "content": "first draft"}
 		w.request(t, "PUT", endpoint, edit, 403)
 		w.request(t, "PUT", admin+"workspaces/docs/edit-grants", map[string]any{"user": "operator", "allow": true}, 200)

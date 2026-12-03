@@ -63,9 +63,12 @@ func (d *ExecutionDependencies) RunServer(ctx context.Context, mode httpserver.M
 		return errors.Join(fmt.Errorf("initialize remote owner: %w", err), d.closeStorage())
 	}
 	weixinLogin := new(integration.LoginNotice)
+	jobs := appremote.NewJobs(d.RemoteCatalog, d.database)
+	app.RegisterService(jobs)
 	runtime := handler.NewRuntime(handler.RuntimeOptions{
 		CopilotLogin: copilot.NewDeviceLogin(d.ExecutionGate), WeixinLogin: weixinLogin,
 		RemoteOwnerDigest: ownerDigest,
+		WorkspaceJobs:     jobs,
 		ManualProbe:       appremote.NewManualProbe(d.RemoteCatalog, sshtool.NewSharedManualProbe(), d.database),
 		MigrationStatus:   d.MigrationStatus,
 		ExecutionGate:     d.ExecutionGate,

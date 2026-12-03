@@ -54,6 +54,7 @@ type RuntimeOptions struct {
 	WeixinLogin       *integration.LoginNotice
 	CopilotLogin      *integration.DeviceLogin
 	RemoteOwnerDigest [32]byte
+	WorkspaceJobs     *appremote.Jobs
 	ManualProbe       *appremote.ManualProbe
 	MigrationStatus   domainmigration.Status
 	execution.Dependencies
