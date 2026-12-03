@@ -22,7 +22,7 @@ const statusNames: Record<string, string> = {
   verified: "指纹和登录均已验证", identity_unavailable: "登录凭证不可用",
   unreachable: "无法到达该节点或转发被拒绝", authentication_failed: "SSH 握手或登录失败",
   host_key_changed: "主机指纹不匹配", timeout: "验证超时", disconnected: "连接已断开",
-  invalidated: "上游断开，验证已失效", skipped: "未尝试",
+  unconfirmed: "上游检查超时，当前状态待确认", invalidated: "上游断开，验证已失效", skipped: "未尝试",
 };
 
 export function RouteReview({ hosts, review, probe }: {

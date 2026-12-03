@@ -14,10 +14,40 @@ import (
 )
 
 // ManualProbe 为一次管理员请求建立并验证 SSH 路线，所有连接都在返回前释放。
-type ManualProbe struct{}
+type ManualProbe struct{ hopTimeout time.Duration }
+
+type probeRoot struct {
+	conn        net.Conn
+	interrupted atomic.Bool
+}
+
+type probeLink struct {
+	raw    net.Conn
+	root   *probeRoot
+	client *gossh.Client
+}
+
+// 首先取消本跳；只有对端一直不完成关闭时才中止最外层套接字。
+func (l probeLink) interruptOn(ctx context.Context) func() {
+	finished := make(chan struct{})
+	drained := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(drained)
+		fallback := time.AfterFunc(250*time.Millisecond, func() { l.root.interrupted.Store(true); _ = l.root.conn.Close() })
+		_ = l.raw.Close()
+		<-finished
+		fallback.Stop()
+	})
+	return func() {
+		close(finished)
+		if !stop() {
+			<-drained
+		}
+	}
+}
 
 // Check 验证已登记的节点并返回各节点的最终状态。
-func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, prefix int, logins map[string]port.ProbeLogin) domain.ProbeResult {
+func (p ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, prefix int, logins map[string]port.ProbeLogin) domain.ProbeResult {
 	steps := make([]domain.ProbeStep, len(nodes))
 	for i, n := range nodes {
 		steps[i] = domain.ProbeStep{ID: n.ID, Status: "skipped"}
@@ -35,22 +65,22 @@ func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, pre
 			}
 		}
 	}
-	var err error
-	clients := make([]*gossh.Client, len(nodes))
-	// 先关闭根套接字，防止下游关闭阻塞；直连的两个目标各自拥有根。
-	var roots []net.Conn
+	links := make([]probeLink, len(nodes))
+	roots := make([]*probeRoot, 0, 2)
 	defer func() {
-		for _, c := range roots {
-			_ = c.Close()
+		for _, root := range roots {
+			_ = root.conn.Close()
 		}
-		for _, c := range clients {
-			if c != nil {
-				_ = c.Close()
+		for _, l := range links {
+			if l.client != nil {
+				_ = l.client.Close()
 			}
 		}
 	}()
-	batch, abort := context.WithCancel(ctx)
-	defer abort()
+	timeout := p.hopTimeout
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
 	for i, n := range nodes {
 		var auth gossh.AuthMethod
 		if login, ok := logins[n.ID]; ok {
@@ -58,76 +88,51 @@ func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, pre
 		} else if s := identities[n.Identity]; s != nil {
 			auth = gossh.PublicKeys(s)
 		}
-		if auth == nil {
-			steps[i].Status = "identity_unavailable"
-			if i < prefix {
+		parent := min(i, prefix) - 1
+		var upstream probeLink
+		if parent >= 0 {
+			upstream = links[parent]
+			if upstream.root.interrupted.Load() {
 				break
 			}
-			continue
 		}
-		parent := min(i, prefix) - 1
-		hop, done := context.WithTimeout(batch, 8*time.Second)
-		// 转发通道没有套接字期限，单跳超时即中止整批并关闭最外层传输。
-		stop := context.AfterFunc(hop, abort)
-		var raw net.Conn
-		if parent < 0 {
-			var d net.Dialer
-			raw, err = d.DialContext(hop, "tcp", n.Address)
-		} else {
-			raw, err = clients[parent].DialContext(hop, "tcp", n.Address)
-		}
-		status := "unreachable"
-		if err == nil {
-			if parent < 0 {
-				roots = append(roots, raw)
-				closeRoot := context.AfterFunc(batch, func() { _ = raw.Close() })
-				defer closeRoot()
-			}
-			status = "authentication_failed"
-			var changed atomic.Bool
-			cfg := gossh.ClientConfig{User: n.Username, HostKeyAlgorithms: probeHostAlgorithms(n.HostAlgorithm), Auth: []gossh.AuthMethod{auth}, HostKeyCallback: func(_ string, _ net.Addr, k gossh.PublicKey) error {
-				if gossh.FingerprintSHA256(k) != n.HostKey {
-					changed.Store(true)
-					return errors.New("host key mismatch")
-				}
-				return nil
-			}}
-			conn, ch, req, handshakeErr := gossh.NewClientConn(raw, n.Address, &cfg)
-			if handshakeErr == nil {
-				clients[i] = gossh.NewClient(conn, ch, req)
-				status = "verified"
-			} else {
-				_ = raw.Close()
-				if changed.Load() {
-					status = "host_key_changed"
-				}
-			}
-		}
-		timedOut := hop.Err() != nil
-		stop()
+		hop, done := context.WithTimeout(ctx, timeout)
+		l, status := connectProbeHop(hop, n, upstream, auth)
 		done()
-		if timedOut {
-			status = "timeout"
+		links[i] = l
+		if l.client != nil && parent < 0 {
+			roots = append(roots, l.root)
+			stop := context.AfterFunc(ctx, func() { _ = l.root.conn.Close() })
+			defer stop()
 		}
 		steps[i].Status = status
-		if batch.Err() != nil || (i < prefix && status != "verified") {
+		if ctx.Err() != nil || (i < prefix && status != "verified") {
 			break
 		}
 	}
-	// 再次检查已认证连接。上游失效后它的所有后代都失去本次验证。
-	for i, c := range clients {
-		if c == nil {
+	for i, l := range links {
+		if l.client == nil || l.root.interrupted.Load() || ctx.Err() != nil {
 			continue
 		}
-		timer := time.AfterFunc(3*time.Second, abort)
-		_, _, err := c.SendRequest("keepalive@openssh.com", true, nil)
-		timer.Stop()
+		health, done := context.WithTimeout(ctx, 3*time.Second)
+		stop := l.interruptOn(health)
+		_, _, err := l.client.SendRequest("keepalive@openssh.com", true, nil)
+		stop()
+		expired := health.Err() != nil
+		done()
 		if err != nil {
 			steps[i].Status = "disconnected"
+			if expired {
+				steps[i].Status = "timeout"
+			}
 			if i < prefix {
 				for j := i + 1; j < len(steps); j++ {
-					if clients[j] != nil {
-						steps[j].Status = "invalidated"
+					if links[j].client != nil {
+						if expired {
+							steps[j].Status = "unconfirmed"
+						} else {
+							steps[j].Status = "invalidated"
+						}
 					}
 				}
 				break
@@ -135,6 +140,52 @@ func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, pre
 		}
 	}
 	return result
+}
+
+func connectProbeHop(ctx context.Context, n domain.RouteNodeFacts, upstream probeLink, auth gossh.AuthMethod) (probeLink, string) {
+	if auth == nil {
+		return probeLink{}, "identity_unavailable"
+	}
+	var l probeLink
+	var err error
+	if upstream.client == nil {
+		var dialer net.Dialer
+		l.raw, err = dialer.DialContext(ctx, "tcp", n.Address)
+		l.root = &probeRoot{conn: l.raw}
+	} else {
+		l.root = upstream.root
+		l.raw, err = upstream.client.DialContext(ctx, "tcp", n.Address)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return probeLink{}, "timeout"
+		}
+		return probeLink{}, "unreachable"
+	}
+	stop := l.interruptOn(ctx)
+	var changed atomic.Bool
+	cfg := gossh.ClientConfig{User: n.Username, HostKeyAlgorithms: probeHostAlgorithms(n.HostAlgorithm), Auth: []gossh.AuthMethod{auth}, HostKeyCallback: func(_ string, _ net.Addr, k gossh.PublicKey) error {
+		if gossh.FingerprintSHA256(k) != n.HostKey {
+			changed.Store(true)
+			return errors.New("host key mismatch")
+		}
+		return nil
+	}}
+	conn, ch, req, err := gossh.NewClientConn(l.raw, n.Address, &cfg)
+	stop()
+	if ctx.Err() != nil {
+		_ = l.raw.Close()
+		return probeLink{}, "timeout"
+	}
+	if err != nil {
+		_ = l.raw.Close()
+		if changed.Load() {
+			return probeLink{}, "host_key_changed"
+		}
+		return probeLink{}, "authentication_failed"
+	}
+	l.client = gossh.NewClient(conn, ch, req)
+	return l, "verified"
 }
 
 // ValidateLogin 在加密保存前验证认证材料的类型及私钥口令。
