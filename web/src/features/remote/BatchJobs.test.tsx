@@ -16,11 +16,13 @@ test("batch form submits two selected workspaces with an explicit predecessor", 
   const click=async(label:string)=>{await act(async()=>[...el.querySelectorAll("button")].find(x=>x.textContent===label)!.click());};
   try{
     await act(async()=>root.render(<BatchJobs templates={templates} refresh={()=>{}}/>));
+    await click("编排批量核验");
     for(const template of templates){
-      await act(async()=>{const field=el.querySelector("select")!;field.value=template.id;field.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
+      await act(async()=>el.querySelector<HTMLButtonElement>('[role="combobox"]')!.click());
+      await act(async()=>[...el.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(b=>b.textContent?.startsWith(template.id))!.click());
       await click("添加步骤");
     }
-    await act(async()=>el.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+    await click("等待步骤 1");
     await click("提交批次");
     expect(writes[0]).toMatchObject({steps:[{workspace:"one",after:[]},{workspace:"two",after:[0]}]});
   }finally{await act(async()=>root.unmount());Object.assign(globalThis,originals);dom.window.close();}

@@ -103,13 +103,13 @@ export function RemotePanel() {
     <div className="h-full overflow-auto p-3 sm:p-6">
       <Panel className="mx-auto max-w-6xl">
         <PanelHeader className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold">{managing ? "实例管理" : "远程"}</h1>
+          <h1 className="text-xl font-semibold">{managing ? "远程设置" : "远程"}</h1>
           <div className="flex flex-wrap gap-2">
             {!managing && <Button variant="outline" disabled={result === null} onClick={() => setRevision((value) => value + 1)}>
               <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新
             </Button>}
             {authenticated && (managing || (result && "items" in result && result.items.length > 0)) && <Button variant="outline" onClick={() => setManaging(!managing)}>
-              {managing ? <><ArrowLeft className="h-4 w-4" />返回工作空间</> : <><Settings2 className="h-4 w-4" />实例管理</>}
+              {managing ? <><ArrowLeft className="h-4 w-4" />返回工作空间</> : <><Settings2 className="h-4 w-4" />远程设置</>}
             </Button>}
           </div>
         </PanelHeader>

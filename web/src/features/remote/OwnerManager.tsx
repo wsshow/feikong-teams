@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
-import { HostPasswordLogin } from "./HostPasswordLogin";
+import { RefreshCcw } from "lucide-react";
+import { CheckOption, Choice, Disclosure, useConfirmAction } from "./RemoteControls";
+import { SettingsNav, sectionHint } from "./SettingsNav";
+import { HostConnections } from "./HostConnections";
 import { RouteReview, type ReviewResult, type ProbeResult, type StoredRoute } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
@@ -23,8 +25,6 @@ interface Inventory {
   keys: { id: string; subject: Subject; expires: number }[];
 }
 interface Entry { sequence: number; at: string; action: string; resource: string; actors: Subject[]; subject?: Subject; outcome: string }
-const mainSections = ["主机", "工作空间"] as const;
-const advancedSections = ["SSH 凭证", "加密托管", "路线检查", "作业限制", "只读凭据", "审计"] as const;
 const subjectNames: Record<string, string> = { user: "用户", client: "客户端", agent: "智能体", system: "系统" };
 function who(p: Subject) { return `${subjectNames[p.kind] || p.kind} · ${p.id}`; }
 function field(form: FormData, key: string) { return String(form.get(key) || ""); }
@@ -33,9 +33,7 @@ function Text({ name, label, value = "", placeholder }: { name: string; label: s
   return <label className="grid min-w-0 gap-1 text-sm">{label}<Input name={name} required defaultValue={value} placeholder={placeholder} /></label>;
 }
 function Kind({ agent = false }: { agent?: boolean }) {
-  return <label className="grid gap-1 text-sm">主体类型<select name="kind" className="min-h-10 rounded-md border bg-background px-2">
-    {(agent ? ["user", "agent", "client"] : ["user", "client"]).map(k => <option key={k} value={k}>{subjectNames[k]}</option>)}
-  </select></label>;
+  return <Choice label="主体类型" name="kind" options={agent ? ["user", "agent", "client"] : ["user", "client"]} labels={subjectNames}/>;
 }
 function Edit({ title, submit, children }: { title: string; submit: (data: FormData) => Promise<boolean>; children: ReactNode }) {
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -60,22 +58,19 @@ function CheckSigner({ check }: { check: () => Promise<SignerStatus | undefined>
 function ProfileIdentity({ profile, credentials }: { profile?: Profile; credentials: Credential[] }) {
   const [selected, setSelected] = useState(profile?.credential_id || "");
   return <>
-    <label className="grid gap-1 text-sm">签名身份
-      <select className="min-h-10 rounded-md border bg-background px-2" name="credential_id" value={selected} onChange={e => setSelected(e.target.value)}>
-        <option value="">直接填写公钥指纹</option>
-        {credentials.filter(c => !c.revoked || c.id === profile?.credential_id).map(c =>
-          <option key={c.id} value={c.id} disabled={c.revoked}>{c.id} · v{c.version}{c.revoked && "（已撤销）"}</option>)}
-      </select>
-    </label>
+    <Choice label="签名身份" name="credential_id" value={selected} onChange={setSelected}
+      options={["", ...credentials.filter(c => !c.revoked).map(c => c.id)]}
+      labels={{"": "直接填写公钥指纹", ...Object.fromEntries(credentials.map(c => [c.id, c.id + " · v" + c.version + (c.revoked ? "（已撤销）" : "")]))}}/>
     {!selected && <Text name="identity" label="SSH Agent 公钥指纹" placeholder="SHA256:…" value={profile?.identity}/>}
   </>;
 }
 
 export function OwnerManager({ onChanged }: { onChanged: () => void }) {
+  const {confirm, dialog} = useConfirmAction();
   const [vaultKey,setVaultKey]=useState<Uint8Array>();
   useEffect(()=>()=>{vaultKey?.fill(0);},[vaultKey]);
   const [inventory, setInventory] = useState<Inventory>();
-  const [section, setSection] = useState<string>("主机");
+  const [section, setSection] = useState("SSH 连接");
   const [probeSession,setProbeSession]=useState("");
   useEffect(() => () => {
     if (!probeSession) return;
@@ -139,6 +134,16 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
       if (!signal.aborted) setInventory(data);
     });
   }
+  function addHost(id: string, address: string) {
+    return run(async signal => {
+      const host = {id, address};
+      await call(signal, "hosts", "POST", host);
+      if (signal.aborted) return;
+      setInventory(old => old && {...old, hosts: [...old.hosts, host]});
+      setMessage("连接已保存");
+      onChanged();
+    });
+  }
   function refresh() {
     return run(async signal => {
       const data = await call<Inventory>(signal, "catalog");
@@ -152,127 +157,121 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
     });
   }
   function remove(label: string, description: string, action: () => unknown) {
-    return <Button type="button" variant="outline" className="min-h-11" onClick={() => { if (window.confirm(description)) action(); }}>{label}</Button>;
+    return <Button type="button" variant="outline" className="min-h-11" onClick={async () => { if (await confirm(label, description)) action(); }}>{label}</Button>;
   }
-  return <section className="space-y-4" aria-label="实例管理">
+  return <section className="space-y-4" aria-label="远程设置">
     {!inventory ? (error
       ? <Button variant="outline" onClick={() => void refresh()}>重新加载</Button>
-      : <p role="status" className="text-sm text-muted-foreground">正在读取主机和工作空间…</p>) : <fieldset disabled={busy} className="min-w-0 space-y-4" aria-busy={busy}>
-      <div className="flex flex-wrap items-center gap-2">{mainSections.map(s => <Button key={s} type="button" variant={s === section ? "secondary" : "ghost"} aria-pressed={s === section} onClick={() => setSection(s)}>{s}</Button>)}
-        <Select className="w-32" aria-label="更多设置" value={section} options={[...advancedSections]} optionLabels={{主机: "更多设置", 工作空间: "更多设置"}}
-          onChange={(value) => { setSection(value); if (value === "审计") void audit(); }} />
-        {section !== "审计" && <Button type="button" variant="ghost" onClick={() => void refresh()}>刷新目录</Button>}
-      </div>
-      {section === "主机" && <>
-        <Edit title="添加主机" submit={f => mutate("hosts", "POST", { id: field(f,"id"), address: field(f,"address") })}>
-          <Text name="id" label="主机 ID"/><Text name="address" label="主机地址与端口" placeholder="server.example.org:22"/>
-        </Edit>
-        {inventory.hosts.map(h => <details key={h.id} className="rounded-lg border p-3"><summary className="cursor-pointer break-all">{h.id} · {h.address}</summary>
-          <div className="mt-3 space-y-4">
-            <HostPasswordLogin id={h.id} username={inventory.vault_profiles?.find(p => p.host_id === h.id)?.username || h.profile?.username} />
-            <details className="space-y-2"><summary className="cursor-pointer text-sm text-muted-foreground">工作空间读取身份（SSH Agent）</summary>
+      : <p role="status" className="text-sm text-muted-foreground">正在读取主机和工作空间…</p>) : <fieldset disabled={busy} className="grid min-w-0 gap-5 md:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[12rem_minmax(0,1fr)] [&_input[type=number]]:[appearance:textfield] [&_input::-webkit-inner-spin-button]:appearance-none" aria-busy={busy}>
+      <SettingsNav section={section} change={name => { setSection(name); setMessage(""); setError(""); if (name === "操作记录") void audit(); }}/>
+      <div className="min-w-0 space-y-4">
+        <header className="flex items-start justify-between gap-2">
+          <div><h2 className="text-lg font-semibold">{section}</h2><p className="mt-1 text-sm text-muted-foreground">{sectionHint(section)}</p></div>
+          <Button type="button" variant="ghost" size="icon" aria-label="刷新当前设置" onClick={() => void (section === "操作记录" ? audit() : refresh())}><RefreshCcw className="size-4"/></Button>
+        </header>
+        {section === "SSH 连接" && <HostConnections hosts={inventory.hosts}
+          add={addHost}
+          username={h => inventory.vault_profiles?.find(p => p.host_id === h.id)?.username || h.profile?.username}
+          settings={h => <>
             <Edit key={JSON.stringify(h.profile)} title="保存读取身份" submit={f => mutate(`hosts/${encodeURIComponent(h.id)}/profile`, "PUT", Object.fromEntries(f))}>
-            <Text name="username" label="远端只读用户名" value={h.profile?.username}/>
-            <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={h.profile?.host_key}/>
-            <ProfileIdentity profile={h.profile} credentials={inventory.credentials || []} />
-          </Edit></details>
-          {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</div>
-        </details>)}
-      </>}
-      {section === "加密托管" && <>
-        <VaultKey unlocked={!!vaultKey} select={setVaultKey}/>
-        <ProbeVault hosts={inventory.hosts} profiles={inventory.vault_profiles || []} vaultKey={vaultKey} mutate={mutate}/>
-      </>}
-      {section === "路线检查" && !!inventory.vault_profiles?.length && <VaultKey unlocked={!!vaultKey} select={setVaultKey}/>}
-      {section === "路线检查" && <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" checked={!!probeSession} onChange={e => setProbeSession(e.target.checked ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,"0")).join("") : "")}/>
-        复用本次管理会话的跳板连接（空闲 30 秒后释放）
-      </label>}
-      {section === "路线检查" && <RouteReview hosts={inventory.hosts} routes={inventory.routes || []}
-        save={r=>mutate(`routes/${encodeURIComponent(r.id)}`,"PUT",r)}
-        remove={r=>mutate(`routes/${encodeURIComponent(r.id)}/remove`,"POST",{revision:r.revision})}
-        probe={async (prefix,targets,maxJumps,route) => {
-        let result: ProbeResult | undefined;
-        const ok = await run(async signal => {
-          const needsKey = inventory.vault_profiles?.some(p => [...prefix,...targets].includes(p.host_id));
-          if(needsKey && (!vaultKey || !window.isSecureContext)) throw new Error("请通过 HTTPS 或本机回环地址打开页面并选择解锁文件");
-          const path = route ? {route:route.id,revision:route.revision,targets} : {prefix,targets,max_jumps:maxJumps};
-          result = await call<ProbeResult>(signal,"route-probe","POST",{...path,vault_key:needsKey && vaultKey ? encodeBytes(vaultKey) : undefined});
-        });
-        return ok ? result : undefined;
-      }} review={async (nodes,maxJumps) => {
-        let result: ReviewResult | undefined;
-        const ok = await run(async signal => {
-          result = await call<ReviewResult>(signal,"route-review","POST",{nodes,max_jumps:maxJumps});
-        });
-        return ok ? result : undefined;
-      }} />}
-      {section === "SSH 凭证" && <>
-        <Edit title="登记 SSH 凭证" submit={f => mutate("credentials","POST",Object.fromEntries(f))}>
-          <Text name="id" label="凭证 ID"/>
-          <Text name="fingerprint" label="SSH Agent 公钥指纹" placeholder="SHA256:…"/>
-        </Edit>
-        {(inventory.credentials || []).map(c => {
-          const endpoint = `credentials/${encodeURIComponent(c.id)}`;
-          const bound = inventory.hosts.filter(h => h.profile?.credential_id === c.id).map(h => h.id);
-          return <details key={c.id} className="space-y-2 rounded-lg border p-3">
-            <summary className="cursor-pointer break-all">{c.id} · v{c.version} · {c.revoked ? "已撤销" : "可用"}</summary>
-            <p className="break-all font-mono text-sm">{c.fingerprint}</p>
-            <p className="break-all text-sm">绑定主机：{bound.join("、") || "无"}</p>
-            {!c.revoked && <>
-              <CheckSigner key={c.version} check={async () => {
-                let result: SignerStatus | undefined;
-                const ok = await run(async signal => {
-                  result = await call<SignerStatus>(signal,`${endpoint}/status`);
-                  if (result.version !== c.version) throw new Error("凭证版本已变更，请刷新目录。");
-                });
-                return ok ? result : undefined;
-              }}/>
-              <Edit title="轮换公钥" submit={f => window.confirm(`轮换 ${c.id} 并中断使用旧身份的读取？`) ? mutate(endpoint, "PUT", {fingerprint:field(f,"fingerprint"),version:c.version}) : Promise.resolve(false)}>
-                <Text name="fingerprint" label="新公钥指纹" placeholder="SHA256:…"/>
-              </Edit>
-              {remove("撤销 SSH 凭证", `永久撤销 ${c.id} 并中断绑定主机的读取？`, () => mutate(`${endpoint}/revoke`, "POST", {version:c.version}))}
-            </>}
-          </details>;
-        })}
-      </>}
-      {section === "工作空间" && <>
-        {inventory.hosts.length === 0 ? <p>请先添加主机。</p> : <Edit title="添加工作空间" submit={f => mutate("workspaces","POST",Object.fromEntries(f))}>
-          <Text name="id" label="工作空间 ID"/><label className="grid gap-1 text-sm">所属主机<select name="host_id" className="rounded-md border bg-background px-2">{inventory.hosts.map(h => <option key={h.id}>{h.id}</option>)}</select></label>
-          <Text name="root" label="远端根目录" placeholder="/srv/docs"/>
-        </Edit>}
-        {inventory.workspaces.map(({workspace:w, readers}) => <details key={w.id} className="rounded-lg border p-3">
-          <summary className="cursor-pointer break-all">{w.id} · {w.host_id} · {w.root}</summary>
-          <div className="mt-3 space-y-2"><Edit title="授予读取权限" submit={f => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:Object.fromEntries(f),allow:true})}>
-            <Kind agent/><Text name="id" label="主体 ID"/>
-          </Edit>{readers.map(p => <div key={JSON.stringify(p)} className="flex flex-wrap items-center justify-between gap-2">{who(p)}
-            {remove("撤销读取权限",`撤销 ${who(p)} 对 ${w.id} 的读取权限？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:p,allow:false}))}</div>)}
-          {readers.filter(p => p.kind === "user").map(p => {
-            const enabled = inventory.editors?.some(g => g.workspace === w.id && g.user === p.id) ?? false;
-            return <button key={p.id} className="block min-h-11 underline" onClick={() => void mutate(`workspaces/${encodeURIComponent(w.id)}/edit-grants`,"PUT",{user:p.id,allow:!enabled})}>{enabled ? "撤销" : "授予"} {p.id} 的文本编辑权限</button>;
+              <Text name="username" label="远端只读用户名" value={h.profile?.username}/>
+              <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={h.profile?.host_key}/>
+              <ProfileIdentity profile={h.profile} credentials={inventory.credentials || []} />
+            </Edit>
+            {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</>}/>}
+        {section === "保存的登录方式" && <>
+          <VaultKey unlocked={!!vaultKey} select={setVaultKey}/>
+          <ProbeVault confirm={confirm} hosts={inventory.hosts} profiles={inventory.vault_profiles || []} vaultKey={vaultKey} mutate={mutate}/>
+        </>}
+        {section === "跳板与路线" && <RouteReview hosts={inventory.hosts} routes={inventory.routes || []} confirm={confirm}
+          advanced={<>
+            <CheckOption label="复用本次会话的跳板连接（空闲 30 秒后释放）" checked={!!probeSession} onChange={enabled => setProbeSession(enabled ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : "")}/>
+            {!!inventory.vault_profiles?.length && <VaultKey unlocked={!!vaultKey} select={setVaultKey}/>}
+          </>}
+          save={r=>mutate(`routes/${encodeURIComponent(r.id)}`,"PUT",r)}
+          remove={r=>mutate(`routes/${encodeURIComponent(r.id)}/remove`,"POST",{revision:r.revision})}
+          probe={async (prefix,targets,maxJumps,route) => {
+          let result: ProbeResult | undefined;
+          const ok = await run(async signal => {
+            const needsKey = inventory.vault_profiles?.some(p => [...prefix,...targets].includes(p.host_id));
+            if(needsKey && (!vaultKey || !window.isSecureContext)) throw new Error("请通过 HTTPS 或本机回环地址打开页面并选择解锁文件");
+            const path = route ? {route:route.id,revision:route.revision,targets} : {prefix,targets,max_jumps:maxJumps};
+            result = await call<ProbeResult>(signal,"route-probe","POST",{...path,vault_key:needsKey && vaultKey ? encodeBytes(vaultKey) : undefined});
+          });
+          return ok ? result : undefined;
+        }} review={async (nodes,maxJumps) => {
+          let result: ReviewResult | undefined;
+          const ok = await run(async signal => {
+            result = await call<ReviewResult>(signal,"route-review","POST",{nodes,max_jumps:maxJumps});
+          });
+          return ok ? result : undefined;
+        }} />}
+        {section === "SSH 密钥" && <>
+          <Edit title="登记 SSH 凭证" submit={f => mutate("credentials","POST",Object.fromEntries(f))}>
+            <Text name="id" label="凭证 ID"/>
+            <Text name="fingerprint" label="SSH Agent 公钥指纹" placeholder="SHA256:…"/>
+          </Edit>
+          {(inventory.credentials || []).map(c => {
+            const endpoint = `credentials/${encodeURIComponent(c.id)}`;
+            const bound = inventory.hosts.filter(h => h.profile?.credential_id === c.id).map(h => h.id);
+            return <Disclosure key={c.id} title={c.id + " · v" + c.version + " · " + (c.revoked ? "已撤销" : "可用")}>
+              <p className="break-all font-mono text-sm">{c.fingerprint}</p>
+              <p className="break-all text-sm">绑定主机：{bound.join("、") || "无"}</p>
+              {!c.revoked && <>
+                <CheckSigner key={c.version} check={async () => {
+                  let result: SignerStatus | undefined;
+                  const ok = await run(async signal => {
+                    result = await call<SignerStatus>(signal,`${endpoint}/status`);
+                    if (result.version !== c.version) throw new Error("凭证版本已变更，请刷新目录。");
+                  });
+                  return ok ? result : undefined;
+                }}/>
+                <Edit title="轮换公钥" submit={async f => await confirm("轮换公钥", `轮换 ${c.id} 并中断使用旧身份的读取？`) ? mutate(endpoint, "PUT", {fingerprint:field(f,"fingerprint"),version:c.version}) : false}>
+                  <Text name="fingerprint" label="新公钥指纹" placeholder="SHA256:…"/>
+                </Edit>
+                {remove("撤销 SSH 凭证", `永久撤销 ${c.id} 并中断绑定主机的读取？`, () => mutate(`${endpoint}/revoke`, "POST", {version:c.version}))}
+              </>}
+            </Disclosure>;
           })}
-          {remove("删除工作空间",`删除工作空间 ${w.id} 及其全部读取授权？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}`,"DELETE"))}</div>
-        </details>)}
-      </>}
-      {section === "作业限制" && inventory.job_policy && <Edit key={inventory.job_policy.revision} title="保存作业限制" submit={f =>
-        mutate("job-policy","PUT",{parallel:Number(f.get("parallel")),quota:Number(f.get("quota")),revision:inventory.job_policy!.revision})}>
-        <label className="grid gap-1 text-sm">实例并行作业数<Input type="number" name="parallel" min={1} max={8} defaultValue={inventory.job_policy.parallel} required/></label>
-        <label className="grid gap-1 text-sm">每用户待处理作业上限<Input type="number" name="quota" min={1} max={512} defaultValue={inventory.job_policy.quota} required/></label>
-      </Edit>}
-      {section === "只读凭据" && <>
-        <Edit title="签发只读凭据" submit={f => mutate("keys","POST",{id:field(f,"id"),ttl:field(f,"ttl"),subject:{kind:field(f,"kind"),id:field(f,"subject")}})}>
-          <Text name="id" label="凭据 ID"/><Kind/><Text name="subject" label="主体 ID"/><Text name="ttl" label="有效期" value="24h"/>
-        </Edit>
-        {issued && <div role="status" className="space-y-2"><label className="block text-sm">新凭据（仅显示一次，请复制）<Input readOnly value={issued} onFocus={e => e.target.select()} /></label><Button variant="outline" onClick={() => setIssued("")}>已保存，隐藏凭据</Button></div>}
-        {inventory.keys.map(k => <div key={k.id} className="flex flex-wrap items-center justify-between gap-2"><span>{k.id} · {who(k.subject)} · {new Date(k.expires*1000).toLocaleString()} 到期</span>
-          {remove("注销凭据",`注销只读凭据 ${k.id}？`,() => mutate(`keys/${encodeURIComponent(k.id)}`,"DELETE"))}</div>)}
-      </>}
-      {section === "审计" && <div className="space-y-2">
-        {entries?.length === 0 && <p>暂无审计记录。</p>}
-        <ol className="divide-y">{entries?.map(e => <li key={e.sequence} className="break-all py-2 text-sm">#{e.sequence} · {new Date(e.at).toLocaleString()} · {e.actors.map(who).join(" / ")} · {e.action} · {e.resource}{e.subject && ` · ${who(e.subject)}`} · {e.outcome}</li>)}</ol>
-        {more && <Button variant="outline" onClick={() => void audit(entries?.at(-1)?.sequence)}>更早的记录</Button>}
-      </div>}
+        </>}
+        {section === "工作空间" && <>
+          {inventory.hosts.length === 0 ? <p>请先添加主机。</p> : <Edit title="添加工作空间" submit={f => mutate("workspaces","POST",Object.fromEntries(f))}>
+            <Text name="id" label="工作空间 ID"/><Choice label="所属主机" name="host_id" options={inventory.hosts.map(h => h.id)}/>
+            <Text name="root" label="远端根目录" placeholder="/srv/docs"/>
+          </Edit>}
+          {inventory.workspaces.map(({workspace:w, readers}) => <Disclosure key={w.id} title={[w.id, w.host_id, w.root].join(" · ")}>
+            <div className="mt-3 space-y-2"><Edit title="授予读取权限" submit={f => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:Object.fromEntries(f),allow:true})}>
+              <Kind agent/><Text name="id" label="主体 ID"/>
+            </Edit>{readers.map(p => <div key={JSON.stringify(p)} className="flex flex-wrap items-center justify-between gap-2">{who(p)}
+              {remove("撤销读取权限",`撤销 ${who(p)} 对 ${w.id} 的读取权限？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:p,allow:false}))}</div>)}
+            {readers.filter(p => p.kind === "user").map(p => {
+              const enabled = inventory.editors?.some(g => g.workspace === w.id && g.user === p.id) ?? false;
+              return <button key={p.id} className="block min-h-11 underline" onClick={() => void mutate(`workspaces/${encodeURIComponent(w.id)}/edit-grants`,"PUT",{user:p.id,allow:!enabled})}>{enabled ? "撤销" : "授予"} {p.id} 的文本编辑权限</button>;
+            })}
+            {remove("删除工作空间",`删除工作空间 ${w.id} 及其全部读取授权？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}`,"DELETE"))}</div>
+          </Disclosure>)}
+        </>}
+        {section === "作业限制" && inventory.job_policy && <Edit key={inventory.job_policy.revision} title="保存作业限制" submit={f =>
+          mutate("job-policy","PUT",{parallel:Number(f.get("parallel")),quota:Number(f.get("quota")),revision:inventory.job_policy!.revision})}>
+          <label className="grid gap-1 text-sm">实例并行作业数<Input type="number" name="parallel" min={1} max={8} defaultValue={inventory.job_policy.parallel} required/></label>
+          <label className="grid gap-1 text-sm">每用户待处理作业上限<Input type="number" name="quota" min={1} max={512} defaultValue={inventory.job_policy.quota} required/></label>
+        </Edit>}
+        {section === "只读访问凭据" && <>
+          <Edit title="签发只读凭据" submit={f => mutate("keys","POST",{id:field(f,"id"),ttl:field(f,"ttl"),subject:{kind:field(f,"kind"),id:field(f,"subject")}})}>
+            <Text name="id" label="凭据 ID"/><Kind/><Text name="subject" label="主体 ID"/><Text name="ttl" label="有效期" value="24h"/>
+          </Edit>
+          {issued && <div role="status" className="space-y-2"><label className="block text-sm">新凭据（仅显示一次，请复制）<Input readOnly value={issued} onFocus={e => e.target.select()} /></label><Button variant="outline" onClick={() => setIssued("")}>已保存，隐藏凭据</Button></div>}
+          {inventory.keys.map(k => <div key={k.id} className="flex flex-wrap items-center justify-between gap-2"><span>{k.id} · {who(k.subject)} · {new Date(k.expires*1000).toLocaleString()} 到期</span>
+            {remove("注销凭据",`注销只读凭据 ${k.id}？`,() => mutate(`keys/${encodeURIComponent(k.id)}`,"DELETE"))}</div>)}
+        </>}
+        {section === "操作记录" && <div className="space-y-2">
+          {entries?.length === 0 && <p>暂无审计记录。</p>}
+          <ol className="divide-y">{entries?.map(e => <li key={e.sequence} className="break-all py-2 text-sm">#{e.sequence} · {new Date(e.at).toLocaleString()} · {e.actors.map(who).join(" / ")} · {e.action} · {e.resource}{e.subject && ` · ${who(e.subject)}`} · {e.outcome}</li>)}</ol>
+          {more && <Button variant="outline" onClick={() => void audit(entries?.at(-1)?.sequence)}>更早的记录</Button>}
+        </div>}
+      </div>
     </fieldset>}
+    {dialog}
     {message && <p role="status">{message}</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </section>;

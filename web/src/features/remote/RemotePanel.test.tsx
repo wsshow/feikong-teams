@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { authExpiredEvent } from "@/lib/auth-session";
+import { installDialogStub } from "@/test/dialog";
 import { RemotePanel } from "./RemotePanel";
 
 test("expired authentication clears workspaces and discards pending responses", async () => {
@@ -75,7 +76,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
   Object.defineProperty(dom.window,"isSecureContext",{value:true});
   const hosts: {id:string;address:string;profile?:unknown}[] = [];
   const credentials: {id:string;fingerprint:string;version:number;revoked:boolean}[] = [];
-  dom.window.confirm = () => true;
+  installDialogStub(dom);
   Object.assign(globalThis, { window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true,
     fetch: async (path:string, init:RequestInit) => {
       let data: unknown = [];
@@ -139,85 +140,87 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     await press("管理主机");
     expect(catalogReads).toBe(1);
     expect(container.querySelector("input[type=file]")).toBeNull();
-    const form=container.querySelector<HTMLFormElement>("form")!;
-    form.querySelector<HTMLInputElement>("[name=id]")!.value="build";
-    form.querySelector<HTMLInputElement>("[name=address]")!.value="localhost:22";
-    await act(async () => form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
-    expect(hosts).toEqual([{id:"build",address:"localhost:22"}]);
-    expect(container.textContent).toContain("localhost:22");
     async function press(label: string) {
-      const button=[...container.querySelectorAll("button")].find(b=>b.textContent===label)!;
+      const button=[...container.querySelectorAll("button")].find(b=>b.textContent===label && !b.closest("[hidden]") && b.getAttribute("role") !== "combobox")!;
       await act(async()=>button.click());
     }
-    async function advanced(label: string) {
-      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="更多设置"][role="combobox"]')!.click());
-      await press(label);
+    async function pick(label: string, option: string) {
+      await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="' + label + '"]')!.click());
+      const item = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(b => b.textContent === option)!;
+      await act(async () => item.click());
     }
     async function submit(label:string,values:Record<string,string>) {
-      const form=[...container.querySelectorAll("form")].find(f=>f.querySelector("button")?.textContent===label)!;
+      const form=[...container.querySelectorAll("form")].find(f=>f.querySelector("button[type=submit]")?.textContent===label)!;
       for(const [name,value] of Object.entries(values)) form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value=value;
       await act(async()=>form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
     }
-    await submit("验证 SSH 登录", {username: "reader", password});
+    await submit("保存并测试登录", {address: "localhost", id: "build", username: "reader", password});
+    expect(hosts).toEqual([{id:"build",address:"localhost:22"}]);
+    expect(container.textContent).toContain("localhost:22");
     expect(container.textContent).toContain("首次连接，请核对主机指纹");
     await submit("已核对指纹，验证登录", {});
     expect(container.textContent).toContain("SSH 密码登录成功");
     expect(container.querySelector<HTMLInputElement>('input[name="password"]')?.value).toBe("");
-    await advanced("SSH 凭证");
+    await press("SSH 密钥");
     await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
-    await press("主机");
-    const select=container.querySelector<HTMLSelectElement>('select[name="credential_id"]')!;
-    await act(async()=>{select.value="signer";select.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
+    await press("SSH 连接");
+    await press("工作空间读取与连接管理");
+    await pick("签名身份", "signer · v1");
     await submit("保存读取身份",{username:"reader",host_key:"pin"});
     expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
-    await advanced("SSH 凭证");
+    await press("SSH 密钥");
+    await press("signer · v1 · 可用");
     expect(container.textContent).toContain("绑定主机：build");
-    await advanced("加密托管");
+    await press("保存的登录方式");
     const choose=container.querySelector<HTMLInputElement>("input[type=file]")!;
     Object.defineProperty(choose,"files",{value:[new File([vaultKey],"vault.key")]});
     await act(async()=>choose.dispatchEvent(new dom.window.Event("change",{bubbles:true})));
-    const host=container.querySelector("select")!;
-    await act(async()=>{host.value="build";host.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
+    await pick("选择托管主机", "build");
     await submit("加密保存凭证",{username:"reader",host_key:"pin",password});
     expect(vaultProfiles).toHaveLength(1);
     expect(container.textContent?.includes(password)).toBe(false);
     await press("移除托管凭证");
+    await press("取消");
+    expect(vaultProfiles).toHaveLength(1);
+    await press("移除托管凭证");
+    await press("确认移除托管凭证");
     expect(vaultProfiles).toHaveLength(0);
-    await advanced("SSH 凭证");
+    await press("SSH 密钥");
+    await press("signer · v1 · 可用");
     await press("检查 Agent 加载状态");
     expect(container.textContent).toContain("已加载 · ssh-ed25519");
     await submit("轮换公钥",{fingerprint:"second"});
+    await press("确认轮换公钥");
     expect(credentials[0].fingerprint).toBe("second");
     await press("撤销 SSH 凭证");
+    await press("确认撤销 SSH 凭证");
     expect(container.textContent).toContain("已撤销");
-    await advanced("路线检查");
-    await press("在目标前添加跳板");
-    for (const input of container.querySelectorAll<HTMLSelectElement>("select[required]")) {
-      await act(async()=>{input.value="build";input.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
-    }
+    await press("跳板与路线");
+    await press("添加跳板");
+    await pick("跳板 1", "build");
+    await pick("目标主机", "build");
     await press("检查路线配置");
     expect(container.textContent).toContain("节点或登记地址重复");
     await press("移除");
-    await act(async()=>container.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
-    await press("实连验证");
+    await press("高级连接选项");
+    await press("复用本次会话的跳板连接（空闲 30 秒后释放）");
+    await press("测试连接");
     expect(probeSession).toMatch(/^[0-9a-f]{32}$/);
     expect(container.textContent).toContain("指纹和登录均已验证");
-    const routeID=container.querySelector<HTMLInputElement>("details input")!;
+    await press("保存与管理路线");
+    const routeID=container.querySelector<HTMLInputElement>("input[name=routeName]")!;
     await act(async()=>{
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,"value")!.set!.call(routeID,"direct");
       routeID.dispatchEvent(new dom.window.Event("input",{bubbles:true}));
     });
     await press("保存路线");
     expect(route?.id).toBe("direct");
-    const load=container.querySelector<HTMLSelectElement>("select")!;
-    await act(async()=>{load.value="direct";load.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
-    await press("实连验证");expect(usedSavedRoute).toBe(true);
-    await press("删除路线");expect(route).toBeUndefined();
-    await advanced("加密托管");
-    const hostPicker = container.querySelector("select")!;
-    await act(async () => { hostPicker.value="build"; hostPicker.dispatchEvent(new dom.window.Event("change",{bubbles:true})); });
-    const kindPicker = [...container.querySelectorAll("select")].find(el=>[...el.options].some(o=>o.value==="private_key"))!;
-    await act(async () => {kindPicker.value="private_key";kindPicker.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
+    await pick("已保存路线", "direct");
+    await press("测试连接");expect(usedSavedRoute).toBe(true);
+    await press("删除路线");await press("确认删除路线");expect(route).toBeUndefined();
+    await press("保存的登录方式");
+    await pick("选择托管主机", "build");
+    await pick("认证方式", "私钥文件");
     const saving = [...container.querySelectorAll("form")].find(f=>f.querySelector("[name=private_key]"))!;
     // jsdom 的文件输入使用 FormData 构造时的 File 对象。
     let finish!: (bytes:ArrayBuffer)=>void;
@@ -239,6 +242,49 @@ test("signed-in owner manages hosts without a file and leaving management cancel
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis,originals);
+    dom.window.close();
+  }
+});
+
+test("saving an address alone works without a secure context and keeps existing connection IDs", async () => {
+  const dom = new JSDOM("<!doctype html><main></main>", { url: "http://localhost/remote" });
+  const originals = Object.fromEntries(["window", "document", "fetch", "FormData", "IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis, k)]));
+  const hosts = [{id: "server", address: "example.org:2222"}];
+  const writes: string[] = [];
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, FormData: dom.window.FormData, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (path: string, init: RequestInit) => {
+      if (init.method === "POST") writes.push(path);
+      if (path.endsWith("/admin/hosts")) hosts.push(JSON.parse(String(init.body)));
+      return Response.json({code: 0, data: path.endsWith("/catalog") ? {hosts, workspaces: [], credentials: [], keys: []} : []});
+    },
+  });
+  const container = dom.window.document.querySelector("main")!;
+  const root = createRoot(container);
+  async function click(label: string) {
+    const button = [...container.querySelectorAll("button")].find(b => b.textContent === label && !b.closest("[hidden]"))!;
+    await act(async () => button.click());
+  }
+  try {
+    await act(async () => root.render(<RemotePanel/>));
+    await click("管理主机");
+    await click("新建连接");
+    const address = container.querySelector<HTMLInputElement>("input[name=address]")!;
+    address.value = "server:2222";
+    await click("仅保存连接");
+    expect(writes).toEqual([]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("端口单独填写");
+    address.value = "server";
+    await click("仅保存连接");
+    expect(hosts[1]).toEqual({id: "server-2", address: "server:22"});
+    await click("新建连接");
+    container.querySelector<HTMLInputElement>("input[name=address]")!.value = "2001:db8::2";
+    await click("仅保存连接");
+    expect(hosts[2]).toEqual({id: "2001-db8-2", address: "[2001:db8::2]:22"});
+    expect(writes).toEqual(Array(2).fill("/api/fkteams/remote/admin/hosts"));
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, originals);
     dom.window.close();
   }
 });

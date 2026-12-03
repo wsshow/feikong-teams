@@ -3,6 +3,8 @@ import { Button } from "@/components/ui/button";
 import { jobRequest } from "./job-request";
 import { post } from "@/api/client";
 
+import { CheckOption, Choice, Disclosure } from "./RemoteControls";
+
 interface Template {id:string;workspace:string;path:string;version:string;timeout:number}
 interface Step {job:Template;after:number[]}
 export function BatchJobs({templates,refresh}:{templates:Template[];refresh:()=>void}) {
@@ -20,23 +22,21 @@ export function BatchJobs({templates,refresh}:{templates:Template[];refresh:()=>
     finally{setBusy(false);}
   }
   if(!templates.length)return null;
-  return <details className="rounded border p-2"><summary>编排批量核验</summary>
+  return <Disclosure title="编排批量核验">
     <fieldset disabled={busy} className="mt-2 grid gap-2">
-      <label>从已有核验选择步骤 <select className="rounded border bg-background" value={selected} onChange={e=>setSelected(e.target.value)}>
-        <option value="">请选择</option>{templates.map(j=><option key={j.id} value={j.id}>{j.workspace} / {j.path} · {j.version.slice(0,8)}</option>)}
-      </select></label>
+      <Choice label="从已有核验选择步骤" value={selected} onChange={setSelected} options={["", ...templates.map(j => j.id)]}
+        labels={{"": "请选择", ...Object.fromEntries(templates.map(j => [j.id, j.workspace + " / " + j.path + " · " + j.version.slice(0,8)]))}}/>
       <Button variant="outline" disabled={!selected || steps.length>=32} onClick={()=>{
         const job=templates.find(j=>j.id===selected);if(job)setSteps([...steps,{job,after:[]}]);
       }}>添加步骤</Button>
       {steps.map(({job,after},i)=><fieldset className="rounded border p-2" key={i}><legend>步骤 {i+1} · {job.workspace} / {job.path}</legend>
-        {steps.slice(0,i).map((_,j)=><label className="mr-3 inline-flex gap-1" key={j}>
-          <input type="checkbox" checked={after.includes(j)} onChange={e=>setSteps(steps.map((s,k)=>k!==i?s:{...s,after:e.target.checked?[...after,j]:after.filter(x=>x!==j)}))}/>等待步骤 {j+1}
-        </label>)}
+        {steps.slice(0,i).map((_,j)=><CheckOption key={j} label={"等待步骤 " + (j+1)} checked={after.includes(j)}
+          onChange={checked=>setSteps(steps.map((s,k)=>k!==i?s:{...s,after:checked?[...after,j]:after.filter(x=>x!==j)}))}/>)}
       </fieldset>)}
       {steps.length>0 && <Button variant="outline" onClick={()=>setSteps(steps.slice(0,-1))}>移除最后一步</Button>}
-      <label><input type="checkbox" checked={stop} onChange={e=>setStop(e.target.checked)}/> 任一步骤失败后停止派发</label>
+      <CheckOption checked={stop} onChange={setStop} label="任一步骤失败后停止派发"/>
       <Button disabled={!steps.length} onClick={()=>void submit()}>提交批次</Button>
       {message && <p role="status">{message}</p>}
     </fieldset>
-  </details>;
+  </Disclosure>;
 }

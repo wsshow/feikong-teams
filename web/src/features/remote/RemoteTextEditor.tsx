@@ -3,6 +3,9 @@ import { jobRequest } from "./job-request";
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+
 interface Snapshot { content: string; version: string; can_edit: boolean }
 
 export function RemoteTextEditor({ workspace, path }: { workspace: string; path: string }) {
@@ -50,10 +53,10 @@ export function RemoteTextEditor({ workspace, path }: { workspace: string; path:
     {!base && <Button type="button" variant="outline" disabled={!path || busy} onClick={() => void run(false)}>打开文本</Button>}
     {base && <>
       <label className="grid gap-1 text-sm">{base.can_edit ? "编辑" : "查看"} {path}
-        <textarea className="min-h-40 rounded-md border bg-background p-2 font-mono" value={draft} readOnly={!base.can_edit || busy} onChange={e => setDraft(e.target.value)} />
+        <Textarea className="min-h-40 font-mono" value={draft} readOnly={!base.can_edit || busy} onChange={e => setDraft(e.target.value)} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <label>核验超时（秒） <input type="number" min="1" max="30" className="w-16 rounded border" value={timeout} onChange={e => { setTimeoutSeconds(Number(e.target.value)); }} /></label>
+        <label>核验超时（秒） <Input type="number" min="1" max="30" className="inline-flex w-16 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" value={timeout} onChange={e => { setTimeoutSeconds(Number(e.target.value)); }} /></label>
         <Button type="button" variant="outline" disabled={busy || timeout<1 || timeout>30} onClick={async()=>{
           if(active.current)return;
           const controller=new AbortController();active.current=controller;setBusy(true);
