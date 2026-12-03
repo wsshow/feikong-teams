@@ -39,7 +39,7 @@ func testReadIdentity(t *testing.T) (ed25519.PrivateKey, gossh.Signer) {
 	return priv, signer
 }
 
-func serveReadOnlySession(raw net.Conn, cfg *gossh.ServerConfig) {
+func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.ServerOption) {
 	defer raw.Close()
 	server, incoming, requests, err := gossh.NewServerConn(raw, cfg)
 	if err != nil {
@@ -63,7 +63,7 @@ func serveReadOnlySession(raw net.Conn, cfg *gossh.ServerConfig) {
 				continue
 			}
 			_ = req.Reply(true, nil)
-			s, err := sftp.NewServer(channel, sftp.ReadOnly())
+			s, err := sftp.NewServer(channel, options...)
 			if err == nil {
 				_ = s.Serve()
 				_ = s.Close()
@@ -128,7 +128,7 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 			if err != nil {
 				return
 			}
-			go serveReadOnlySession(conn, cfg)
+			go serveFixtureSession(conn, cfg, sftp.ReadOnly())
 		}
 	}()
 	if err := os.WriteFile(filepath.Join(root, "doc"), []byte("published"), 0600); err != nil {
@@ -149,6 +149,61 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 	if err != nil || string(data) != "published" {
 		t.Fatalf("read %q: %v", data, err)
 	}
+	t.Run("Web edits require independent grants and reject stale versions", func(t *testing.T) {
+		editHost, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer editHost.Close()
+		go func() {
+			for {
+				conn, err := editHost.Accept()
+				if err != nil {
+					return
+				}
+				go serveFixtureSession(conn, cfg)
+			}
+		}()
+		w := startProbeWeb(t)
+		w.request(t, "POST", "login", map[string]any{"username": "operator", "password": w.password, "cookie_only": true}, 200)
+		const admin = "remote/admin/"
+		w.request(t, "POST", admin+"hosts", domain.Host{ID: "target", Address: editHost.Addr().String()}, 200)
+		w.request(t, "PUT", admin+"hosts/target/profile", target.Profile, 200)
+		w.request(t, "POST", admin+"workspaces", domain.Workspace{ID: "docs", HostID: "target", Root: root}, 200)
+		grant := map[string]any{"subject": domain.Principal{Kind: "user", ID: "operator"}, "allow": true}
+		w.request(t, "PUT", admin+"workspaces/docs/grants", grant, 200)
+		const endpoint = "remote/workspaces/docs/text"
+		var initial struct {
+			Version string
+			CanEdit bool `json:"can_edit"`
+		}
+		if err := json.Unmarshal(w.request(t, "GET", endpoint+"?path=doc", nil, 200), &initial); err != nil || initial.CanEdit || initial.Version == "" {
+			t.Fatal(initial, err)
+		}
+		edit := map[string]any{"path": "doc", "expected_version": initial.Version, "content": "first draft"}
+		w.request(t, "PUT", endpoint, edit, 403)
+		w.request(t, "PUT", admin+"workspaces/docs/edit-grants", map[string]any{"user": "operator", "allow": true}, 200)
+		w.request(t, "PUT", endpoint, edit, 200)
+		edit["content"] = "second draft"
+		w.request(t, "PUT", endpoint, edit, 409)
+		edit["path"] = "../outside"
+		w.request(t, "PUT", endpoint, edit, 400)
+		edit["path"] = "link/note"
+		w.request(t, "PUT", endpoint, edit, 502)
+		edit["path"] = "doc"
+		grant["allow"] = false
+		w.request(t, "PUT", admin+"workspaces/docs/grants", grant, 200)
+		grant["allow"] = true
+		w.request(t, "PUT", admin+"workspaces/docs/grants", grant, 200)
+		w.request(t, "PUT", endpoint, edit, 403)
+		current, err := os.ReadFile(filepath.Join(root, "doc"))
+		if err != nil || string(current) != "first draft" {
+			t.Fatal("stale writer changed file", err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "doc"), []byte("published"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("browser download follows an owner-bound two-bastion route", func(t *testing.T) {
 		w := startProbeWeb(t)
 		w.request(t, "POST", "login", map[string]any{"username": "operator", "password": w.password, "cookie_only": true}, 200)

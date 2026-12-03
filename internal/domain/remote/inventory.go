@@ -23,6 +23,7 @@ type AgentCredential struct {
 
 // OwnerInventory 是同一时刻的远程资源目录快照。
 type OwnerInventory struct {
+	Editors       []EditorGrant     `json:"editors"`
 	Routes        []Route           `json:"routes"`
 	VaultProfiles []VaultProfile    `json:"vault_profiles"`
 	Credentials   []AgentCredential `json:"credentials"`
@@ -47,4 +48,10 @@ type VaultProfile struct {
 	HostKey       string `json:"host_key"`
 	Kind          string `json:"kind"`
 	Revision      string `json:"revision"`
+}
+
+// EditorGrant 表示一位 Web 用户对指定工作空间的编辑权限。
+type EditorGrant struct {
+	Workspace string `json:"workspace"`
+	User      string `json:"user"`
 }

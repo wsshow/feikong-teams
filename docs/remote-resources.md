@@ -90,3 +90,9 @@ SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中
 | 密码与私钥托管 | Web 创建、轮换、移除，私钥口令校验，错误解锁文件在拨号前拒绝，存储重启后可重新解锁 | [真实 HTTP 与 SSH 验证](../internal/adapters/tools/builtin/ssh/manual_web_test.go)、[私钥及存储重启](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
 | 跨请求跳板复用 | 管理会话隔离、并发建连合并、凭证轮换、上游失效、最后一个租约释放后的回收及服务关闭 | [租约测试](../internal/adapters/tools/builtin/ssh/probe_prefix_test.go)、[Web 实连测试](../internal/adapters/tools/builtin/ssh/manual_web_test.go) |
 | 后续阶段 | 持久远程执行、可恢复传输、同步、PTY、管理型运维、隧道与外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |
+
+## Web 文本编辑
+
+在“实例管理 → 工作空间”中先向 Web 用户授予读取权限，再授予文本编辑权限。撤销读取会同时删除编辑权限。用户在工作空间输入已有文件的相对路径并选择“打开文本”，可编辑至多 1 MiB 的 UTF-8 普通文件。每次保存都携带打开时的内容版本。版本冲突后可在页面对照最新内容，保留草稿并继续编辑。
+
+远端账号需能在目标目录创建临时文件并原子替换原文件，SFTP 服务需要支持 OpenSSH 的 POSIX rename 扩展。保存以新文件替换原文件，复制权限位；所有者、扩展属性和 ACL 依赖目标目录及服务器。平台会协调同一实例内的编辑并在发布前复核内容。其他客户端直接写入时仍有竞争窗口，断线后需重新读取核对最终版本。

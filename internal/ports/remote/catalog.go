@@ -12,6 +12,8 @@ var ErrDenied = errors.New("remote workspace access denied")
 
 // Catalog 保存主机、工作空间和显式的读取授权。
 type Catalog interface {
+	SetEditGrant(context.Context, string, string, bool) error
+	CanEdit(context.Context, string, string) (bool, error)
 	Route(context.Context, string) (remote.Route, error)
 	SaveRoute(context.Context, remote.Route, string) error
 	DeleteRoute(context.Context, string, string) error
@@ -90,4 +92,9 @@ type SharedHandshakeProbe interface {
 	Invalidate(host, credential string)
 	ReleaseSession(scope string)
 	Close()
+}
+
+// TextWriter 准备有界文本替换，发布前交由用例层重新授权。
+type TextWriter interface {
+	ReplaceText(context.Context, remote.ReadTarget, string, string, []byte, func(func() error) error) error
 }

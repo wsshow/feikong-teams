@@ -17,6 +17,7 @@ import (
 )
 
 type fileRead struct {
+	edit                               bool
 	workspace, host, credential, route string
 	prefix                             []domain.RouteNodeFacts
 	chain                              []domain.Principal
@@ -116,7 +117,7 @@ func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, na
 			data, err = nil, errors.Join(err, fmt.Errorf("persist remote read audit: %w", auditErr))
 		}
 	}()
-	if !fs.ValidPath(name) || name == "." || len(name) > 4096 || strings.ContainsAny(name, "\\:") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	if !validFileName(name) {
 		return nil, ErrInvalidPath
 	}
 	if c.reader == nil {
@@ -150,6 +151,10 @@ func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, na
 		return nil, err
 	}
 	return data, nil
+}
+
+func validFileName(name string) bool {
+	return fs.ValidPath(name) && name != "." && len(name) <= 4096 && !strings.ContainsAny(name, "\\:") && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
 func readOutcome(err error) string {

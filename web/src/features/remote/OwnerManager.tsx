@@ -15,6 +15,7 @@ interface Inventory {
   credentials: Credential[];
   vault_profiles?: VaultProfile[];
   hosts: { id: string; address: string; profile?: Profile }[];
+  editors?: {workspace: string; user: string}[];
   workspaces: { workspace: { id: string; host_id: string; root: string }; readers: Subject[] }[];
   managers: string[];
   keys: { id: string; subject: Subject; expires: number }[];
@@ -248,6 +249,10 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
             <Kind agent/><Text name="id" label="主体 ID"/>
           </Edit>{readers.map(p => <div key={JSON.stringify(p)} className="flex flex-wrap items-center justify-between gap-2">{who(p)}
             {remove("撤销读取权限",`撤销 ${who(p)} 对 ${w.id} 的读取权限？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:p,allow:false}))}</div>)}
+          {readers.filter(p => p.kind === "user").map(p => {
+            const enabled = inventory.editors?.some(g => g.workspace === w.id && g.user === p.id) ?? false;
+            return <button key={p.id} className="block min-h-11 underline" onClick={() => void mutate(`workspaces/${encodeURIComponent(w.id)}/edit-grants`,"PUT",{user:p.id,allow:!enabled})}>{enabled ? "撤销" : "授予"} {p.id} 的文本编辑权限</button>;
+          })}
           {remove("删除工作空间",`删除工作空间 ${w.id} 及其全部读取授权？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}`,"DELETE"))}</div>
         </details>)}
       </>}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { RefreshCcw } from "lucide-react";
+import { RemoteTextEditor } from "./RemoteTextEditor";
 import { OwnerManager } from "./OwnerManager";
 import { GrantManager } from "./GrantManager";
 import { get } from "@/api/client";
@@ -58,6 +59,7 @@ function WorkspaceDownload({ workspace }: { workspace: Workspace }) {
       <Button type="submit" disabled={busy || !name} className="min-h-11">{busy ? "正在读取…" : "下载"}</Button>
     </div>
     {error && <p role="alert" className="text-sm">{error}</p>}
+    <RemoteTextEditor key={name} workspace={workspace.id} path={name} />
   </form>;
 }
 

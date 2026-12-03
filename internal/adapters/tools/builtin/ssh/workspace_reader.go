@@ -58,7 +58,7 @@ func (WorkspaceReader) InspectSigner(ctx context.Context, fp string) (domain.Sig
 // ReadFile 从远端工作空间中读取至多 1 MiB 的普通文件。
 func (WorkspaceReader) ReadFile(ctx context.Context, t domain.ReadTarget, name string) ([]byte, error) {
 	if len(t.Prefix) > 0 {
-		return readRoutedWorkspace(ctx, t, name)
+		return withWorkspaceSFTP(ctx, t, func(files *sftp.Client) ([]byte, error) { return readWorkspaceFile(files, t.Workspace.Root, name) })
 	}
 	conn, closeAgent, err := openReadAgent(ctx)
 	if err != nil {
@@ -108,7 +108,7 @@ func (WorkspaceReader) ReadFile(ctx context.Context, t domain.ReadTarget, name s
 }
 
 // 已发布的工作空间使用逐跳登记的只读签名身份，连接随本次读取释放。
-func readRoutedWorkspace(ctx context.Context, t domain.ReadTarget, name string) ([]byte, error) {
+func withWorkspaceSFTP(ctx context.Context, t domain.ReadTarget, action func(*sftp.Client) ([]byte, error)) ([]byte, error) {
 	nodes := append(slices.Clone(t.Prefix), domain.RouteNodeFacts{ID: t.Workspace.HostID, Address: t.Address, Username: t.Profile.Username, HostKey: t.Profile.HostKey, Identity: t.Profile.Identity})
 	var upstream probeLink
 	var root *probeRoot
@@ -136,7 +136,7 @@ func readRoutedWorkspace(ctx context.Context, t domain.ReadTarget, name string) 
 		return nil, err
 	}
 	defer files.Close()
-	return readWorkspaceFile(files, t.Workspace.Root, name)
+	return action(files)
 }
 
 func readWorkspaceFile(files *sftp.Client, root, name string) ([]byte, error) {

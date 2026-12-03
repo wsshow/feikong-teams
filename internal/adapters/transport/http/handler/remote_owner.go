@@ -142,6 +142,15 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		return rt.RemoteCatalog.SetReadGrant(ctx, id, req.Subject, *req.Allow)
 	}))
+	routes.PUT("/workspaces/:id/edit-grants", ownerMutation(func(ctx context.Context, id string, req struct {
+		User  string `json:"user"`
+		Allow *bool  `json:"allow"`
+	}) error {
+		if req.Allow == nil {
+			return appremote.ErrInvalidGrant
+		}
+		return rt.RemoteCatalog.SetEditGrant(ctx, id, req.User, *req.Allow)
+	}))
 	routes.DELETE("/hosts/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.DeleteHost(ctx, id) }))
 	routes.DELETE("/workspaces/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.DeleteWorkspace(ctx, id) }))
 	routes.POST("/managers", ownerMutation(func(ctx context.Context, _ string, p struct {

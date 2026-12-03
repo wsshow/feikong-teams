@@ -6,6 +6,7 @@ import (
 	"errors"
 	domain "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
+	"fkteams/internal/runtime/resources"
 	"net"
 	"path"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 // Catalog 由应用实例持有，管理操作仅交给本地管理员入口。
 type Catalog struct {
+	edits              resources.KeyedLocks
 	store              port.Catalog
 	reader             port.FileReader
 	mu                 sync.Mutex
