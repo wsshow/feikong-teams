@@ -67,7 +67,7 @@ type createTextResult struct {
 }
 
 // GetTools 为单个智能体定义声明工具，每次调用都从回合上下文获取真实主体。
-func GetTools(agent, localRoot string, downloads *Downloads) ([]rt.Tool, error) {
+func GetTools(agent, localRoot string, downloads *Transfers) ([]rt.Tool, error) {
 	list := func(ctx context.Context, _ *listInput) (*listResult, error) {
 		items, err := appremote.AgentWorkspaces(ctx, agent)
 		if err != nil {

@@ -189,7 +189,7 @@ func (c *Catalog) writeText(ctx context.Context, chain []domain.Principal, id, n
 		return publish()
 	}
 	if create {
-		err = lease.files.CreateText(ctx, target, name, []byte(content), authorize)
+		err = lease.files.CreateFile(ctx, target, name, []byte(content), authorize)
 	} else {
 		err = writer.ReplaceText(ctx, target, name, version, []byte(content), authorize)
 	}

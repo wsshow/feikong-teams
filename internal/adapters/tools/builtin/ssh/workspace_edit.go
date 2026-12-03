@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -71,8 +72,8 @@ func replaceWorkspaceText(files *sftp.Client, root, name, version string, data [
 	return authorize(func() error { return files.PosixRename(tmp, dest) })
 }
 
-// CreateText 先写同目录临时文件，再用硬链接一次性发布；同名目标始终保留。
-func (s *browserFiles) CreateText(ctx context.Context, t domain.ReadTarget, name string, data []byte, authorize func(func() error) error) (err error) {
+// CreateFile 先写同目录临时文件，再用硬链接一次性发布；同名目标始终保留。
+func (s *browserFiles) CreateFile(ctx context.Context, t domain.ReadTarget, name string, data []byte, authorize func(func() error) error) (err error) {
 	stop := s.interruptOn(ctx)
 	defer stop()
 	if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") {
@@ -117,4 +118,36 @@ func (s *browserFiles) CreateText(ctx context.Context, t domain.ReadTarget, name
 		return err
 	}
 	return authorize(func() error { return s.files.Link(tmp, dest) })
+}
+
+// UploadTarget 返回服务器认证后的身份，上传续传时逐项核对。
+func (s *browserFiles) UploadTarget(t domain.ReadTarget, name string) domain.UploadTarget {
+	return domain.UploadTarget{Workspace: t.Workspace, Path: name, Address: t.Address, Fingerprint: s.link.verifiedHostKey, User: s.link.client.User()}
+}
+
+var uploadPartID = regexp.MustCompile(`^[A-Z2-7]{26,64}$`)
+
+// RemoveUploadPart 仅清理上传专用的随机分块名，逐层拒绝链接。
+func (s *browserFiles) RemoveUploadPart(ctx context.Context, t domain.ReadTarget, name, id string, index int) error {
+	if !uploadPartID.MatchString(id) || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") || index < 0 || index >= domain.MaxUploadParts {
+		return errors.New("invalid upload part")
+	}
+	stop := s.interruptOn(ctx)
+	defer stop()
+	parent := path.Join(t.Workspace.Root, path.Dir(name))
+	if err := checkWorkspaceRoot(s.files, parent); err != nil {
+		return err
+	}
+	part := path.Join(t.Workspace.Root, domain.UploadPartPath(name, id, index))
+	info, err := s.files.Lstat(part)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("invalid upload part type")
+	}
+	return s.files.Remove(part)
 }

@@ -327,7 +327,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	downloads := remotefiles.NewDownloads(docs, filepath.Join(downloadRoot, "downloads"))
+	downloads := remotefiles.NewTransfers(docs, filepath.Join(downloadRoot, "downloads"))
 	tools, err := remotefiles.GetTools(domainsession.AssistantAgent, localRoot, downloads)
 	if err != nil {
 		t.Fatal(err)
@@ -385,7 +385,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		return runTool(browser, domainsession.AssistantAgent, name, args)
 	}
 	// 独立管理器从同一数据库和暂存目录恢复传输。
-	remoteTools, err := remotefiles.GetTools("remote", localRoot, remotefiles.NewDownloads(docs, filepath.Join(downloadRoot, "downloads")))
+	remoteTools, err := remotefiles.GetTools("remote", localRoot, remotefiles.NewTransfers(docs, filepath.Join(downloadRoot, "downloads")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,6 +654,19 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		<-prompts
 		if got, err := os.ReadFile(filepath.Join(root, "uploaded.txt")); err != nil || string(got) != "changed" {
 			t.Fatal("upload content mismatch")
+		}
+		binary := []byte{0, 255, 31, 128}
+		if err := os.WriteFile(filepath.Join(localRoot, "archive.bin"), binary, 0600); err != nil {
+			t.Fatal(err)
+		}
+		transfer["local_path"] = "archive.bin"
+		transfer["remote_path"] = "archive.bin"
+		if got := call("remote_upload", transfer); !strings.Contains(got, `"completed":true`) {
+			t.Fatal(got)
+		}
+		<-prompts
+		if got, err := os.ReadFile(filepath.Join(root, "archive.bin")); err != nil || !bytes.Equal(binary, got) {
+			t.Fatal("binary upload mismatch")
 		}
 		transfer["local_path"] = "../outside"
 		if got := call("remote_upload", transfer); !strings.Contains(got, "error_message") {

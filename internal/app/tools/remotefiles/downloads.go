@@ -26,19 +26,20 @@ import (
 
 const blockSize = 1 << 20
 
-// Downloads 在实例内协调分块下载，把进度和私有数据块分别保存。
-type Downloads struct {
+// Transfers 协调已授权的分块传输，持久保存检查点并串行处理同一任务。
+type Transfers struct {
 	docs  storage.Documents
 	dir   string
 	locks resources.KeyedLocks
 }
 
-// NewDownloads 绑定实例自己的记录存储和私有暂存目录。
-func NewDownloads(docs storage.Documents, dir string) *Downloads {
-	return &Downloads{docs: docs, dir: dir}
+// NewTransfers 绑定实例自己的记录存储和私有暂存目录。
+func NewTransfers(docs storage.Documents, dir string) *Transfers {
+	return &Transfers{docs: docs, dir: dir}
 }
 
 type downloadProgress struct {
+	Direction string `json:"direction,omitempty"`
 	ID        string `json:"transfer_id"`
 	Workspace string `json:"workspace_id"`
 	Remote    string `json:"remote_path"`
@@ -71,17 +72,17 @@ type downloadID struct {
 
 var transferIDPattern = regexp.MustCompile(`^[A-Z2-7]{26,64}$`)
 
-func (s *Downloads) folder(user string) string {
+func (s *Transfers) folder(user string) string {
 	return filepath.Join(s.dir, fmt.Sprintf("%x", sha256.Sum256([]byte(user))))
 }
-func (s *Downloads) save(folder string, r *downloadRecord) error {
+func (s *Transfers) save(folder string, r *downloadRecord) error {
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
 	return s.docs.Write(filepath.Join(folder, r.ID+".json"), data)
 }
-func (s *Downloads) load(folder, id string) (*downloadRecord, error) {
+func (s *Transfers) load(folder, id string) (*downloadRecord, error) {
 	data, err := s.docs.Read(filepath.Join(folder, id+".json"))
 	if err != nil {
 		return nil, err
@@ -118,7 +119,7 @@ func downloadParent(dir, name string) (*os.Root, string, error) {
 	return handle, filepath.Base(local), err
 }
 
-func (s *Downloads) start(ctx context.Context, agent, local string, req *transferInput) *downloadResult {
+func (s *Transfers) start(ctx context.Context, agent, local string, req *transferInput) *downloadResult {
 	c, chain, err := appremote.DirectAccess(ctx, agent)
 	if err != nil || req == nil || s == nil || s.docs == nil {
 		return dlError("当前会话没有可用的下载存储或连接")
@@ -178,7 +179,10 @@ func (s *Downloads) start(ctx context.Context, agent, local string, req *transfe
 	return progress(r)
 }
 
-func (s *Downloads) control(ctx context.Context, agent, local, action string, req *downloadID, maxBlocks int) *downloadResult {
+func (s *Transfers) control(ctx context.Context, agent, local, action string, req *downloadID, maxBlocks int) *downloadResult {
+	if req != nil && strings.HasPrefix(req.ID, "up-") {
+		return s.controlUpload(ctx, agent, local, action, req, maxBlocks)
+	}
 	c, chain, err := appremote.DirectAccess(ctx, agent)
 	if err != nil || req == nil || !transferIDPattern.MatchString(req.ID) || s == nil || s.docs == nil {
 		return dlError("下载记录不可用")
@@ -213,7 +217,7 @@ func (s *Downloads) control(ctx context.Context, agent, local, action string, re
 	}
 }
 
-func (s *Downloads) step(ctx context.Context, c *appremote.Catalog, agent, folder, action string, r *downloadRecord, first bool) (*downloadResult, bool) {
+func (s *Transfers) step(ctx context.Context, c *appremote.Catalog, agent, folder, action string, r *downloadRecord, first bool) (*downloadResult, bool) {
 	stage := filepath.Join(folder, r.ID)
 	if action == "remote_transfer_status" {
 		return progress(r), false
@@ -312,7 +316,7 @@ func (s *Downloads) step(ctx context.Context, c *appremote.Catalog, agent, folde
 	return progress(r), true
 }
 
-func (s *Downloads) privateRoot() (*os.Root, error) {
+func (s *Transfers) privateRoot() (*os.Root, error) {
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		return nil, err
 	}
@@ -323,7 +327,7 @@ func (s *Downloads) privateRoot() (*os.Root, error) {
 	return os.OpenRoot(s.dir)
 }
 
-func (s *Downloads) stageRoot(folder, id string) (*os.Root, error) {
+func (s *Transfers) stageRoot(folder, id string) (*os.Root, error) {
 	root, err := s.privateRoot()
 	if err != nil {
 		return nil, err
@@ -354,7 +358,7 @@ func writeDownloadPart(stage *os.Root, idx int, data []byte) error {
 	return stage.Rename(tmp, name)
 }
 
-func (s *Downloads) cleanup(folder string, r *downloadRecord, stage string) error {
+func (s *Transfers) cleanup(folder string, r *downloadRecord, stage string) error {
 	if r.PublishTemp != "" {
 		parent, _, err := downloadParent(r.LocalRoot, r.Local)
 		if err != nil {
@@ -384,7 +388,7 @@ func (s *Downloads) cleanup(folder string, r *downloadRecord, stage string) erro
 	return nil
 }
 
-func (s *Downloads) publish(ctx context.Context, c *appremote.Catalog, agent, folder, stage string, r *downloadRecord) error {
+func (s *Transfers) publish(ctx context.Context, c *appremote.Catalog, agent, folder, stage string, r *downloadRecord) error {
 	parent, name, err := downloadParent(r.LocalRoot, r.Local)
 	if err != nil {
 		return err
@@ -459,7 +463,7 @@ func (s *Downloads) publish(ctx context.Context, c *appremote.Catalog, agent, fo
 	}
 	return s.complete(folder, stage, r)
 }
-func (s *Downloads) complete(folder, stage string, r *downloadRecord) error {
+func (s *Transfers) complete(folder, stage string, r *downloadRecord) error {
 	r.State = "completed"
 	if err := s.save(folder, r); err != nil {
 		return err
@@ -467,20 +471,23 @@ func (s *Downloads) complete(folder, stage string, r *downloadRecord) error {
 	return s.cleanup(folder, r, stage)
 }
 
-func (s *Downloads) tools(agent, root string) []rt.ToolDefinition {
+func (s *Transfers) tools(agent, root string) []rt.ToolDefinition {
 	defs := []rt.ToolDefinition{{Name: "remote_download_start", Description: "确认后登记可恢复的下载（至多 256 MiB）。用返回的 transfer_id 继续下载。", Handler: func(ctx context.Context, req *transferInput) (*downloadResult, error) {
 		return s.start(ctx, agent, root, req), nil
 	}}}
-	defs = append(defs, rt.ToolDefinition{Name: "remote_transfer_resume", Description: "从持久检查点继续下载及核验，可指定本次最多处理多少块。", Handler: func(ctx context.Context, req *resumeInput) (*downloadResult, error) {
+	defs = append(defs, rt.ToolDefinition{Name: "remote_upload_start", Description: "确认后分块上传本地普通文件（至多 16 MiB），用传输标识查询、暂停、恢复或取消。", Handler: func(ctx context.Context, req *transferInput) (*downloadResult, error) {
+		return s.startUpload(ctx, agent, root, req), nil
+	}})
+	defs = append(defs, rt.ToolDefinition{Name: "remote_transfer_resume", Description: "从持久检查点继续传输及核验，可指定本次最多处理多少块。", Handler: func(ctx context.Context, req *resumeInput) (*downloadResult, error) {
 		if req == nil {
 			return dlError("需要下载标识和工作空间"), nil
 		}
 		return s.control(ctx, agent, root, "remote_transfer_resume", &req.downloadID, req.MaxBlocks), nil
 	}})
 	for _, spec := range []struct{ name, description string }{
-		{"remote_transfer_status", "查询自己的下载状态、已接收及已核验的字节数。"},
-		{"remote_transfer_pause", "在分块边界暂停下载，保留进度。"},
-		{"remote_transfer_cancel", "确认后取消下载并释放暂存文件。"},
+		{"remote_transfer_status", "查询自己的上传或下载状态与字节数。"},
+		{"remote_transfer_pause", "在分块边界暂停传输，保留进度。"},
+		{"remote_transfer_cancel", "确认后取消传输并释放暂存文件。"},
 	} {
 		defs = append(defs, rt.ToolDefinition{Name: spec.name, Description: spec.description, Handler: func(ctx context.Context, req *downloadID) (*downloadResult, error) {
 			return s.control(ctx, agent, root, spec.name, req, 0), nil

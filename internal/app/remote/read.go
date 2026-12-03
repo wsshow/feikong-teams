@@ -339,7 +339,8 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	}
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, browser)
-	if err == nil && (action == event.ActionRemoteStat || action == event.ActionRemoteOutputRead || action == event.ActionRemoteExec || action == event.ActionRemoteServiceControl || action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
+	isUpload := action == event.ActionRemoteUploadPrepare || action == event.ActionRemoteUploadPart || action == event.ActionRemoteUploadPublish || action == event.ActionRemoteUploadCleanup
+	if err == nil && (isUpload || action == event.ActionRemoteStat || action == event.ActionRemoteOutputRead || action == event.ActionRemoteExec || action == event.ActionRemoteServiceControl || action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
 		err = ErrConnectFirst
 	}
 	if err != nil {
@@ -358,7 +359,7 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	if lease != nil {
 		source = lease.files
 	}
-	active = &fileRead{browser: lease, route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
+	active = &fileRead{edit: isUpload, browser: lease, route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
 	c.active[active] = struct{}{}
 	c.mu.Unlock()
 	if len(target.Prefix) > 0 && !confirm(ctx, target.RouteID) {

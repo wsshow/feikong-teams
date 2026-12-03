@@ -21,7 +21,7 @@ func (s *checkpointStore) Read(_ string) ([]byte, error)     { return s.data, ni
 
 func TestRecoverPublishedDownload(t *testing.T) {
 	docs := &checkpointStore{}
-	s := NewDownloads(docs, t.TempDir())
+	s := NewTransfers(docs, t.TempDir())
 	folder := s.folder("owner")
 	local := t.TempDir()
 	r := &downloadRecord{downloadProgress: downloadProgress{ID: rand.Text(), Workspace: "w", Local: "result", State: "publishing"}, LocalRoot: local, PublishTemp: ".fkteams-" + rand.Text()}
@@ -40,7 +40,7 @@ func TestRecoverPublishedDownload(t *testing.T) {
 	if err := s.save(folder, r); err != nil {
 		t.Fatal(err)
 	}
-	restarted := NewDownloads(docs, s.dir)
+	restarted := NewTransfers(docs, s.dir)
 	pending, err := restarted.load(folder, r.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestRecoverPublishedDownload(t *testing.T) {
 }
 
 func TestDownloadRejectsLinkedStaging(t *testing.T) {
-	s := NewDownloads(nil, t.TempDir())
+	s := NewTransfers(nil, t.TempDir())
 	folder := s.folder("owner")
 	outside := t.TempDir()
 	if err := os.Symlink(outside, folder); err != nil {
