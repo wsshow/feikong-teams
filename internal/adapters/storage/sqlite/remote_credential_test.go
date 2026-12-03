@@ -3,6 +3,7 @@ package sqlite
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"path/filepath"
@@ -127,7 +128,7 @@ func TestUpgradeV6KeepsExistingDirectProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.db.Exec(`ALTER TABLE remote_read_profiles DROP COLUMN credential_id;
- DROP TABLE remote_agent_credentials; PRAGMA user_version=6;
+ DROP TABLE remote_probe_vault; DROP TABLE remote_agent_credentials; PRAGMA user_version=6;
  INSERT INTO remote_hosts VALUES ('legacy','localhost:22');
  INSERT INTO remote_workspaces VALUES ('docs','legacy','/docs');
  INSERT INTO remote_read_grants VALUES('docs','user','operator');
@@ -247,5 +248,73 @@ func TestRotationDiscardsStaleSignerStatus(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+}
+
+type blockedProbe struct{ entered chan struct{} }
+
+func (*blockedProbe) ValidateLogin(port.ProbeLogin) bool { return true }
+func (p *blockedProbe) Check(ctx context.Context, _ []domain.RouteNodeFacts, _ int, _ map[string]port.ProbeLogin) domain.ProbeResult {
+	close(p.entered)
+	<-ctx.Done()
+	return domain.ProbeResult{}
+}
+
+func TestVaultRotationCancelsProbeAndDetectsTampering(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := appremote.NewCatalog(db, nil)
+	checker := &blockedProbe{entered: make(chan struct{})}
+	probe := appremote.NewManualProbe(c, checker, db)
+	key := make([]byte, 32)
+	rand.Read(key)
+	profile := domain.VaultProfile{HostID: "node", Username: "reader", HostKey: "SHA256:" + base64.RawStdEncoding.EncodeToString(key), Kind: "password"}
+	if err := c.CreateHost(ctx, domain.Host{ID: "node", Address: "localhost:22"}); err != nil {
+		t.Fatal(err)
+	}
+	login := port.ProbeLogin{Kind: "password", Secret: []byte(rand.Text())}
+	if err := probe.SaveLogin(ctx, profile, login, key); err != nil {
+		t.Fatal(err)
+	}
+	cancelCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	outcome := make(chan error, 1)
+	go func() { _, err := probe.Verify(cancelCtx, nil, []string{"node"}, 0, key); outcome <- err }()
+	select {
+	case <-checker.entered:
+	case <-cancelCtx.Done():
+		t.Fatal("probe did not start")
+	}
+	if _, err := probe.Verify(ctx, nil, []string{"node"}, 0, key); !errors.Is(err, appremote.ErrReadCapacity) {
+		t.Fatal("concurrent batch not refused")
+	}
+	if err := probe.SaveLogin(ctx, profile, login, key); err == nil {
+		t.Fatal("blind overwrite succeeded")
+	}
+	snapshot, err := c.OwnerInventory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.Revision = snapshot.VaultProfiles[0].Revision
+	wrongKey := make([]byte, 32)
+	rand.Read(wrongKey)
+	if probe.SaveLogin(ctx, profile, login, wrongKey) == nil {
+		t.Fatal("rotated with a different vault key")
+	}
+	if err := probe.SaveLogin(ctx, profile, login, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-outcome; !errors.Is(err, port.ErrDenied) {
+		t.Fatal("rotation did not invalidate the batch")
+	}
+	if _, err := db.db.Exec("UPDATE remote_probe_vault SET username='changed'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := probe.Verify(ctx, nil, []string{"node"}, 0, key); !errors.Is(err, appremote.ErrVaultKey) {
+		t.Fatal("metadata substitution succeeded")
 	}
 }

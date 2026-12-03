@@ -38,6 +38,12 @@ LEFT JOIN remote_read_profiles p ON p.host_id=h.id ORDER BY h.id`, func(rows *sq
 	if err != nil {
 		return inventory, err
 	}
+	inventory.VaultProfiles, err = inventoryRows(ctx, tx, "SELECT host_id,username,host_key,kind,host_algorithm,revision FROM remote_probe_vault ORDER BY host_id", func(r *sql.Rows, p *remote.VaultProfile) error {
+		return r.Scan(&p.HostID, &p.Username, &p.HostKey, &p.Kind, &p.HostAlgorithm, &p.Revision)
+	})
+	if err != nil {
+		return inventory, err
+	}
 	inventory.Managers, err = inventoryRows(ctx, tx, "SELECT username FROM remote_grant_managers ORDER BY username", func(rows *sql.Rows, id *string) error { return rows.Scan(id) })
 	if err != nil {
 		return inventory, err
@@ -71,11 +77,11 @@ func (d *Database) RouteNodeFacts(ctx context.Context, ids []string) ([]remote.R
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT node.value,COALESCE(h.address,''),COALESCE(p.host_key,''),
- COALESCE(c.fingerprint,p.identity,''),COALESCE(c.revoked,0),COALESCE(p.username,''),COALESCE(p.credential_id,'')
+	rows, err := d.db.QueryContext(ctx, `SELECT node.value,COALESCE(h.address,''),COALESCE(v.host_key,p.host_key,''),
+ COALESCE(c.fingerprint,p.identity,''),CASE WHEN v.host_id IS NULL THEN COALESCE(c.revoked,0) ELSE 0 END,COALESCE(v.username,p.username,''),COALESCE(p.credential_id,''),COALESCE(v.revision,''),COALESCE(v.kind,''),COALESCE(v.host_algorithm,'')
  FROM json_each(?) node LEFT JOIN remote_hosts h ON h.id=node.value
  LEFT JOIN remote_read_profiles p ON p.host_id=h.id
- LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id ORDER BY node.key`, string(payload))
+ LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id LEFT JOIN remote_probe_vault v ON v.host_id=h.id ORDER BY node.key`, string(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +89,7 @@ func (d *Database) RouteNodeFacts(ctx context.Context, ids []string) ([]remote.R
 	out := make([]remote.RouteNodeFacts, 0, len(ids))
 	for rows.Next() {
 		var n remote.RouteNodeFacts
-		if err := rows.Scan(&n.ID, &n.Address, &n.HostKey, &n.Identity, &n.Revoked, &n.Username, &n.CredentialID); err != nil {
+		if err := rows.Scan(&n.ID, &n.Address, &n.HostKey, &n.Identity, &n.Revoked, &n.Username, &n.CredentialID, &n.VaultRevision, &n.VaultKind, &n.HostAlgorithm); err != nil {
 			return nil, err
 		}
 		out = append(out, n)

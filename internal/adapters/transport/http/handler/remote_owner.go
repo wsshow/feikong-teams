@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"fkteams/internal/adapters/transport/http/origin"
 	"net/http"
 	"strconv"
 	"time"
@@ -186,6 +187,7 @@ func (rt *Runtime) probeRoute(c *gin.Context) {
 		Prefix  []string `json:"prefix"`
 		Targets []string `json:"targets"`
 		Limit   *int     `json:"max_jumps"`
+		Key     []byte   `json:"vault_key"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil || input.Limit == nil {
 		Fail(c, 400, "请输入跳板及目标")
@@ -193,6 +195,11 @@ func (rt *Runtime) probeRoute(c *gin.Context) {
 	}
 	if rt.ManualProbe == nil {
 		Fail(c, 503, "实连验证服务不可用")
+		return
+	}
+	defer clear(input.Key)
+	if len(input.Key) > 0 && !origin.AllowsCredentialInput(c.Request) {
+		Fail(c, 400, "托管凭证需要 HTTPS 或本机回环访问")
 		return
 	}
 	release, ok := rt.beginTask()
@@ -203,10 +210,12 @@ func (rt *Runtime) probeRoute(c *gin.Context) {
 	defer release()
 	ctx, cancel := rt.newTaskContext(c.Request.Context())
 	defer cancel()
-	result, err := rt.ManualProbe.Verify(ctx, input.Prefix, input.Targets, *input.Limit)
+	result, err := rt.ManualProbe.Verify(ctx, input.Prefix, input.Targets, *input.Limit, input.Key)
 	switch {
 	case errors.Is(err, appremote.ErrRouteInput):
 		Fail(c, 400, "请检查重复节点、跳数、主机指纹和登录身份")
+	case errors.Is(err, appremote.ErrVaultKey):
+		Fail(c, 422, "请选择与托管凭证匹配的解锁文件")
 	case errors.Is(err, appremote.ErrReadCapacity):
 		Fail(c, 409, "已有实连验证正在进行")
 	case errors.Is(err, port.ErrDenied):
@@ -216,4 +225,46 @@ func (rt *Runtime) probeRoute(c *gin.Context) {
 	default:
 		OK(c, result)
 	}
+}
+
+// RegisterRemoteVaultRoutes 接入管理员的托管凭证写入与撤销操作。
+func (rt *Runtime) RegisterRemoteVaultRoutes(routes *gin.RouterGroup) {
+	routes.Use(rt.RequireRemoteOwner)
+	routes.Use(func(c *gin.Context) {
+		if rt.ManualProbe == nil {
+			Fail(c, 503, "实连服务不可用")
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
+	routes.PUT("/:id", func(c *gin.Context) {
+		if !origin.AllowsCredentialInput(c.Request) {
+			Fail(c, 400, "托管凭证需要 HTTPS 或本机回环访问")
+			return
+		}
+		var input struct {
+			remote.VaultProfile
+			Key        []byte `json:"vault_key"`
+			Secret     []byte `json:"secret"`
+			Passphrase []byte `json:"passphrase"`
+		}
+		defer func() { clear(input.Key); clear(input.Secret); clear(input.Passphrase) }()
+		if err := c.ShouldBindJSON(&input); err != nil {
+			Fail(c, 400, "凭证输入无效")
+			return
+		}
+		input.HostID = c.Param("id")
+		err := rt.ManualProbe.SaveLogin(c.Request.Context(), input.VaultProfile, port.ProbeLogin{Kind: input.Kind, Secret: input.Secret, Passphrase: input.Passphrase}, input.Key)
+		if err != nil {
+			Fail(c, 409, "保存失败，请核对解锁文件、主机指纹、凭证内容及当前版本")
+			return
+		}
+		OK(c, nil)
+	})
+	routes.POST("/:id/remove", ownerMutation(func(ctx context.Context, id string, input struct {
+		Revision string `json:"revision"`
+	}) error {
+		return rt.ManualProbe.RemoveLogin(ctx, id, input.Revision)
+	}))
 }

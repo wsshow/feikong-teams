@@ -158,3 +158,19 @@ func defaultPort(scheme string) string {
 	}
 	return "80"
 }
+
+// AllowsCredentialInput 仅允许 TLS、可信 HTTPS 代理或本机回环端点接收解锁材料。
+func AllowsCredentialInput(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if scheme, ok := trustedForwardedScheme(r, config.Get().Server.TrustedProxies); ok {
+		return scheme == "https"
+	}
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || !net.ParseIP(peer).IsLoopback() {
+		return false
+	}
+	origin, ok := parseOrigin("http://" + r.Host)
+	return ok && (origin.host == "localhost" || net.ParseIP(origin.host).IsLoopback())
+}

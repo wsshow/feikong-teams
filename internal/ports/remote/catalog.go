@@ -63,5 +63,19 @@ func AdminAuditActor(ctx context.Context) remote.Principal {
 
 // HandshakeProbe 仅验证已登记路线的身份认证，连接在请求结束时释放。
 type HandshakeProbe interface {
-	Check(context.Context, []remote.RouteNodeFacts, int) remote.ProbeResult
+	ValidateLogin(ProbeLogin) bool
+	Check(context.Context, []remote.RouteNodeFacts, int, map[string]ProbeLogin) remote.ProbeResult
+}
+
+// ProbeLogin 持有单次操作中短暂使用的认证材料。
+type ProbeLogin struct {
+	Kind               string
+	Secret, Passphrase []byte
+}
+
+// ProbeVault 保存管理员手动实连使用的密文。
+type ProbeVault interface {
+	SaveSealedLogin(context.Context, remote.VaultProfile, []byte, [32]byte, string) error
+	SealedLogin(context.Context, string, string) ([]byte, error)
+	DeleteSealedLogin(context.Context, string, string) error
 }

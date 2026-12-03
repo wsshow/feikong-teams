@@ -49,7 +49,7 @@ func (c *Catalog) ReviewRoute(ctx context.Context, ids []string, maxJumps int) (
 			}
 			if n.Revoked {
 				step.Issues = append(step.Issues, "revoked_credential")
-			} else if !validFingerprint(n.Identity) {
+			} else if n.VaultRevision == "" && !validFingerprint(n.Identity) {
 				step.Issues = append(step.Issues, "missing_identity")
 			}
 		}

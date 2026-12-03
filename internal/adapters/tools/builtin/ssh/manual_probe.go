@@ -3,7 +3,9 @@ package ssh
 import (
 	"context"
 	"errors"
+	port "fkteams/internal/ports/remote"
 	"net"
+	"sync/atomic"
 	"time"
 
 	domain "fkteams/internal/domain/remote"
@@ -14,27 +16,26 @@ import (
 // ManualProbe 为一次管理员请求建立并验证 SSH 路线，所有连接都在返回前释放。
 type ManualProbe struct{}
 
-func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, prefix int) domain.ProbeResult {
+// Check 验证已登记的节点并返回各节点的最终状态。
+func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, prefix int, logins map[string]port.ProbeLogin) domain.ProbeResult {
 	steps := make([]domain.ProbeStep, len(nodes))
 	for i, n := range nodes {
 		steps[i] = domain.ProbeStep{ID: n.ID, Status: "skipped"}
 	}
 	result := domain.ProbeResult{Prefix: steps[:prefix], Targets: steps[prefix:]}
-	sock, closeAgent, err := openReadAgent(ctx)
-	if err != nil {
-		steps[0].Status = "identity_unavailable"
-		return result
-	}
-	defer closeAgent()
-	signers, err := agent.NewClient(sock).Signers()
-	if err != nil {
-		steps[0].Status = "identity_unavailable"
-		return result
-	}
 	identities := map[string]gossh.Signer{}
-	for _, s := range signers {
-		identities[gossh.FingerprintSHA256(s.PublicKey())] = s
+	if len(logins) < len(nodes) {
+		sock, closeAgent, err := openReadAgent(ctx)
+		if err == nil {
+			defer closeAgent()
+			signers, _ := agent.NewClient(sock).Signers()
+
+			for _, s := range signers {
+				identities[gossh.FingerprintSHA256(s.PublicKey())] = s
+			}
+		}
 	}
+	var err error
 	clients := make([]*gossh.Client, len(nodes))
 	// 先关闭根套接字，防止下游关闭阻塞；直连的两个目标各自拥有根。
 	var roots []net.Conn
@@ -51,8 +52,13 @@ func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, pre
 	batch, abort := context.WithCancel(ctx)
 	defer abort()
 	for i, n := range nodes {
-		s := identities[n.Identity]
-		if s == nil {
+		var auth gossh.AuthMethod
+		if login, ok := logins[n.ID]; ok {
+			auth = managedAuth(login)
+		} else if s := identities[n.Identity]; s != nil {
+			auth = gossh.PublicKeys(s)
+		}
+		if auth == nil {
 			steps[i].Status = "identity_unavailable"
 			if i < prefix {
 				break
@@ -78,9 +84,10 @@ func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, pre
 				defer closeRoot()
 			}
 			status = "authentication_failed"
-			cfg := gossh.ClientConfig{User: n.Username, Auth: []gossh.AuthMethod{gossh.PublicKeys(s)}, HostKeyCallback: func(_ string, _ net.Addr, k gossh.PublicKey) error {
+			var changed atomic.Bool
+			cfg := gossh.ClientConfig{User: n.Username, HostKeyAlgorithms: probeHostAlgorithms(n.HostAlgorithm), Auth: []gossh.AuthMethod{auth}, HostKeyCallback: func(_ string, _ net.Addr, k gossh.PublicKey) error {
 				if gossh.FingerprintSHA256(k) != n.HostKey {
-					status = "host_key_changed"
+					changed.Store(true)
 					return errors.New("host key mismatch")
 				}
 				return nil
@@ -91,6 +98,9 @@ func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, pre
 				status = "verified"
 			} else {
 				_ = raw.Close()
+				if changed.Load() {
+					status = "host_key_changed"
+				}
 			}
 		}
 		timedOut := hop.Err() != nil
@@ -125,4 +135,47 @@ func (ManualProbe) Check(ctx context.Context, nodes []domain.RouteNodeFacts, pre
 		}
 	}
 	return result
+}
+
+// ValidateLogin 在加密保存前验证认证材料的类型及私钥口令。
+func (ManualProbe) ValidateLogin(login port.ProbeLogin) bool { return managedAuth(login) != nil }
+func managedAuth(login port.ProbeLogin) gossh.AuthMethod {
+	switch login.Kind {
+	case "password":
+		if len(login.Secret) > 0 && len(login.Passphrase) == 0 {
+			return gossh.PasswordCallback(func() (string, error) { return string(login.Secret), nil })
+		}
+	case "private_key":
+		var signer gossh.Signer
+		var err error
+		if len(login.Passphrase) > 0 {
+			signer, err = gossh.ParsePrivateKeyWithPassphrase(login.Secret, login.Passphrase)
+		} else {
+			signer, err = gossh.ParsePrivateKey(login.Secret)
+		}
+		if err == nil {
+			return gossh.PublicKeys(signer)
+		}
+	}
+	return nil
+}
+
+func probeHostAlgorithms(family string) []string {
+	switch family {
+	case "ed25519":
+		return []string{gossh.KeyAlgoED25519}
+	case "rsa":
+		return []string{gossh.KeyAlgoRSASHA512, gossh.KeyAlgoRSASHA256}
+	case "ecdsa":
+		return []string{gossh.KeyAlgoECDSA256, gossh.KeyAlgoECDSA384, gossh.KeyAlgoECDSA521}
+	default:
+		supported := gossh.SupportedAlgorithms().HostKeys
+		preferred := []string{gossh.KeyAlgoED25519}
+		for _, name := range supported {
+			if name != gossh.KeyAlgoED25519 {
+				preferred = append(preferred, name)
+			}
+		}
+		return preferred
+	}
 }

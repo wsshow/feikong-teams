@@ -37,12 +37,14 @@ export function RouteReview({ hosts, review, probe }: {
   const [live, setLive] = useState<ProbeResult>();
   function update(next: string[]) {
     setLive(undefined);
+    if (next.includes(second)) setSecond("");
     setNodes(next);
     setResult(undefined);
   }
   return <form className="space-y-3" onSubmit={async e => {
     e.preventDefault();
     setResult(undefined);
+    setLive(undefined);
     setResult(await review(nodes, Number(limit)));
   }}>
     <p className="text-sm text-muted-foreground">按连接顺序选择跳板和目标。配置检查读取目录；实连验证会校验每一跳的主机指纹并登录，结束后关闭连接。</p>
@@ -71,6 +73,7 @@ export function RouteReview({ hosts, review, probe }: {
     <Button type="button" disabled={nodes.some(id => !id) || new Set(nodes).size !== nodes.length || nodes.includes(second) || limit === "" || nodes.length-1 > Number(limit)}
       onClick={async () => {
         setLive(undefined);
+        setResult(undefined);
         setLive(await probe(nodes.slice(0,-1), second ? [nodes[nodes.length-1],second] : nodes.slice(-1), Number(limit)));
       }}>实连验证</Button>
     {live && <div role="status"><h3 className="font-medium">本次实连结果</h3>

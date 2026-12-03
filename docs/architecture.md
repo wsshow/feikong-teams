@@ -55,6 +55,7 @@ CLI / HTTP / Channel / Scheduler
 | 跨回合目标与进展 | task service/store |
 | 定时安排、执行状态和结果通知 | schedule service/store |
 | 远程资源目录、工作空间与读取授权 | remote.Catalog / SQLite |
+| 管理员手动 SSH 实连与托管凭证 | 仅 Web 实例管理入口持有 ManualProbe。一次请求持有共享跳板及目标连接，目录变更触发中断。SQLite 持有绑定到主机与修订的密文，管理员在页面提供本次解锁材料 |
 | 本地进程与日志 | process service / local adapter |
 
 AgentKit 接收本次运行的历史输入，不另外启用其会话持久化或内置消息队列。

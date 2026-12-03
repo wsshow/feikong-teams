@@ -2,13 +2,16 @@ package remote
 
 // RouteNodeFacts 是一次只读目录快照中的节点及其公开信任材料。
 type RouteNodeFacts struct {
-	ID           string
-	Address      string
-	Username     string
-	CredentialID string
-	HostKey      string
-	Identity     string
-	Revoked      bool
+	ID            string
+	Address       string
+	Username      string
+	CredentialID  string
+	HostKey       string
+	Identity      string
+	HostAlgorithm string
+	VaultRevision string
+	VaultKind     string
+	Revoked       bool
 }
 
 // RouteReviewStep 描述一个节点的配置检查结果。

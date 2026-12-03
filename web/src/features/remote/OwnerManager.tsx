@@ -5,18 +5,21 @@ import { Input } from "@/components/ui/input";
 import { RouteReview, type ReviewResult, type ProbeResult } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
+import { ProbeVault, VaultKey, encodeBytes, type VaultProfile } from "./ProbeVault";
+
 interface Subject { kind: string; id: string }
 interface Credential { id: string; fingerprint: string; version: number; revoked: boolean }
 interface Profile { credential_id?: string; username: string; host_key: string; identity: string }
 interface Inventory {
   credentials: Credential[];
+  vault_profiles?: VaultProfile[];
   hosts: { id: string; address: string; profile?: Profile }[];
   workspaces: { workspace: { id: string; host_id: string; root: string }; readers: Subject[] }[];
   managers: string[];
   keys: { id: string; subject: Subject; expires: number }[];
 }
 interface Entry { sequence: number; at: string; action: string; resource: string; actors: Subject[]; subject?: Subject; outcome: string }
-const sections = ["主机", "SSH 凭证", "路线检查", "工作空间", "授权管理员", "只读凭据", "审计"] as const;
+const sections = ["主机", "SSH 凭证", "加密托管", "路线检查", "工作空间", "授权管理员", "只读凭据", "审计"] as const;
 const subjectNames: Record<string, string> = { user: "用户", client: "客户端", agent: "智能体", system: "系统" };
 function who(p: Subject) { return `${subjectNames[p.kind] || p.kind} · ${p.id}`; }
 function field(form: FormData, key: string) { return String(form.get(key) || ""); }
@@ -64,6 +67,8 @@ function ProfileIdentity({ profile, credentials }: { profile?: Profile; credenti
 }
 
 export function OwnerManager({ onChanged }: { onChanged: () => void }) {
+  const [vaultKey,setVaultKey]=useState<Uint8Array>();
+  useEffect(()=>()=>{vaultKey?.fill(0);},[vaultKey]);
   const [owner, setOwner] = useState("");
   const [inventory, setInventory] = useState<Inventory>();
   const [section, setSection] = useState<typeof sections[number]>("主机");
@@ -79,6 +84,7 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
   function lock() {
     running.current?.abort();
     running.current = null;
+    setVaultKey(undefined);
     setOwner(""); setInventory(undefined); setIssued(""); setEntries(undefined);
     setBusy(false); setError(""); setMessage("");
   }
@@ -162,10 +168,17 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
           {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</div>
         </details>)}
       </>}
+      {section === "加密托管" && <>
+        <VaultKey unlocked={!!vaultKey} select={setVaultKey}/>
+        <ProbeVault hosts={inventory.hosts} profiles={inventory.vault_profiles || []} vaultKey={vaultKey} mutate={mutate}/>
+      </>}
+      {section === "路线检查" && !!inventory.vault_profiles?.length && <VaultKey unlocked={!!vaultKey} select={setVaultKey}/>}
       {section === "路线检查" && <RouteReview hosts={inventory.hosts} probe={async (prefix,targets,maxJumps) => {
         let result: ProbeResult | undefined;
         const ok = await run(async signal => {
-          result = await call<ProbeResult>(owner,signal,"route-probe","POST",{prefix,targets,max_jumps:maxJumps});
+          const needsKey = inventory.vault_profiles?.some(p => [...prefix,...targets].includes(p.host_id));
+          if(needsKey && (!vaultKey || !window.isSecureContext)) throw new Error("请通过 HTTPS 或本机回环地址打开页面并选择解锁文件");
+          result = await call<ProbeResult>(owner,signal,"route-probe","POST",{prefix,targets,max_jumps:maxJumps,vault_key:needsKey && vaultKey ? encodeBytes(vaultKey) : undefined});
         });
         return ok ? result : undefined;
       }} review={async (nodes,maxJumps) => {

@@ -65,7 +65,7 @@ func (d *Database) changeResourceAs(ctx context.Context, actor remote.Principal,
 		return err
 	}
 	if n == 0 {
-		if action == event.ActionRemoteRotateCredential || action == event.ActionRemoteRevokeCredential || action == event.ActionRemoteBindProfile {
+		if action == event.ActionRemoteRotateCredential || action == event.ActionRemoteRevokeCredential || action == event.ActionRemoteBindProfile || action == event.ActionRemoteSaveVault || action == event.ActionRemoteDeleteVault {
 			return errors.New("credential unavailable or version changed")
 		}
 		if action == event.ActionRemoteDeleteHost || action == event.ActionRemoteDeleteWorkspace {

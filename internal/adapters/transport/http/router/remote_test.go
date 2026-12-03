@@ -186,6 +186,8 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	command := `{"nodes":["dev"],"max_jumps":0}`
 	run("GET", prefix+"credentials/shared/status", "", "", "", 403)
 	run("GET", prefix+"credentials/shared/status", proof, "", secret.Data.Token, 403)
+	run("PUT", prefix+"vault/dev", "", command, "", 403)
+	run("PUT", prefix+"vault/dev", proof, command, secret.Data.Token, 403)
 	run("POST", prefix+"route-probe", "", command, "", 403)
 	run("POST", prefix+"route-probe", proof, command, secret.Data.Token, 403)
 	run("POST", prefix+"route-review", "", command, "", 403)

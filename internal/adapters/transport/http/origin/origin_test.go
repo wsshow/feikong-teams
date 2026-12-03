@@ -3,6 +3,7 @@ package origin
 import (
 	"crypto/tls"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -101,4 +102,24 @@ func requestWithOrigin(origin, host string, useTLS bool) *http.Request {
 	}
 	req.Header.Set("Origin", origin)
 	return req
+}
+
+func TestVaultRejectsUntrustedTransport(t *testing.T) {
+	for _, tc := range []struct {
+		url, peer, forward string
+		allow              bool
+	}{
+		{"http://example.test", "203.0.113.1:22", "https", false},
+		{"http://localhost:8000", "127.0.0.1:22", "", true},
+		{"http://localhost", "203.0.113.1:22", "", false},
+		{"http://example.test", "127.0.0.1:22", "", false},
+		{"https://example.test", "203.0.113.1:22", "", true},
+	} {
+		r := httptest.NewRequest("PUT", tc.url, nil)
+		r.RemoteAddr = tc.peer
+		r.Header.Set("X-Forwarded-Proto", tc.forward)
+		if AllowsCredentialInput(r) != tc.allow {
+			t.Fatal(tc.url, tc.peer)
+		}
+	}
 }

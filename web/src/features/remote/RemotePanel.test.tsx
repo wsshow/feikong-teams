@@ -64,6 +64,10 @@ test("owner uses the credential picker, registers a host and locks the inventory
   const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
   const originals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis,k)]));
   const proof = crypto.randomUUID();
+  const vaultKey = crypto.getRandomValues(new Uint8Array(32));
+  const password = crypto.randomUUID();
+  const vaultProfiles: {host_id:string;username:string;host_key:string;kind:string;revision:string}[] = [];
+  Object.defineProperty(dom.window,"isSecureContext",{value:true});
   const hosts: {id:string;address:string;profile?:unknown}[] = [];
   const credentials: {id:string;fingerprint:string;version:number;revoked:boolean}[] = [];
   dom.window.confirm = () => true;
@@ -93,7 +97,17 @@ test("owner uses the credential picker, registers a host and locks the inventory
           expect(JSON.parse(String(init.body))).toEqual({nodes:["build","build"],max_jumps:3});
           data={valid:false,over_limit:false,steps:[{id:"build",issues:[]},{id:"build",issues:["repeated_node"]}]};
         }
-        if (path.endsWith("/catalog")) data={hosts, credentials, workspaces:[],keys:[],managers:[]};
+        if (path.endsWith("/vault/build")) {
+          const payload=JSON.parse(String(init.body));
+          expect(atob(payload.secret)===password).toBe(true);
+          expect(payload.vault_key===btoa(String.fromCharCode(...vaultKey))).toBe(true);
+          vaultProfiles.splice(0,1,{host_id:"build",username:payload.username,host_key:payload.host_key,kind:payload.kind,revision:crypto.randomUUID()});
+        }
+        if(path.endsWith("/vault/build/remove")) {
+          expect(JSON.parse(String(init.body)).revision===vaultProfiles[0].revision).toBe(true);
+          vaultProfiles.splice(0,1);
+        }
+        if (path.endsWith("/catalog")) data={hosts, credentials, vault_profiles:vaultProfiles,workspaces:[],keys:[],managers:[]};
       }
       return Response.json({code:0,data});
     },
@@ -129,6 +143,18 @@ test("owner uses the credential picker, registers a host and locks the inventory
     expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
     await press("SSH 凭证");
     expect(container.textContent).toContain("绑定主机：build");
+    await press("加密托管");
+    const choose=container.querySelector<HTMLInputElement>("input[type=file]")!;
+    Object.defineProperty(choose,"files",{value:[new File([vaultKey],"vault.key")]});
+    await act(async()=>choose.dispatchEvent(new dom.window.Event("change",{bubbles:true})));
+    const host=container.querySelector("select")!;
+    await act(async()=>{host.value="build";host.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
+    await submit("加密保存凭证",{username:"reader",host_key:"pin",password});
+    expect(vaultProfiles).toHaveLength(1);
+    expect(container.textContent?.includes(password)).toBe(false);
+    await press("移除托管凭证");
+    expect(vaultProfiles).toHaveLength(0);
+    await press("SSH 凭证");
     await press("检查 Agent 加载状态");
     expect(container.textContent).toContain("已加载 · ssh-ed25519");
     await submit("轮换公钥",{fingerprint:"second"});
