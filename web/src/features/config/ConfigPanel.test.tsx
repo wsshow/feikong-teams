@@ -31,7 +31,7 @@ beforeEach(async () => {
   config = {
     models: [{ id: "main", name: "示例模型", provider: "openai", model: "example-model", use_for: ["chat"], has_api_key: true, original_id: "main" }],
     server: { host: "127.0.0.1", port: 23456, auth: { enabled: false, username: "demo" } },
-    agents: { items: [{ id: "reviewer", name: "审阅助手", enabled: true, prompt: "检查代码", tools: ["file"] }] },
+    agents: { items: [{ id: "reviewer", name: "审阅助手", enabled: true, prompt: "检查代码", tools: ["file", "ssh"] }] },
     roundtable: { members: [{ id: "member", name: "讨论成员", model_id: "main" }] },
     tools: { mcp_servers: [{ id: "example_mcp", name: "示例 MCP", transport: "http", enabled: false }] },
     javascript: { tools: [{ id: "example_tool", name: "示例工具", source: "function execute(input) { return input; }" }], hooks: [{ id: "example_hook", name: "示例规则", source: 'function handle() { return { action: "continue" }; }' }] },
@@ -217,4 +217,29 @@ test("refreshing after reauthentication preserves the open edit", async () => {
   await act(async () => window.dispatchEvent(new dom.window.CustomEvent("fkteams:auth-restored")));
   expect(dialog().querySelector<HTMLInputElement>('[aria-label="显示名称"]')?.value).toBe("待保存名称");
   expect(writes).toHaveLength(0);
+});
+
+test("advanced Deep settings survive dialog save and reload", async () => {
+  await click("深度");
+  await click("编辑能力配置");
+  for (const label of ["Shell 流式输出", "启用通用子智能体", "启用上下文摘要", "读取 AGENTS.md"]) await click(label, dialog());
+  await change("Shell 超时", "90s");
+  await change("委派任务说明", "按任务分配");
+  await change("结果存储键", "result");
+  await click("确认并保存", dialog());
+  expect(writes[0].deep).toMatchObject({
+    shell: { enabled: true, streaming: true, timeout: "90s" },
+    delegation: { general_agent: false, task_tool_description: "按任务分配" },
+    context: { agents_md: false, summary: false }, output: { key: "result" },
+  });
+  await click("编辑能力配置");
+  expect(dialog().querySelector<HTMLInputElement>('[aria-label="Shell 超时"]')?.value).toBe("90s");
+});
+
+test("custom SSH agents can select a host key database", async () => {
+  await click("智能体");
+  await click("编辑审阅助手");
+  await change("主机密钥文件（服务端路径）", "/srv/trust/known_hosts");
+  await click("确认并保存", dialog());
+  expect(writes[0].agents?.items?.[0].ssh?.known_hosts_file).toBe("/srv/trust/known_hosts");
 });

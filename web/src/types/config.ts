@@ -33,6 +33,7 @@ export interface ServerConfig {
 }
 
 export interface AgentSSHConfig {
+  known_hosts_file?: string;
   host?: string;
   username?: string;
   password?: string;

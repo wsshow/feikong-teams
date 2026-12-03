@@ -518,6 +518,13 @@ export function DeepTab({ draft, updateDraft }: EditorProps) {
             <ToggleField label="计划清单" checked={Boolean(deep.planning?.enabled)} onChange={(value) => update({ planning: { enabled: value } })} />
             <ToggleField label="工作区文件" checked={Boolean(deep.workspace?.enabled)} onChange={(value) => update({ workspace: { enabled: value } })} />
             <ToggleField label="Shell 命令" checked={Boolean(deep.shell?.enabled)} onChange={(value) => update({ shell: { enabled: value } })} />
+            <ToggleField label="Shell 流式输出" checked={Boolean(deep.shell?.streaming)} onChange={(streaming) => update({ shell: { streaming } })} />
+            <TextField label="Shell 超时" value={deep.shell?.timeout} placeholder="30s" onChange={(timeout) => update({ shell: { timeout } })} />
+            <ToggleField label="启用通用子智能体" checked={Boolean(deep.delegation?.general_agent)} onChange={(general_agent) => update({ delegation: { general_agent } })} />
+            <TextField label="委派任务说明" value={deep.delegation?.task_tool_description} onChange={(task_tool_description) => update({ delegation: { task_tool_description } })} />
+            <ToggleField label="启用上下文摘要" checked={Boolean(deep.context?.summary)} onChange={(summary) => update({ context: { summary } })} />
+            <ToggleField label="读取 AGENTS.md" checked={Boolean(deep.context?.agents_md)} onChange={(agents_md) => update({ context: { agents_md } })} />
+            <TextField label="结果存储键" value={deep.output?.key} onChange={(key) => update({ output: { key } })} />
           </div>
       </ConfigEditCard>
     </div>
@@ -623,6 +630,7 @@ function AgentCatalogEditor({
       {usesSSH ? (
         <div className="grid gap-3 rounded-xl border border-border/75 bg-background/45 p-3 md:grid-cols-3">
           <TextField label="SSH 主机" value={ssh.host} placeholder="ip:port" disabled={readOnly} onChange={(value) => onChange({ ...agent, ssh: { ...(agent.ssh || {}), host: value } })} />
+          <TextField label="主机密钥文件（服务端路径）" value={ssh.known_hosts_file} disabled={readOnly} onChange={(known_hosts_file) => onChange({ ...agent, ssh: { ...ssh, known_hosts_file } })} />
           <TextField label="SSH 用户名" value={ssh.username} disabled={readOnly} onChange={(value) => onChange({ ...agent, ssh: { ...(agent.ssh || {}), username: value } })} />
           <TextField
             label="SSH 密码"
