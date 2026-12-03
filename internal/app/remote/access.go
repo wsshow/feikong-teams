@@ -2,6 +2,8 @@ package remote
 
 import (
 	"context"
+	"slices"
+	"time"
 
 	domain "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
@@ -12,11 +14,34 @@ type callerAccess struct {
 	catalog     *Catalog
 	user, agent string
 	valid       func() bool
+	connections map[browserKey]*browserLease
 }
 
 // WithDirectAccess 绑定一次已认证的直接智能体调用，鉴权函数随任务结束释放。
 func WithDirectAccess(ctx context.Context, catalog *Catalog, user, agent string, valid func() bool) context.Context {
-	return context.WithValue(ctx, callerKey{}, callerAccess{catalog: catalog, user: user, agent: agent, valid: valid})
+	a := callerAccess{catalog: catalog, user: user, agent: agent, valid: valid}
+	scope, _ := ctx.Value(browserScopeKey{}).(string)
+	if scope != "" && catalog != nil {
+		catalog.mu.Lock()
+		a.connections = make(map[browserKey]*browserLease)
+		for key, lease := range catalog.browsers {
+			if key.scope == scope && time.Since(lease.touched) < browserIdle {
+				a.connections[key] = lease
+			}
+		}
+		catalog.mu.Unlock()
+	}
+	return context.WithValue(ctx, callerKey{}, a)
+}
+
+// WithoutBrowserConnections 移除发起请求所绑定的连接，供队列中的后续回合使用。
+func WithoutBrowserConnections(ctx context.Context) context.Context {
+	a, ok := ctx.Value(callerKey{}).(callerAccess)
+	if !ok || len(a.connections) == 0 {
+		return ctx
+	}
+	a.connections = nil
+	return context.WithValue(ctx, callerKey{}, a)
 }
 
 // DirectAccess 按工具实际所属智能体和此回合的身份解析访问链。
@@ -30,4 +55,39 @@ func DirectAccess(ctx context.Context, agent string) (*Catalog, []domain.Princip
 		return nil, nil, port.ErrDenied
 	}
 	return a.catalog, chain, nil
+}
+
+// AgentWorkspaces 列出直接授权及本回合可复用的浏览器连接中的工作空间。
+func AgentWorkspaces(ctx context.Context, agent string) ([]domain.Workspace, error) {
+	c, chain, err := DirectAccess(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	explicit, err := c.Visible(ctx, chain)
+	if err != nil {
+		return nil, err
+	}
+	access := ctx.Value(callerKey{}).(callerAccess)
+	if len(access.connections) == 0 {
+		return explicit, nil
+	}
+	visible, err := c.Visible(ctx, chain[:1])
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]bool, len(explicit))
+	for _, w := range explicit {
+		allowed[w.ID] = true
+	}
+	scope, _ := ctx.Value(browserScopeKey{}).(string)
+	if !access.valid() {
+		return nil, port.ErrDenied
+	}
+	return slices.DeleteFunc(visible, func(w domain.Workspace) bool {
+		key := browserKey{scope, w.HostID}
+		lease := c.browsers[key]
+		return !allowed[w.ID] && (lease == nil || lease != access.connections[key] || time.Since(lease.touched) >= browserIdle)
+	}), nil
 }

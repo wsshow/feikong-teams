@@ -19,19 +19,25 @@ import (
 	"fkteams/internal/app/config"
 	"fkteams/internal/app/execution"
 	appremote "fkteams/internal/app/remote"
+	"fkteams/internal/app/tools/remotefiles"
+	"fkteams/internal/domain/message"
 	domain "fkteams/internal/domain/remote"
+	domainsession "fkteams/internal/domain/session"
+	rtport "fkteams/internal/ports/runtime"
 	gossh "golang.org/x/crypto/ssh"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
 type probeWeb struct {
 	url, password, session string
 	client                 *http.Client
+	rt                     *handler.Runtime
 }
 
 func startProbeWeb(t *testing.T) *probeWeb {
@@ -63,6 +69,7 @@ func startProbeWeb(t *testing.T) *probeWeb {
 		}
 	})
 	rt := handler.NewRuntime(handler.RuntimeOptions{WorkspaceJobs: jobs, ManualProbe: appremote.NewManualProbe(c, NewSharedManualProbe(), db), Dependencies: execution.Dependencies{RemoteCatalog: c}})
+	w.rt = rt
 	t.Cleanup(rt.Close)
 	r, err := router.InitWithRuntime(nil, rt)
 	if err != nil {
@@ -226,6 +233,33 @@ func TestWebVaultAndThreeHopPasswordLogin(t *testing.T) {
 	w.request(t, "POST", admin+"route-probe", req, 400)
 }
 
+type remoteToolRunner struct {
+	tools   []rtport.Tool
+	results chan string
+}
+
+func (r remoteToolRunner) Run(ctx context.Context, input message.TurnInput, _ rtport.RunOptions) (*rtport.RunResult, error) {
+	var invocation rtport.ToolInvocation
+	if err := json.Unmarshal([]byte(input.Message.Content), &invocation); err != nil {
+		return nil, err
+	}
+	for _, tool := range r.tools {
+		info, err := tool.Info(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if info.Name == invocation.Name {
+			result, err := tool.Invoke(ctx, invocation)
+			if err != nil {
+				return nil, err
+			}
+			r.results <- result.Content
+			return &rtport.RunResult{}, nil
+		}
+	}
+	return nil, errors.New("unexpected tool name")
+}
+
 func TestWebPasswordWorkspaceSession(t *testing.T) {
 	w := startProbeWeb(t)
 	login := map[string]any{"username": "operator", "password": w.password, "cookie_only": true}
@@ -282,6 +316,42 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	}
 	pin := gossh.FingerprintSHA256(signer.PublicKey())
 	tryConnect(pin, "verified")
+	tools, err := remotefiles.GetTools(domainsession.AssistantAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan string, 1)
+	_, err = w.rt.RunnerCache.GetOrCreate("agent_"+domainsession.AssistantAgent, func() (rtport.Runner, error) { return remoteToolRunner{tools: tools, results: results}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatTool := func(browser *probeWeb, name, args string) string {
+		t.Helper()
+		raw, err := json.Marshal(rtport.ToolInvocation{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		browser.request(t, "POST", "chat", map[string]string{"agent_name": domainsession.AssistantAgent, "message": string(raw)}, 200)
+		select {
+		case result := <-results:
+			return result
+		default:
+			t.Fatal("runner did not call the tool")
+			return ""
+		}
+	}
+	if got := chatTool(w, "remote_workspaces", "{}"); !strings.Contains(got, `"id":"docs"`) {
+		t.Fatalf("assistant cannot see connected workspace: %s", got)
+	}
+	if got := chatTool(w, "remote_list_dir", `{"workspace_id":"docs"}`); !strings.Contains(got, `"name":"note"`) {
+		t.Fatalf("cannot list connected workspace: %s", got)
+	}
+	if got := chatTool(w, "remote_read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, `"text":"initial"`) {
+		t.Fatalf("cannot read connected workspace: %s", got)
+	}
+	if got := chatTool(w, "remote_read", `{"workspace_id":"docs","path":"../outside"}`); !strings.Contains(got, "error_message") {
+		t.Fatal("invalid path accepted")
+	}
 	var listing domain.DirectoryPage
 	if err := json.Unmarshal(w.request(t, "GET", directory, nil, 200), &listing); err != nil || len(listing.Entries) != 1 || listing.Entries[0].Name != "note" {
 		t.Fatal("unexpected directory listing")
@@ -387,6 +457,9 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	other.client = &http.Client{Jar: jar}
 	other.request(t, "POST", "login", login, 200)
 	other.request(t, "GET", directory, nil, 428)
+	if got := chatTool(&other, "remote_read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, "error_message") {
+		t.Fatal("another browser inherited SSH connection")
+	}
 	save := map[string]string{"path": "note", "expected_version": snapshot.Version, "content": "updated"}
 	w.request(t, "PUT", textPath, save, 403)
 	w.request(t, "PUT", "remote/admin/workspaces/docs/edit-grants", map[string]any{"user": "operator", "allow": true}, 200)
@@ -403,6 +476,9 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		w.request(t, "PUT", "remote/admin/workspaces/docs/grants", map[string]any{"subject": subject, "allow": allow}, 200)
 		if !allow {
 			w.request(t, "GET", directory, nil, 403)
+			if got := chatTool(w, "remote_read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, "error_message") {
+				t.Fatal("revoked user retained delegated read")
+			}
 		}
 	}
 	w.request(t, "POST", "remote/admin/hosts/server/disconnect", nil, 200)

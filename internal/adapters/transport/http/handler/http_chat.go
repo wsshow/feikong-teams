@@ -14,6 +14,7 @@ import (
 	"fkteams/internal/adapters/storage/file/history"
 	"fkteams/internal/app/appstate"
 	appchat "fkteams/internal/app/chat"
+	appremote "fkteams/internal/app/remote"
 	domainmessage "fkteams/internal/domain/message"
 	runtimeport "fkteams/internal/ports/runtime"
 	"fkteams/internal/runtime/events"
@@ -87,7 +88,7 @@ func (rt *Runtime) ChatHandlerWithState(state *appstate.State) gin.HandlerFunc {
 		}
 
 		unlock := rt.lockSessionOperation(sessionID)
-		taskCtx, cancel := context.WithCancel(rt.withRemoteCaller(ctx, RequestAuthToken(c), req.AgentName))
+		taskCtx, cancel := context.WithCancel(rt.withBrowserRemoteCaller(ctx, c, req.AgentName))
 		defer cancel()
 		stream, admitted, queueErr := rt.Queues.RegisterIfIdle(taskstream.StreamConfig{SessionID: sessionID, Cancel: cancel, Mode: mode, AgentName: req.AgentName, CleanupTTL: 5 * time.Minute, QueueDisabled: true})
 		if queueErr != nil {
@@ -163,7 +164,9 @@ func (rt *Runtime) handleSyncChat(c *gin.Context, ctx context.Context, r runtime
 		Next: func(queued taskstream.QueuedMessage) (appchat.TurnRequest, error) {
 			runID := appchat.QueuedRunID(sessionID, queued)
 			publishQueuedExecutionStart(stream, sessionID, queued, runID)
-			return request(buildQueuedChatInput(recorder, queued, manager), runID), nil
+			next := request(buildQueuedChatInput(recorder, queued, manager), runID)
+			next.ContextHooks = append(next.ContextHooks, appremote.WithoutBrowserConnections)
+			return next, nil
 		},
 	})
 	if runErr != nil {

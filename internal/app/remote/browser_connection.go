@@ -104,7 +104,9 @@ func (c *Catalog) ConnectedHosts(scope string) []string {
 // 必须持有目录锁；所有连接方式都通过同一工作空间授权查询，保存的路线优先。
 func (c *Catalog) fileTarget(ctx context.Context, id string, chain []domain.Principal, browser bool) (domain.ReadTarget, *browserLease, error) {
 	scope, interactive := ctx.Value(browserScopeKey{}).(string)
-	if !browser || !interactive {
+	agentCall := len(chain) > 1
+	access, _ := ctx.Value(callerKey{}).(callerAccess)
+	if !browser || !interactive || agentCall && len(access.connections) == 0 {
 		target, err := c.store.ReadTarget(ctx, id, chain)
 		return target, nil, err
 	}
@@ -114,13 +116,18 @@ func (c *Catalog) fileTarget(ctx context.Context, id string, chain []domain.Prin
 	}
 	if target.RouteID == "" {
 		key := browserKey{scope, target.Workspace.HostID}
-		if lease := c.browsers[key]; lease != nil && lease.address == target.Address {
+		if lease := c.browsers[key]; lease != nil && lease.address == target.Address && (!agentCall || lease == access.connections[key]) {
 			if time.Since(lease.touched) < browserIdle {
 				lease.touched = time.Now()
 				return target, lease, nil
 			}
 			c.dropBrowser(key, ErrConnectFirst)
 		}
+	}
+	// 缓存的跳板和后台身份仍须校验用户与智能体的完整授权链。
+	if agentCall {
+		target, err := c.store.ReadTarget(ctx, id, chain)
+		return target, nil, err
 	}
 	if target.Profile.Username == "" {
 		return target, nil, ErrConnectFirst

@@ -1,6 +1,8 @@
 package remote
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -39,4 +41,65 @@ func TestIdleBrowserConnectionClosesOnlyItsOwnLease(t *testing.T) {
 	if len(c.ConnectedHosts(key.scope)) != 0 || len(c.ConnectedHosts(otherKey.scope)) != 1 {
 		t.Fatal("idle expiration affected the wrong browser session")
 	}
+}
+
+type connectedWorkspaceStore struct {
+	port.Catalog
+	target domain.ReadTarget
+}
+
+func (s connectedWorkspaceStore) Workspaces(_ context.Context, chain []domain.Principal) ([]domain.Workspace, error) {
+	if len(chain) == 1 {
+		return []domain.Workspace{s.target.Workspace}, nil
+	}
+	return []domain.Workspace{}, nil
+}
+func (s connectedWorkspaceStore) BrowserReadTarget(context.Context, string, domain.Principal) (domain.ReadTarget, error) {
+	return s.target, nil
+}
+func (s connectedWorkspaceStore) ReadTarget(context.Context, string, []domain.Principal) (domain.ReadTarget, error) {
+	return domain.ReadTarget{}, port.ErrDenied
+}
+
+func TestAgentBrowserAccessEndsWithOriginalLeaseAndTurn(t *testing.T) {
+	ctx := context.Background()
+	w := domain.Workspace{ID: "docs", HostID: "server", Root: "/docs"}
+	c := NewCatalog(connectedWorkspaceStore{target: domain.ReadTarget{Workspace: w, Address: "server:22"}}, nil)
+	key := browserKey{scope: "browser", host: w.HostID}
+	connect := func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.installBrowser(key, domain.RouteNodeFacts{Address: "server:22"}, &idleTestFiles{closed: make(chan struct{})})
+	}
+	connect()
+	defer c.DisconnectBrowser(key.scope, "")
+	bind := func() context.Context {
+		return WithDirectAccess(WithBrowserScope(ctx, key.scope), c, "operator", "assistant", func() bool { return true })
+	}
+	check := func(ctx context.Context, want bool) {
+		t.Helper()
+		items, err := AgentWorkspaces(ctx, "assistant")
+		if err != nil || (len(items) == 1) != want {
+			t.Fatalf("unexpected workspace list: %v, %v", items, err)
+		}
+		_, chain, err := DirectAccess(ctx, "assistant")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		_, lease, err := c.fileTarget(ctx, w.ID, chain, true)
+		c.mu.Unlock()
+		if (lease != nil) != want || (err == nil) != want {
+			t.Fatalf("unexpected lease access: %v", err)
+		}
+	}
+	first := bind()
+	check(first, true)
+	check(WithoutBrowserConnections(first), false)
+	if _, _, err := DirectAccess(first, "different-agent"); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("delegated agent inherited connection")
+	}
+	connect()
+	check(first, false)
+	check(bind(), true)
 }

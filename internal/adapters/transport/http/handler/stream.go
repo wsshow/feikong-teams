@@ -17,6 +17,7 @@ import (
 	"fkteams/internal/app/appstate"
 	appchat "fkteams/internal/app/chat"
 	"fkteams/internal/app/chat/taskstream"
+	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/app/tools/ask"
 	domainmessage "fkteams/internal/domain/message"
 	runtimeport "fkteams/internal/ports/runtime"
@@ -93,7 +94,7 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 		}
 
 		// 创建任务并交给当前 HTTP runtime 的 stream hub 管理。
-		taskCtx, taskCancel := rt.newTaskContext(rt.withRemoteCaller(ctx, RequestAuthToken(c), req.AgentName))
+		taskCtx, taskCancel := rt.newTaskContext(rt.withBrowserRemoteCaller(ctx, c, req.AgentName))
 		stream, created, queueErr := rt.Queues.RegisterIfIdle(taskstream.StreamConfig{
 			SessionID:  sessionID,
 			Cancel:     taskCancel,
@@ -458,7 +459,9 @@ func (rt *Runtime) runStreamTask(ctx context.Context, stream *taskstream.Stream,
 				return appchat.TurnRequest{}, err
 			}
 			publishQueuedExecutionStart(stream, sessionID, queued, currentRunID)
-			return request(buildQueuedChatInput(recorder, queued, manager)), nil
+			next := request(buildQueuedChatInput(recorder, queued, manager))
+			next.ContextHooks = append(next.ContextHooks, appremote.WithoutBrowserConnections)
+			return next, nil
 		},
 		Finish: func(runErr error) error {
 			return rt.finishChat(context.WithoutCancel(ctx), sessionID, currentDisplayText, runErr)

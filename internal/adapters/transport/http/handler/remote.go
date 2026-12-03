@@ -238,6 +238,13 @@ func (rt *Runtime) RemoteGrantHandler() gin.HandlerFunc {
 	}
 }
 
+func (rt *Runtime) withBrowserRemoteCaller(ctx context.Context, c *gin.Context, agent string) context.Context {
+	if scope := browserScope(c); scope != "" {
+		ctx = appremote.WithBrowserScope(ctx, scope)
+	}
+	return rt.withRemoteCaller(ctx, RequestAuthToken(c), agent)
+}
+
 // 在 Runner 解析完成后绑定用户，避免缓存声明捕获会话身份。
 func (rt *Runtime) withRemoteCaller(ctx context.Context, token, agent string) context.Context {
 	auth := config.Get().Server.Auth

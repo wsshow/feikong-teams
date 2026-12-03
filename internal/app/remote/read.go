@@ -89,7 +89,7 @@ func (c *Catalog) ReadAgentFile(ctx context.Context, agent, id, name string, con
 	if err != nil || catalog != c {
 		return nil, port.ErrDenied
 	}
-	return c.readFile(ctx, chain, id, name, false, func(ctx context.Context, route string) bool {
+	return c.readFile(ctx, chain, id, name, true, func(ctx context.Context, route string) bool {
 		if confirm == nil || !confirm(ctx, route) {
 			return false
 		}
@@ -109,8 +109,21 @@ func (c *Catalog) ListBrowserDirectory(ctx context.Context, user domain.Principa
 	if user.Kind != "user" {
 		return nil, port.ErrDenied
 	}
+	return c.listDirectory(ctx, []domain.Principal{user}, id, name, after, func(context.Context, string) bool { return true })
+}
+
+// ListAgentDirectory 复用回合的工作空间身份列举一级目录。
+func (c *Catalog) ListAgentDirectory(ctx context.Context, agent, id, name, after string, confirm func(context.Context, string) bool) (*domain.DirectoryPage, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c {
+		return nil, port.ErrDenied
+	}
+	return c.listDirectory(ctx, chain, id, name, after, confirm)
+}
+
+func (c *Catalog) listDirectory(ctx context.Context, chain []domain.Principal, id, name, after string, confirm func(context.Context, string) bool) (*domain.DirectoryPage, error) {
 	valid := (name == "" || validFileName(name)) && (after == "" || validFileName(after) && !strings.Contains(after, "/"))
-	return withWorkspaceAccess(c, ctx, []domain.Principal{user}, id, event.ActionRemoteListDirectory, valid, true, func(context.Context, string) bool { return true }, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.DirectoryPage, error) {
+	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteListDirectory, valid, true, confirm, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.DirectoryPage, error) {
 		reader, ok := source.(port.DirectoryReader)
 		if !ok {
 			return nil, errors.New("remote directory reader unavailable")
@@ -183,6 +196,11 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 		delete(c.active, active)
 		if cause := context.Cause(ctx); cause != nil {
 			data, err = zero, cause
+		}
+		if len(chain) == 2 && chain[1].Kind == "agent" {
+			if access, ok := ctx.Value(callerKey{}).(callerAccess); ok && (access.valid == nil || !access.valid()) {
+				data, err = zero, port.ErrDenied
+			}
 		}
 		auditCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer done()
