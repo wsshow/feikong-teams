@@ -179,17 +179,32 @@ func (WorkspaceReader) ListDirectory(ctx context.Context, t domain.ReadTarget, n
 	})
 }
 
-func listWorkspaceDirectory(ctx context.Context, files *sftp.Client, root, name, after string) (*domain.DirectoryPage, error) {
-	dir, err := resolveWorkspacePath(files, root, name)
-	if err != nil {
-		return nil, err
-	}
-	info, err := files.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, errors.New("expected remote directory")
+func listWorkspaceDirectory(ctx context.Context, files *sftp.Client, root, name, after string) (_ *domain.DirectoryPage, err error) {
+	defer func() {
+		switch {
+		case errors.Is(err, os.ErrPermission):
+			err = port.ErrDirectoryPermission
+		case name != "" && errors.Is(err, os.ErrNotExist):
+			err = port.ErrDirectoryMissing
+		}
+	}()
+	dir := root
+	if name == "" {
+		if err := checkWorkspaceRoot(files, root); err != nil {
+			return nil, err
+		}
+	} else {
+		dir, err = resolveWorkspacePath(files, root, name)
+		if err != nil {
+			return nil, err
+		}
+		info, err := files.Lstat(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, errors.New("expected remote directory")
+		}
 	}
 	items, err := files.ReadDirContext(ctx, dir)
 	if err != nil {

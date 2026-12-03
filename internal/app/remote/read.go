@@ -99,7 +99,7 @@ func (c *Catalog) ReadAgentFile(ctx context.Context, agent, id, name string, con
 }
 
 func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, name string, browser bool, confirm func(context.Context, string) bool) (data []byte, err error) {
-	return withWorkspaceRead(c, ctx, chain, id, event.ActionRemoteReadFile, validFileName(name), browser, confirm, func(ctx context.Context, target domain.ReadTarget, reader port.FileReader) ([]byte, error) {
+	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteReadFile, validFileName(name), browser, confirm, func(ctx context.Context, target domain.ReadTarget, reader port.FileReader) ([]byte, error) {
 		return reader.ReadFile(ctx, target, name)
 	})
 }
@@ -110,16 +110,63 @@ func (c *Catalog) ListBrowserDirectory(ctx context.Context, user domain.Principa
 		return nil, port.ErrDenied
 	}
 	valid := (name == "" || validFileName(name)) && (after == "" || validFileName(after) && !strings.Contains(after, "/"))
-	return withWorkspaceRead(c, ctx, []domain.Principal{user}, id, event.ActionRemoteListDirectory, valid, true, func(context.Context, string) bool { return true }, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.DirectoryPage, error) {
+	return withWorkspaceAccess(c, ctx, []domain.Principal{user}, id, event.ActionRemoteListDirectory, valid, true, func(context.Context, string) bool { return true }, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.DirectoryPage, error) {
 		reader, ok := source.(port.DirectoryReader)
 		if !ok {
 			return nil, errors.New("remote directory reader unavailable")
 		}
-		return reader.ListDirectory(ctx, t, name, after)
+		page, err := reader.ListDirectory(ctx, t, name, after)
+		if name == "" && errors.Is(err, port.ErrRootMissing) {
+			return nil, &MissingWorkspaceRoot{Workspace: t.Workspace, Address: t.Address}
+		}
+		return page, err
 	})
 }
 
-func withWorkspaceRead[T any](c *Catalog, ctx context.Context, chain []domain.Principal, id, action string, validPath, browser bool, confirm func(context.Context, string) bool, read func(context.Context, domain.ReadTarget, port.FileReader) (T, error)) (data T, err error) {
+// MissingWorkspaceRoot 是创建前需向用户确认的工作空间与服务器快照。
+type MissingWorkspaceRoot struct {
+	domain.Workspace
+	Address string `json:"address"`
+}
+
+func (*MissingWorkspaceRoot) Error() string { return port.ErrRootMissing.Error() }
+
+// CreateBrowserRoot 仅为交互管理请求初始化已确认的根目录，每次创建前重新核对会话和授权。
+func (c *Catalog) CreateBrowserRoot(ctx context.Context, user domain.Principal, id string, expected MissingWorkspaceRoot, valid func() bool) error {
+	if user.Kind != "user" || port.AdminAuditActor(ctx) != user || valid == nil || !valid() {
+		return port.ErrDenied
+	}
+	_, err := withWorkspaceAccess(c, ctx, []domain.Principal{user}, id, event.ActionRemoteCreateRoot, true, true, func(context.Context, string) bool { return true }, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (struct{}, error) {
+		if t.Workspace != expected.Workspace || t.Address != expected.Address {
+			return struct{}{}, ErrRootChanged
+		}
+		creator, ok := source.(port.RootCreator)
+		if !ok {
+			return struct{}{}, errors.New("workspace root creation unavailable")
+		}
+		err := creator.CreateRoot(ctx, t, func(create func() error) error {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if cause := context.Cause(ctx); cause != nil {
+				return cause
+			}
+			if !valid() {
+				return port.ErrDenied
+			}
+			if err := c.store.RecordAudit(ctx, domain.AuditEntry{Action: event.ActionRemoteCreateRoot, Resource: id, Actors: []domain.Principal{user}, Outcome: "creating"}); err != nil {
+				return err
+			}
+			return create()
+		})
+		return struct{}{}, err
+	})
+	return err
+}
+
+// ErrRootChanged 表示弹窗确认的目录或主机地址与当前登记不一致。
+var ErrRootChanged = errors.New("confirmed workspace root changed")
+
+func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.Principal, id, action string, validPath, browser bool, confirm func(context.Context, string) bool, read func(context.Context, domain.ReadTarget, port.FileReader) (T, error)) (data T, err error) {
 	var zero T
 	if !validChain(chain) || !resourceID.MatchString(id) {
 		return zero, port.ErrDenied

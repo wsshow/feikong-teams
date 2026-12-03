@@ -1,4 +1,5 @@
 export interface APIResponse<T> {
+  error_code?: string;
   code: number;
   message?: string;
   data: T;

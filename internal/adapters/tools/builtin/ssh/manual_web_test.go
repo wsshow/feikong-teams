@@ -286,6 +286,74 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if err := json.Unmarshal(w.request(t, "GET", directory, nil, 200), &listing); err != nil || len(listing.Entries) != 1 || listing.Entries[0].Name != "note" {
 		t.Fatal("unexpected directory listing")
 	}
+	t.Run("initialize registered root after confirmation", func(t *testing.T) {
+		space := domain.Workspace{ID: "missing", HostID: "server", Root: filepath.Join(root, "new-root")}
+		const browse = "remote/workspaces/missing/directory"
+		const create = "remote/admin/workspaces/missing/root"
+		w.request(t, "POST", "remote/admin/workspaces", space, 200)
+		var confirmed appremote.MissingWorkspaceRoot
+		if err := json.Unmarshal(w.request(t, "GET", browse, nil, 404), &confirmed); err != nil || confirmed.Workspace != space || confirmed.Address != server.Addr().String() {
+			t.Fatal("missing root response did not identify the exact target")
+		}
+		changed := confirmed
+		changed.Root = filepath.Join(root, "different")
+		w.request(t, "POST", create, changed, 409)
+		changed = confirmed
+		changed.Address = "changed.example:22"
+		w.request(t, "POST", create, changed, 409)
+		grant := map[string]any{"subject": domain.Principal{Kind: "user", ID: "operator"}, "allow": false}
+		w.request(t, "PUT", "remote/admin/workspaces/missing/grants", grant, 200)
+		w.request(t, "POST", create, confirmed, 403)
+		grant["allow"] = true
+		w.request(t, "PUT", "remote/admin/workspaces/missing/grants", grant, 200)
+		for _, name := range []string{space.Root, filepath.Join(root, "different")} {
+			if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unexpected directory before confirmation")
+			}
+		}
+		w.request(t, "POST", create, confirmed, 200)
+		w.request(t, "POST", create, confirmed, 200)
+		if data := w.request(t, "GET", browse+"?path=removed", nil, 404); string(data) != "null" {
+			t.Fatal("a missing child directory offered root creation")
+		}
+		var page domain.DirectoryPage
+		if err := json.Unmarshal(w.request(t, "GET", browse, nil, 200), &page); err != nil || len(page.Entries) != 0 {
+			t.Fatal("expected an empty directory after confirmation")
+		}
+
+		for _, tc := range []struct {
+			id, path string
+			status   int
+		}{{"parent-missing", "absent/leaf", 409}, {"file", "note", 422}, {"link", "link/leaf", 422}} {
+			if tc.id == "link" {
+				if runtime.GOOS == "windows" {
+					continue
+				}
+				if err := os.Symlink(root, filepath.Join(root, "link")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := domain.Workspace{ID: tc.id, HostID: "server", Root: filepath.Join(root, tc.path)}
+			w.request(t, "POST", "remote/admin/workspaces", target, 200)
+			w.request(t, "GET", "remote/workspaces/"+tc.id+"/directory", nil, tc.status)
+			w.request(t, "POST", "remote/admin/workspaces/"+tc.id+"/root", appremote.MissingWorkspaceRoot{Workspace: target, Address: confirmed.Address}, tc.status)
+		}
+		for _, name := range []string{"absent", "leaf"} {
+			if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("created a directory outside the registered root")
+			}
+		}
+		if runtime.GOOS != "windows" && os.Getuid() != 0 {
+			private := filepath.Join(root, "no-write")
+			if err := os.Mkdir(private, 0500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(private, 0700) })
+			target := domain.Workspace{ID: "no-write", HostID: "server", Root: filepath.Join(private, "leaf")}
+			w.request(t, "POST", "remote/admin/workspaces", target, 200)
+			w.request(t, "POST", "remote/admin/workspaces/no-write/root", appremote.MissingWorkspaceRoot{Workspace: target, Address: confirmed.Address}, 403)
+		}
+	})
 	var snapshot struct {
 		Content, Version string
 		Edit             bool `json:"can_edit"`

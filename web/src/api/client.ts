@@ -8,11 +8,15 @@ export interface RequestOptions extends RequestInit {
 
 export class APIError extends Error {
   status: number;
+  errorCode?: string;
+  data?: unknown;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, errorCode?: string, data?: unknown) {
     super(message);
     this.name = "APIError";
     this.status = status;
+    this.errorCode = errorCode;
+    this.data = data;
   }
 }
 
@@ -29,30 +33,30 @@ export async function request<T>(path: string, init: RequestOptions = {}): Promi
     headers,
   });
   if (!response.ok) {
-    const message = await responseErrorMessage(response);
+    const error = await responseError(response);
     if (response.status === 401 && authFailure === "expire") expireAuthentication();
-    throw new APIError(message, response.status);
+    throw error;
   }
 
   const payload = (await response.json()) as APIResponse<T>;
   if (payload.code !== 0) {
-    throw new APIError(errorMessage(payload.message, "请求失败，请稍后重试"), response.status);
+    throw new APIError(errorMessage(payload.message, "请求失败，请稍后重试"), response.status, payload.error_code, payload.data);
   }
   return payload.data;
 }
 
-async function responseErrorMessage(response: Response) {
+async function responseError(response: Response) {
   const fallback = httpStatusMessage(response.status, response.statusText);
   const contentType = response.headers.get("Content-Type") || "";
   if (!contentType.includes("application/json")) {
     const text = await response.text().catch(() => "");
-    return text.trim() || fallback;
+    return new APIError(text.trim() || fallback, response.status);
   }
   try {
     const payload = (await response.json()) as Partial<APIResponse<unknown>>;
-    return errorMessage(payload.message, fallback);
+    return new APIError(errorMessage(payload.message, fallback), response.status, payload.error_code, payload.data);
   } catch {
-    return fallback;
+    return new APIError(fallback, response.status);
   }
 }
 

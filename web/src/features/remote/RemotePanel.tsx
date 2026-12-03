@@ -70,7 +70,7 @@ function WorkspaceFiles({ workspace, setup, onJobSubmitted }: { workspace: Works
       <div className="min-w-0"><h2 className="text-lg font-semibold">工作空间文件</h2><p className="mt-1 flex items-center gap-2 break-all text-sm text-muted-foreground"><Server className="size-4 shrink-0"/>{workspace.host_id} · {workspace.root}</p></div>
       <Button variant="outline" size="sm" type="button" onClick={setup}>连接设置</Button>
     </div>
-    <DirectoryBrowser connectionRevision={connectionRevision} workspace={workspace.id} host={workspace.host_id} selected={name} onSelect={selectFile}/>
+    <DirectoryBrowser root={workspace.root} connectionRevision={connectionRevision} workspace={workspace.id} host={workspace.host_id} selected={name} onSelect={selectFile}/>
     <Disclosure title="按路径打开文件"><label className="grid gap-1 text-sm">工作空间内的相对路径<Input placeholder="例如 docs/README.md" value={name} onChange={e => selectFile(e.target.value)}/></label></Disclosure>
     {name && <section aria-label="文件操作" className="space-y-3 rounded-xl border p-4">
       <header className="flex flex-wrap items-center justify-between gap-2">

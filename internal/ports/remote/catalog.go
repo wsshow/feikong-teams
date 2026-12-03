@@ -10,6 +10,20 @@ import (
 // ErrDenied 隐藏未授权和不存在的资源之间的差异。
 var ErrDenied = errors.New("remote workspace access denied")
 
+// 工作空间根目录的状态由完成认证后的 SFTP 文件检查确定。
+var (
+	ErrRootMissing         = errors.New("workspace root does not exist")
+	ErrRootParentMissing   = errors.New("workspace parent directory does not exist")
+	ErrRootInvalid         = errors.New("workspace root must be a canonical directory without symlinks")
+	ErrDirectoryMissing    = errors.New("remote directory no longer exists")
+	ErrDirectoryPermission = errors.New("remote directory permission denied")
+)
+
+// RootCreator 只在用例层批准写入后创建已登记的工作空间根目录。
+type RootCreator interface {
+	CreateRoot(context.Context, remote.ReadTarget, func(func() error) error) error
+}
+
 // Catalog 保存主机、工作空间和显式的读取授权。
 type Catalog interface {
 	SetEditGrant(context.Context, string, string, bool) error

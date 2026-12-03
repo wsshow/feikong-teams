@@ -161,6 +161,7 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		return rt.WorkspaceJobs.SetJobPolicy(ctx, p)
 	}))
+	routes.POST("/workspaces/:id/root", rt.createRemoteWorkspaceRoot)
 	routes.POST("/workspaces", func(c *gin.Context) {
 		var w remote.Workspace
 		if err := c.ShouldBindJSON(&w); err != nil {

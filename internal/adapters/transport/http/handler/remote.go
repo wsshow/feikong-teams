@@ -132,31 +132,81 @@ func (rt *Runtime) RemoteDirectoryHandler() gin.HandlerFunc {
 		ctx, cancel := rt.newTaskContext(c.Request.Context())
 		defer cancel()
 		page, err := rt.RemoteCatalog.ListBrowserDirectory(appremote.WithBrowserScope(ctx, browserScope(c)), chain[0], c.Param("workspaceID"), c.Query("path"), c.Query("after"))
-		if err != nil {
-			switch {
-			case errors.Is(err, appremote.ErrConnectFirst):
-				Fail(c, http.StatusPreconditionRequired, "连接服务器后即可浏览此工作空间。")
-			case errors.Is(err, appremote.ErrInvalidPath):
-				Fail(c, 400, "目录路径无效")
-			case errors.Is(err, port.ErrDenied):
-				Fail(c, 403, "无法读取目录，请检查工作空间权限与服务器读取身份")
-			case errors.Is(err, appremote.ErrReadCapacity):
-				Fail(c, 429, "读取繁忙，请稍后重试")
-			case errors.Is(err, context.DeadlineExceeded):
-				Fail(c, 504, "读取目录超时")
-			default:
-				Fail(c, 502, "无法读取目录，请检查服务器连接、读取身份和目录权限")
-			}
-			return
-		}
 		if current := rt.remotePrincipal(c); current == nil {
 			return
 		} else if current[0] != chain[0] {
 			Fail(c, 403, "登录身份已变更")
 			return
 		}
+		if err != nil {
+			if missing, ok := err.(*appremote.MissingWorkspaceRoot); ok {
+				c.JSON(http.StatusNotFound, Response{Code: 1, ErrorCode: "workspace_root_missing", Message: "工作空间根目录不存在", Data: missing})
+			} else {
+				remoteDirectoryError(c, err, "无法读取目录，请检查服务器连接和读取身份")
+			}
+			return
+		}
 		OK(c, page)
 	}
+}
+
+func remoteDirectoryError(c *gin.Context, err error, fallback string) {
+	switch {
+	case errors.Is(err, appremote.ErrConnectFirst):
+		Fail(c, http.StatusPreconditionRequired, "请先连接服务器")
+	case errors.Is(err, appremote.ErrRootChanged):
+		Fail(c, http.StatusConflict, "工作空间的主机或目录已变更，请刷新工作空间后重试")
+	case errors.Is(err, port.ErrRootParentMissing):
+		Fail(c, http.StatusConflict, "上级目录不存在，请更正工作空间路径，或先在服务器上创建上级目录")
+	case errors.Is(err, port.ErrRootInvalid):
+		Fail(c, http.StatusUnprocessableEntity, "工作空间路径包含符号链接或同名文件，请选择实际目录")
+	case errors.Is(err, port.ErrDirectoryMissing):
+		Fail(c, http.StatusNotFound, "目录已不存在，请返回上级目录并刷新")
+	case errors.Is(err, port.ErrDirectoryPermission):
+		Fail(c, http.StatusForbidden, "服务器拒绝访问，请检查 SSH 登录用户的目录权限")
+	case errors.Is(err, port.ErrDenied):
+		Fail(c, http.StatusForbidden, "当前账号无权访问此工作空间")
+	case errors.Is(err, appremote.ErrInvalidPath):
+		Fail(c, http.StatusBadRequest, "目录路径无效")
+	case errors.Is(err, appremote.ErrReadCapacity):
+		Fail(c, http.StatusTooManyRequests, "服务器繁忙，请稍后重试")
+	case errors.Is(err, context.DeadlineExceeded):
+		Fail(c, http.StatusGatewayTimeout, "远程目录操作超时")
+	default:
+		Fail(c, http.StatusBadGateway, fallback)
+	}
+}
+
+func (rt *Runtime) createRemoteWorkspaceRoot(c *gin.Context) {
+	token, err := c.Cookie(authCookieName)
+	if err != nil || c.GetHeader("Authorization") != "" {
+		Fail(c, http.StatusForbidden, "请通过 Web 登录后创建工作空间目录")
+		return
+	}
+	var expected appremote.MissingWorkspaceRoot
+	if err := c.ShouldBindJSON(&expected); err != nil || expected.ID != c.Param("id") || expected.Root == "" || expected.HostID == "" || expected.Address == "" {
+		Fail(c, http.StatusBadRequest, "请确认要创建目录的工作空间、主机与路径")
+		return
+	}
+	release, accepted := rt.beginTask()
+	if !accepted {
+		Fail(c, http.StatusServiceUnavailable, "服务正在关闭")
+		return
+	}
+	defer release()
+	ctx, cancel := rt.newTaskContext(c.Request.Context())
+	defer cancel()
+	user := port.AdminAuditActor(ctx)
+	valid := func() bool {
+		auth := config.Get().Server.Auth
+		return auth.Enabled && auth.Username == user.ID && validateAuthToken(token, auth)
+	}
+	err = rt.RemoteCatalog.CreateBrowserRoot(appremote.WithBrowserScope(ctx, browserScope(c)), user, expected.ID, expected, valid)
+	if err != nil {
+		remoteDirectoryError(c, err, "创建目录失败，请检查服务器连接和上级目录的写入权限")
+		return
+	}
+	OK(c, nil)
 }
 
 // RemoteGrantHandler 以经过认证的管理员身份在线变更远程资源读取授权。
