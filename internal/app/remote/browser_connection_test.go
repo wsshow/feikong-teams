@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -133,14 +134,14 @@ func TestAgentTextGrantRequiresCurrentBrowserOwner(t *testing.T) {
 		t.Fatal("unexpected edit grant prompt")
 		return false
 	}
-	if err := c.CreateAgentText(ctx, w.ID, "index.html", "html", unexpected); !errors.Is(err, ErrTextReadOnly) {
+	if err := c.WriteAgentText(ctx, session.AssistantAgent, w.ID, "index.html", "html", "", unexpected); !errors.Is(err, ErrTextReadOnly) {
 		t.Fatalf("unexpected non-owner result: %v", err)
 	}
-	owner := WithBrowserEditOwner(ctx)
-	if err := c.CreateAgentText(WithoutBrowserConnections(owner), w.ID, "index.html", "html", unexpected); !errors.Is(err, port.ErrDenied) {
+	owner := WithBrowserEditOwner(ctx, nil)
+	if err := c.WriteAgentText(WithoutBrowserConnections(owner), session.AssistantAgent, w.ID, "index.html", "html", "", unexpected); !errors.Is(err, port.ErrDenied) {
 		t.Fatalf("queued turn retained permission: %v", err)
 	}
-	err := c.CreateAgentText(owner, w.ID, "index.html", "html", func(ctx context.Context, space domain.Workspace, grant bool) bool {
+	err := c.WriteAgentText(owner, session.AssistantAgent, w.ID, "index.html", "html", "", func(ctx context.Context, space domain.Workspace, grant bool) bool {
 		if space != w || !grant {
 			t.Fatal("incorrect scope for first write")
 		}
@@ -151,5 +152,20 @@ func TestAgentTextGrantRequiresCurrentBrowserOwner(t *testing.T) {
 	})
 	if !errors.Is(err, port.ErrDenied) || store.writable {
 		t.Fatalf("stale confirmation reopened edit access: %v", err)
+	}
+}
+
+func TestConcurrentBrowserLoginReservesPerHostCapacity(t *testing.T) {
+	c := NewCatalog(nil, nil)
+	request := func(id string) probeRequest { return probeRequest{browser: "browser", targets: []string{id}} }
+	c.probes[&activeProbe{browser: "browser", nodes: []domain.RouteNodeFacts{{ID: "first"}}}] = struct{}{}
+	if !c.canStartProbe(request("other")) || c.canStartProbe(request("first")) {
+		t.Fatal("distinct hosts must connect concurrently and duplicate requests must be excluded")
+	}
+	for i := range 31 {
+		c.browsers[browserKey{"other", strconv.Itoa(i)}] = &browserLease{}
+	}
+	if c.canStartProbe(request("other")) {
+		t.Fatal("in-flight connection did not reserve the last slot")
 	}
 }

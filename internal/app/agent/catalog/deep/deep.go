@@ -21,7 +21,7 @@ func NewAgent(ctx context.Context, subAgents []runtimeport.Agent) (runtimeport.A
 	if err != nil {
 		return nil, err
 	}
-	for _, toolName := range uniqueToolNames(*deepCfg.ExtraTools) {
+	for _, toolName := range tools.EffectiveGroupNames(ctx, *deepCfg.ExtraTools) {
 		baseTools, err := tools.GetToolsByName(ctx, toolName)
 		if err != nil {
 			return nil, fmt.Errorf("init tool %s: %w", toolName, err)
@@ -117,20 +117,4 @@ func deepMaxIterations(configured int) int {
 		return configured
 	}
 	return config.AgentIterations()
-}
-
-func uniqueToolNames(values []string) []string {
-	seen := make(map[string]struct{}, len(values))
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	return result
 }

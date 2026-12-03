@@ -12,7 +12,7 @@ import (
 	"fkteams/internal/app/workspace"
 	"fkteams/internal/domain/event"
 	domain "fkteams/internal/domain/remote"
-	"fkteams/internal/domain/session"
+
 	port "fkteams/internal/ports/remote"
 )
 
@@ -48,8 +48,7 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 	if user.Kind != "user" || !validPrincipal(user) || !resourceID.MatchString(id) || sessionValid == nil || !sessionValid() {
 		return port.ErrDenied
 	}
-	hash, err := hex.DecodeString(version)
-	if err != nil || len(hash) != 32 || hex.EncodeToString(hash) != version {
+	if !validTextVersion(version) {
 		return workspace.ErrInvalidVersion
 	}
 	return c.writeText(ctx, []domain.Principal{user}, id, name, content, version, sessionValid, nil)
@@ -58,9 +57,17 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 // ErrTextReadOnly 表示用户可访问工作空间，但尚未开通文本写权限。
 var ErrTextReadOnly = errors.New("workspace text write permission required")
 
-// CreateAgentText 通过本回合绑定的连接新建文本，所有者可在同一次确认中开通自己的编辑权限。
-func (c *Catalog) CreateAgentText(ctx context.Context, id, name, content string, confirm func(context.Context, domain.Workspace, bool) bool) error {
-	catalog, chain, err := DirectAccess(ctx, session.AssistantAgent)
+func validTextVersion(version string) bool {
+	hash, err := hex.DecodeString(version)
+	return err == nil && len(hash) == 32 && hex.EncodeToString(hash) == version
+}
+
+// WriteAgentText 将一次已确认的新建或按版本更新操作绑定到实际调用智能体和当前浏览器。
+func (c *Catalog) WriteAgentText(ctx context.Context, agent, id, name, content, version string, confirm func(context.Context, domain.Workspace, bool) bool) error {
+	if version != "" && !validTextVersion(version) {
+		return workspace.ErrInvalidVersion
+	}
+	catalog, chain, err := DirectAccess(ctx, agent)
 	if err != nil || catalog != c {
 		return port.ErrDenied
 	}
@@ -70,14 +77,33 @@ func (c *Catalog) CreateAgentText(ctx context.Context, id, name, content string,
 	if confirm == nil {
 		return port.ErrDenied
 	}
-	return c.writeText(ctx, chain, id, name, content, "", ctx.Value(callerKey{}).(callerAccess).valid, confirm)
+	return c.writeText(ctx, chain, id, name, content, version, ctx.Value(callerKey{}).(callerAccess).valid, confirm)
+}
+
+// CopyAgentText 在源工作空间授权保持有效期间，将已核对版本的快照提交到目标工作空间。
+func (c *Catalog) CopyAgentText(ctx context.Context, agent, sourceID, sourcePath, sourceVersion, targetID, targetPath, targetVersion string, confirm func(context.Context, domain.Workspace, bool) bool) error {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c {
+		return port.ErrDenied
+	}
+	_, err = withWorkspaceAccess(c, ctx, chain, sourceID, event.ActionRemoteSync, validFileName(sourcePath), true, nil, func(ctx context.Context, t domain.ReadTarget, reader port.FileReader) (struct{}, error) {
+		source, err := reader.ReadFile(ctx, t, sourcePath)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if workspace.TextVersion(source) != sourceVersion {
+			return struct{}{}, workspace.ErrVersionConflict
+		}
+		return struct{}{}, c.WriteAgentText(ctx, agent, targetID, targetPath, string(source), targetVersion, confirm)
+	})
+	return err
 }
 
 func (c *Catalog) writeText(ctx context.Context, chain []domain.Principal, id, name, content, version string, sessionValid func() bool, confirm func(context.Context, domain.Workspace, bool) bool) error {
 	if !validFileName(name) || len(content) > 1<<20 || !utf8.ValidString(content) {
 		return ErrInvalidText
 	}
-	create := confirm != nil
+	create := version == ""
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	c.mu.Lock()
@@ -86,7 +112,7 @@ func (c *Catalog) writeText(ctx context.Context, chain []domain.Principal, id, n
 	if lease != nil {
 		writer = lease.files
 	}
-	if err == nil && create && lease == nil {
+	if err == nil && confirm != nil && lease == nil {
 		err = ErrConnectFirst
 	}
 	if err == nil && writer == nil {
@@ -97,7 +123,7 @@ func (c *Catalog) writeText(ctx context.Context, chain []domain.Principal, id, n
 		canEdit, err = c.store.CanEdit(ctx, id, chain[0].ID)
 	}
 	access, _ := ctx.Value(callerKey{}).(callerAccess)
-	if err == nil && !canEdit && (!create || !access.editOwner) {
+	if err == nil && !canEdit && (confirm == nil || !access.editOwner) {
 		err = errors.Join(port.ErrDenied, ErrTextReadOnly)
 	}
 	if err == nil && len(c.active) >= 32 {
@@ -111,7 +137,7 @@ func (c *Catalog) writeText(ctx context.Context, chain []domain.Principal, id, n
 	c.active[op] = struct{}{}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.active, op); c.mu.Unlock() }()
-	if create {
+	if confirm != nil {
 		if !confirm(ctx, target.Workspace, !canEdit) {
 			return port.ErrDenied
 		}

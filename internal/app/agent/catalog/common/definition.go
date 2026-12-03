@@ -220,13 +220,8 @@ func cleanerFromContext(ctx context.Context) *resources.Cleaner {
 }
 
 func resolveNamedToolGroups(ctx context.Context, names []string, cleaner *resources.Cleaner) ([]runtimeport.Tool, error) {
-	seen := make(map[string]bool, len(names))
 	var result []runtimeport.Tool
-	for _, name := range names {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
+	for _, name := range tools.EffectiveGroupNames(ctx, names) {
 		resolved, err := tools.GetToolsByNameWithCleaner(ctx, name, cleaner)
 		if err != nil {
 			return nil, fmt.Errorf("init tool %s: %w", name, err)

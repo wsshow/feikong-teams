@@ -133,6 +133,7 @@ export function ToolSelectField({
   const optionByName = new Map(options.map((option) => [option.name, option]));
   const normalizedQuery = query.trim().toLowerCase();
   const visibleOptions = options.filter((option) => {
+    if (option.name === "ssh" && !selectedSet.has("ssh")) return false;
     if (!normalizedQuery) return true;
     return `${option.name} ${option.label} ${option.description || ""} ${option.category || ""}`.toLowerCase().includes(normalizedQuery);
   });

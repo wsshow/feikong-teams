@@ -67,7 +67,21 @@ func (s *Database) AddJob(ctx context.Context, owner, key, digest string, spec d
 
 // Jobs 返回用户最近一百个作业。
 func (s *Database) Jobs(ctx context.Context, owner string) ([]d.Job, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+jobColumns+" FROM remote_jobs WHERE owner=? ORDER BY seq DESC LIMIT 100", owner)
+	return s.jobList(ctx, "SELECT "+jobColumns+" FROM remote_jobs WHERE owner=? ORDER BY seq DESC LIMIT 100", owner)
+}
+
+// WorkspaceJobs 查询单个所有者在指定工作空间中最近的一百项作业。
+func (s *Database) WorkspaceJobs(ctx context.Context, owner, workspace string) ([]d.Job, error) {
+	return s.jobList(ctx, "SELECT "+jobColumns+" FROM remote_jobs WHERE owner=? AND json_extract(spec,'$.workspace')=? ORDER BY seq DESC LIMIT 100", owner, workspace)
+}
+
+// WorkspaceJob 同时校验作业的所有者和工作空间。
+func (s *Database) WorkspaceJob(ctx context.Context, owner, workspace, id string) (d.Job, error) {
+	return scanJob(s.db.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM remote_jobs WHERE id=? AND owner=? AND json_extract(spec,'$.workspace')=?", id, owner, workspace))
+}
+
+func (s *Database) jobList(ctx context.Context, query string, args ...any) ([]d.Job, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

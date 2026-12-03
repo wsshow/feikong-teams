@@ -79,9 +79,9 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 
 	taskService := apptask.NewService(taskstore.NewStore(documents, filepath.Join(appdata.Dir(), "assistant", "tasks.json")))
 	registrations := []apptools.ToolGroupRegistration{
-		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "浏览和读取远程文件，个人助手可在已连接的工作空间新建文本。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_info", "remote_read", "remote_list_dir", "remote_create_text"}},
+		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "所有智能体共用远程工作空间连接，查询主机、浏览文件和编辑文本。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_info", "remote_read", "remote_list_dir", "remote_create_text", "remote_edit", "remote_info_many", "remote_read_many", "remote_find", "remote_upload", "remote_download", "remote_task_list", "remote_task_get", "remote_task_output", "remote_task_cancel", "remote_hosts", "remote_capabilities", "remote_sync", "remote_task_submit"}},
 			Factory: func(ctx apptools.ToolResolveContext) ([]runtimeport.Tool, error) {
-				return remotefiles.GetTools(ctx.AgentID)
+				return remotefiles.GetTools(ctx.AgentID, ctx.WorkspaceDir)
 			}},
 		{
 			Info:    apptools.ToolGroupInfo{Name: "tasks", DisplayName: "持续任务", Description: "保存用户目标、进展、下一步和交付结果，支持跨回合续办。", Category: "协作", Builtin: true, IncludedTools: []string{"task_list", "task_save"}},
@@ -293,8 +293,8 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 		{
 			Info: apptools.ToolGroupInfo{
 				Name:          "ssh",
-				DisplayName:   "SSH",
-				Description:   "连接远程服务器执行命令、上传下载文件和查看目录，需要先配置 SSH 连接信息。",
+				DisplayName:   "SSH（兼容旧配置）",
+				Description:   "默认使用「远程」页连接。已有专属 SSH 配置继续使用原命令及传输工具。",
 				Category:      "运维",
 				Builtin:       true,
 				IncludedTools: []string{"ssh_execute", "ssh_upload", "ssh_download", "ssh_list_dir"},

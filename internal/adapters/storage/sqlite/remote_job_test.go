@@ -31,6 +31,19 @@ func TestJobRestartAndOwnerIsolation(t *testing.T) {
 	if rows, err := db.Jobs(ctx, "other"); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
+	for _, scope := range []struct {
+		owner, workspace string
+		allowed          bool
+	}{{"first", "docs", true}, {"other", "docs", false}, {"first", "other-workspace", false}} {
+		rows, err := db.WorkspaceJobs(ctx, scope.owner, scope.workspace)
+		if err != nil || (len(rows) == 1) != scope.allowed {
+			t.Fatal(scope, rows, err)
+		}
+		entry, err := db.WorkspaceJob(ctx, scope.owner, scope.workspace, j.ID)
+		if (err == nil) != scope.allowed || scope.allowed && entry.ID != j.ID {
+			t.Fatal(scope, entry, err)
+		}
+	}
 	if next, err := db.NextJob(ctx); err != nil || next.State != d.Running {
 		t.Fatal(next, err)
 	}

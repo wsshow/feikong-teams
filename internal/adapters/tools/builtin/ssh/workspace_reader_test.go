@@ -66,9 +66,13 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 					continue
 				}
 				switch {
-				case req.Type == "exec" && sub.Name == "uptime":
+				case req.Type == "exec" && (sub.Name == "uptime" || sub.Name == "uname -srm"):
 					_ = req.Reply(true, nil)
-					_, _ = channel.Write([]byte("up 2 days\n"))
+					output := "up 2 days\n"
+					if sub.Name == "uname -srm" {
+						output = "fixture system\n"
+					}
+					_, _ = channel.Write([]byte(output))
 					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "subsystem" && sub.Name == "sftp":
 					_ = req.Reply(true, nil)
@@ -432,7 +436,7 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		}
 		enabled := true
 		runCtx := appremote.WithDirectAccess(ctx, catalog, user.ID, "remote", func() bool { return enabled })
-		tools, err := remotefiles.GetTools("remote")
+		tools, err := remotefiles.GetTools("remote", t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}

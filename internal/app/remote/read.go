@@ -98,6 +98,39 @@ func (c *Catalog) ReadAgentFile(ctx context.Context, agent, id, name string, con
 	})
 }
 
+// FileReadResult 是批量读取中单个路径的数据或错误。
+type FileReadResult struct {
+	Path string
+	Data []byte
+	Err  error
+}
+
+// ReadAgentFiles 将整批结果的释放绑定到同一次授权、取消和审计检查。
+func (c *Catalog) ReadAgentFiles(ctx context.Context, agent, id string, paths []string, confirm func(context.Context, string) bool) ([]FileReadResult, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c {
+		return nil, port.ErrDenied
+	}
+	if len(paths) == 0 || len(paths) > 8 {
+		return nil, ErrInvalidPath
+	}
+	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteReadMany, true, true, confirm, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) ([]FileReadResult, error) {
+		items := make([]FileReadResult, len(paths))
+		for i, name := range paths {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			items[i].Path = name
+			if !validFileName(name) {
+				items[i].Err = ErrInvalidPath
+				continue
+			}
+			items[i].Data, items[i].Err = source.ReadFile(ctx, t, name)
+		}
+		return items, nil
+	})
+}
+
 func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, name string, browser bool, confirm func(context.Context, string) bool) (data []byte, err error) {
 	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteReadFile, validFileName(name), browser, confirm, func(ctx context.Context, target domain.ReadTarget, reader port.FileReader) ([]byte, error) {
 		return reader.ReadFile(ctx, target, name)
@@ -105,7 +138,7 @@ func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, na
 }
 
 // AgentHostInfo 查询本回合已连接工作空间的主机状态。
-func (c *Catalog) AgentHostInfo(ctx context.Context, agent, id string) (*domain.HostInfo, error) {
+func (c *Catalog) AgentHostInfo(ctx context.Context, agent, id, detail string) (*domain.HostInfo, error) {
 	catalog, chain, err := DirectAccess(ctx, agent)
 	if err != nil || c != catalog {
 		return nil, port.ErrDenied
@@ -115,7 +148,25 @@ func (c *Catalog) AgentHostInfo(ctx context.Context, agent, id string) (*domain.
 		if !ok {
 			return nil, ErrConnectFirst
 		}
-		return files.HostInfo(ctx, t)
+		return files.HostInfo(ctx, t, detail)
+	})
+}
+
+// AgentCapabilities 返回当前已连接工作空间的 SFTP 能力及用户的文本编辑授权。
+func (c *Catalog) AgentCapabilities(ctx context.Context, agent, id string) (*domain.FileCapabilities, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c {
+		return nil, port.ErrDenied
+	}
+	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteCapabilities, true, true, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.FileCapabilities, error) {
+		files, ok := source.(port.BrowserFiles)
+		if !ok {
+			return nil, ErrConnectFirst
+		}
+		caps := files.FileCapabilities()
+		canEdit, err := c.store.CanEdit(ctx, t.Workspace.ID, chain[0].ID)
+		caps.TextEditGranted = canEdit
+		return &caps, err
 	})
 }
 
@@ -232,7 +283,7 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	}
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, browser)
-	if err == nil && action == event.ActionRemoteHostInfo && lease == nil {
+	if err == nil && (action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync) && lease == nil {
 		err = ErrConnectFirst
 	}
 	if err != nil {

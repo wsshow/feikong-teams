@@ -246,7 +246,7 @@ func (rt *Runtime) withBrowserRemoteCaller(ctx context.Context, c *gin.Context, 
 	ctx = rt.withRemoteCaller(appremote.WithBrowserScope(ctx, scope), RequestAuthToken(c), agent)
 	// 对话内开通本人编辑权限，与目录管理入口使用相同的 Cookie 登录和同源检查。
 	if checkBrowserOwnerOrigin(c.Request) == nil {
-		ctx = appremote.WithBrowserEditOwner(ctx)
+		ctx = appremote.WithBrowserEditOwner(ctx, rt.WorkspaceJobs)
 	}
 	return ctx
 }

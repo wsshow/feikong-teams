@@ -646,6 +646,7 @@ function AgentCatalogEditor({
         onChange={(tools) => onChange({ ...agent, tools, ssh: tools.includes("ssh") ? agent.ssh : undefined })}
       />
       {usesSSH ? (
+        <details open={Boolean(agent.ssh?.host) || undefined}><summary className="cursor-pointer">专属 SSH 配置（默认复用远程页面连接）</summary>
         <div className="grid gap-3 rounded-xl border border-border/75 bg-background/45 p-3 md:grid-cols-3">
           <TextField label="SSH 主机" value={ssh.host} placeholder="ip:port" disabled={readOnly} onChange={(value) => onChange({ ...agent, ssh: { ...(agent.ssh || {}), host: value } })} />
           <TextField label="主机密钥文件（服务端路径）" value={ssh.known_hosts_file} disabled={readOnly} onChange={(known_hosts_file) => onChange({ ...agent, ssh: { ...ssh, known_hosts_file } })} />
@@ -658,6 +659,7 @@ function AgentCatalogEditor({
             onChange={(value) => onChange({ ...agent, ssh: { ...(agent.ssh || {}), password: value } })}
           />
         </div>
+        </details>
       ) : null}
       <Field
         label="系统提示词"

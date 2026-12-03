@@ -36,6 +36,7 @@ import (
 )
 
 type probeWeb struct {
+	db                     *sqlite.Database
 	url, password, session string
 	client                 *http.Client
 	rt                     *handler.Runtime
@@ -59,6 +60,7 @@ func startProbeWeb(t *testing.T) *probeWeb {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	w.db = db
 	c := appremote.NewCatalog(db, WorkspaceReader{})
 	jobs := appremote.NewJobs(c, db)
 	if err := jobs.Start(context.Background()); err != nil {
@@ -318,7 +320,8 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	}
 	pin := gossh.FingerprintSHA256(signer.PublicKey())
 	tryConnect(pin, "verified")
-	tools, err := remotefiles.GetTools(domainsession.AssistantAgent)
+	localRoot := t.TempDir()
+	tools, err := remotefiles.GetTools(domainsession.AssistantAgent, localRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,13 +342,13 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chatTool := func(browser *probeWeb, name, args string) string {
+	runTool := func(browser *probeWeb, agent, name, args string) string {
 		t.Helper()
 		raw, err := json.Marshal(rtport.ToolInvocation{Name: name, Arguments: args})
 		if err != nil {
 			t.Fatal(err)
 		}
-		browser.request(t, "POST", "chat", map[string]string{"agent_name": domainsession.AssistantAgent, "message": string(raw)}, 200)
+		browser.request(t, "POST", "chat", map[string]string{"agent_name": agent, "message": string(raw)}, 200)
 		select {
 		case result := <-results:
 			return result
@@ -353,6 +356,19 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal("runner did not call the tool")
 			return ""
 		}
+	}
+	chatTool := func(browser *probeWeb, name, args string) string {
+		return runTool(browser, domainsession.AssistantAgent, name, args)
+	}
+	remoteTools, err := remotefiles.GetTools("remote", localRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.rt.RunnerCache.GetOrCreate("agent_remote", func() (rtport.Runner, error) {
+		return remoteToolRunner{tools: remoteTools, results: results, answer: answer}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if got := chatTool(w, "remote_workspaces", "{}"); !strings.Contains(got, `"id":"docs"`) {
 		t.Fatalf("assistant cannot see connected workspace: %s", got)
@@ -529,6 +545,87 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(root, "note")); err != nil || string(got) != "updated" {
 		t.Fatal("authorized text edit missing")
 	}
+	t.Run("workspace operations share the registered connection", func(t *testing.T) {
+		call := func(name string, args any) string {
+			t.Helper()
+			raw, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return runTool(w, "remote", name, string(raw))
+		}
+		input := map[string]string{"workspace_id": "docs", "path": "another.txt"}
+		var file struct{ Text, Version string }
+		if err := json.Unmarshal([]byte(call("remote_read", input)), &file); err != nil || file.Text != "next" || file.Version == "" {
+			t.Fatal("missing version")
+		}
+		input["expected_version"] = file.Version
+		input["content"] = "changed"
+		if got := call("remote_edit", input); !strings.Contains(got, `"saved":true`) {
+			t.Fatal(got)
+		}
+		<-prompts
+		if got := call("remote_edit", input); !strings.Contains(got, "文件版本不匹配") {
+			t.Fatal(got)
+		}
+		<-prompts
+		if got := call("remote_read_many", map[string]any{"workspace_id": "docs", "paths": []string{"another.txt", "../escape"}}); !strings.Contains(got, "changed") || !strings.Contains(got, "error_message") {
+			t.Fatal(got)
+		}
+		if got := call("remote_find", map[string]string{"workspace_id": "docs", "pattern": "*.txt", "text": "changed"}); !strings.Contains(got, `"path":"another.txt"`) || !strings.Contains(got, `"line":1`) {
+			t.Fatal(got)
+		}
+		if got := call("remote_find", map[string]string{"workspace_id": "docs", "path": "../escape"}); !strings.Contains(got, "error_message") {
+			t.Fatal("escaped root")
+		}
+		if got := call("remote_capabilities", input); !strings.Contains(got, `"text_edit_granted":true`) {
+			t.Fatal(got)
+		}
+		transfer := map[string]string{"workspace_id": "docs", "remote_path": "another.txt", "local_path": "copy.txt"}
+		if got := call("remote_download", transfer); !strings.Contains(got, `"completed":true`) {
+			t.Fatal(got)
+		}
+		<-prompts
+		if got := call("remote_download", transfer); !strings.Contains(got, "已存在") {
+			t.Fatal(got)
+		}
+		<-prompts
+		transfer["remote_path"] = "uploaded.txt"
+		if got := call("remote_upload", transfer); !strings.Contains(got, `"completed":true`) {
+			t.Fatal(got)
+		}
+		<-prompts
+		if got, err := os.ReadFile(filepath.Join(root, "uploaded.txt")); err != nil || string(got) != "changed" {
+			t.Fatal("upload content mismatch")
+		}
+		transfer["local_path"] = "../outside"
+		if got := call("remote_upload", transfer); !strings.Contains(got, "error_message") {
+			t.Fatal("local path escaped")
+		}
+		job, err := w.db.AddJob(context.Background(), "operator", "from-web", "fixture", domain.CheckSpec{Workspace: "docs", Path: "note", Timeout: 15})
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobArgs := map[string]string{"workspace_id": "docs", "job_id": job.ID}
+		for _, name := range []string{"remote_task_list", "remote_task_get", "remote_task_output", "remote_task_cancel"} {
+			if got := call(name, jobArgs); !strings.Contains(got, job.ID) {
+				t.Fatal(name, got)
+			}
+			if name == "remote_task_cancel" {
+				<-prompts
+			}
+		}
+		jobArgs["workspace_id"] = "missing"
+		if got := call("remote_task_get", jobArgs); !strings.Contains(got, "error_message") || strings.Contains(got, job.ID) {
+			t.Fatal("cross-workspace job access")
+		}
+		if got := call("remote_task_list", input); strings.Contains(got, "error_message") {
+			t.Fatal(got)
+		}
+		if got := call("remote_task_get", map[string]string{"workspace_id": "docs", "job_id": "unknown"}); !strings.Contains(got, "error_message") {
+			t.Fatal("unknown job disclosed")
+		}
+	})
 	if authentications.Load() != 1 {
 		t.Fatal("file operations repeated SSH authentication")
 	}
@@ -548,7 +645,11 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			}
 		}()
 		w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "second", Address: second.Addr().String()}, 200)
-		w.request(t, "POST", "remote/admin/workspaces", domain.Workspace{ID: "second-docs", HostID: "second", Root: root}, 200)
+		secondRoot, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.request(t, "POST", "remote/admin/workspaces", domain.Workspace{ID: "second-docs", HostID: "second", Root: secondRoot}, 200)
 		w.request(t, "POST", "remote/admin/hosts/second/password-login", map[string]any{"username": "reader", "password": []byte(password), "host_key": pin, "connect_files": true}, 200)
 		visible := chatTool(w, "remote_workspaces", "{}")
 		if !strings.Contains(visible, `"id":"docs"`) || !strings.Contains(visible, `"id":"second-docs"`) {
@@ -565,12 +666,71 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 				t.Fatal("missing disk statistics")
 			}
 		}
+		batch := func(failed bool) {
+			t.Helper()
+			got := runTool(w, "remote", "remote_info_many", `{"workspace_ids":["docs","second-docs"]}`)
+			var response struct {
+				Targets []struct {
+					WorkspaceID string `json:"workspace_id"`
+					User        string
+					Error       string `json:"error_message"`
+				}
+			}
+			if err := json.Unmarshal([]byte(got), &response); err != nil || len(response.Targets) != 2 || response.Targets[0].WorkspaceID != "docs" || response.Targets[0].User != "reader" || response.Targets[1].WorkspaceID != "second-docs" || (response.Targets[1].Error != "") != failed {
+				t.Fatal(got)
+			}
+		}
+		batch(false)
+		hosts := chatTool(w, "remote_hosts", "{}")
+		if !strings.Contains(hosts, `"host_id":"second"`) || !strings.Contains(hosts, `"host_id":"server"`) {
+			t.Fatal(hosts)
+		}
+		if got := chatTool(w, "remote_info_many", `{"workspace_ids":["docs","second-docs"],"detail":"system"}`); strings.Count(got, "fixture system") != 2 {
+			t.Fatal(got)
+		}
+		if got := chatTool(w, "remote_info", `{"workspace_id":"docs","detail":"arbitrary"}`); !strings.Contains(got, "error_message") {
+			t.Fatal("accepted unknown detail")
+		}
+		syncArgs := map[string]any{"source_workspace": "docs", "source_path": "another.txt", "target_workspace": "second-docs", "target_path": "copy.txt"}
+		syncFile := func() string {
+			t.Helper()
+			args, err := json.Marshal(syncArgs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return runTool(w, "remote", "remote_sync", string(args))
+		}
+		var preview struct {
+			Source string `json:"source_version"`
+			Target string `json:"target_version"`
+		}
+		out := syncFile()
+		if err := json.Unmarshal([]byte(out), &preview); err != nil || preview.Target != "missing" || preview.Source == "" {
+			t.Fatal(out)
+		}
+		if _, err := os.Lstat(filepath.Join(secondRoot, "copy.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("preview wrote target")
+		}
+		syncArgs["apply"] = true
+		syncArgs["source_version"] = preview.Source
+		syncArgs["target_version"] = preview.Target
+		if got := syncFile(); !strings.Contains(got, `"applied":true`) {
+			t.Fatal(got)
+		}
+		<-prompts
+		if data, err := os.ReadFile(filepath.Join(secondRoot, "copy.txt")); err != nil || string(data) != "changed" {
+			t.Fatal("sync missed target")
+		}
+		if got := syncFile(); !strings.Contains(got, "版本与预览不一致") {
+			t.Fatal("stale preview accepted")
+		}
 		status("docs", "server")
 		status("second-docs", "second")
 		if output := chatTool(&other, "remote_info", `{"workspace_id":"docs"}`); !strings.Contains(output, "error_message") {
 			t.Fatal("another browser obtained host status")
 		}
 		w.request(t, "POST", "remote/admin/hosts/second/disconnect", nil, 200)
+		batch(true)
 		if output := chatTool(w, "remote_info", `{"workspace_id":"second-docs"}`); !strings.Contains(output, "error_message") {
 			t.Fatal("disconnected host returned status")
 		}

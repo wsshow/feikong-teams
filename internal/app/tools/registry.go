@@ -136,17 +136,40 @@ func (r *ToolGroupRegistry) Register(reg ToolGroupRegistration) error {
 	return nil
 }
 
+func (c ToolResolveContext) groupName(name string) string {
+	if name == "ssh" && (c.SSH == nil || *c.SSH == (SSHConfig{})) {
+		return "remote"
+	}
+	return name
+}
+
+// EffectiveGroupNames 合并指向同一共享连接工具组的声明，并保留显式配置的旧 SSH 工具。
+func EffectiveGroupNames(ctx context.Context, names []string) []string {
+	registry, _ := RegistryFromContext(ctx)
+	resolve := registry.ResolveContextFor(ctx, nil)
+	seen := make(map[string]bool, len(names))
+	result := make([]string, 0, len(names))
+	for _, name := range names {
+		name = resolve.groupName(name)
+		if name != "" && !seen[name] {
+			result = append(result, name)
+			seen[name] = true
+		}
+	}
+	return result
+}
+
 func (r *ToolGroupRegistry) Resolve(ctx context.Context, name string, cleaner *resources.Cleaner) ([]runtimeport.Tool, bool, error) {
 	if r == nil {
 		return nil, false, fmt.Errorf("tool group registry is nil")
 	}
+	resolveCtx := r.ResolveContextFor(ctx, cleaner)
 	r.mu.RLock()
-	entry, ok := r.groups[name]
+	entry, ok := r.groups[resolveCtx.groupName(name)]
 	r.mu.RUnlock()
 	if !ok {
 		return nil, false, nil
 	}
-	resolveCtx := r.ResolveContextFor(ctx, cleaner)
 	tools, err := entry.factory(resolveCtx)
 	if err != nil {
 		return nil, true, err

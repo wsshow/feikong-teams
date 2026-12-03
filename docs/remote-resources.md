@@ -22,7 +22,18 @@ fkteams remote revoke-read docs user alice
 
 侧栏“远程”（/remote）展示当前账号的工作空间、主机和根目录，可刷新授权列表。Web 与 API 模式通过 `GET /api/fkteams/remote/workspaces` 查询当前登录用户获准读取的工作空间。使用现有登录 Cookie 或 Bearer 凭据，响应中每项包括 id、host_id 和 root。未授权任何工作空间时返回空列表。未提供专用只读凭据且 Web 登录关闭时，此接口返回 HTTP 401。当前 Web 登录使用配置中的单个用户。
 
-目录操作本身不拨号，不导入旧 Agent SSH 配置。自定义角色的旧 ssh 工具继续使用原有配置。内置 @remote 使用下文的只读工作空间工具。
+目录操作本身不拨号，不导入旧 Agent SSH 配置。个人助手、内置 @remote 和选择 remote 的自定义角色使用同一组工具。旧角色只选 ssh 且未指定独立身份时，也从同一目录选择目标；显式设置过独立 SSH 身份的角色沿用既有配置。
+
+## 在助手中同时管理多台服务器
+
+在「远程」分别连接主机并登记工作空间。例如可以问「比较 cc 和 staging 的磁盘空间」「在 cc 的 Go 文件中找 timeout」「把 cc 的 index.html 同步到 staging」。每个目标使用明确的工作空间 ID，切换页面选中的主机不会改变工具调用的目标。
+
+| 操作 | 对话工具及行为 |
+| --- | --- |
+| 发现与状态 | `remote_hosts` 按主机列出可见工作空间，`remote_workspaces` 列出工作空间。用 `remote_capabilities` 查看 SFTP 扩展及应用编辑权限。`remote_info` 查询单个目标，`remote_info_many` 一次接收 1–16 个工作空间、至多 4 个并发，各自报告结果或错误。可选操作系统、进程名与 PID、systemd 服务列表，具体字段取决于远端环境。 |
+| 文件 | `remote_list_dir` 分页列目录，`remote_find` 搜索目录树、文件名通配符或 UTF-8 原文，返回属性与首次匹配行号，并标记截断或跳过的项目。`remote_read` 与 `remote_read_many`（1–8 个路径）读取文本，每个文件最多向模型返回 16 KiB。完整读取会返回可用于 `remote_edit` 的内容版本。新文本用 `remote_create_text` 创建。 |
+| 传输和同步 | `remote_upload` 将本地工作空间的 UTF-8 文本上传至新路径，`remote_download` 将远程普通文件下载至新的本地路径。单文件上限 1 MiB，写入前确认。`remote_sync` 比较两个工作空间的单个文本，默认只返回差异类型、字节数和双方版本。提交时重新核验版本，确认后写入目标。 |
+| 作业 | `remote_task_submit` 按稳定请求键提交后台文件版本核验，`remote_task_list`、`remote_task_get`、`remote_task_output`、`remote_task_cancel` 查询状态、读取状态变化和取消。后台工作进程使用工作空间的独立读取身份。 |
 
 ## 浏览工作空间目录与下载文件
 

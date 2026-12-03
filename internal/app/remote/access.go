@@ -16,6 +16,7 @@ type callerAccess struct {
 	valid       func() bool
 	connections map[browserKey]*browserLease
 	editOwner   bool
+	jobs        *Jobs
 }
 
 // WithDirectAccess 绑定一次已认证的直接智能体调用，鉴权函数随任务结束释放。
@@ -36,11 +37,12 @@ func WithDirectAccess(ctx context.Context, catalog *Catalog, user, agent string,
 }
 
 // WithBrowserEditOwner 标记已通过实例所有者校验的浏览器回合，允许本人确认开通工作空间编辑权限。
-func WithBrowserEditOwner(ctx context.Context) context.Context {
+func WithBrowserEditOwner(ctx context.Context, jobs *Jobs) context.Context {
 	a, ok := ctx.Value(callerKey{}).(callerAccess)
 	if !ok || len(a.connections) == 0 {
 		return ctx
 	}
+	a.jobs = jobs
 	a.editOwner = true
 	return context.WithValue(ctx, callerKey{}, a)
 }
@@ -52,6 +54,7 @@ func WithoutBrowserConnections(ctx context.Context) context.Context {
 		return ctx
 	}
 	a.connections = nil
+	a.jobs = nil
 	a.editOwner = false
 	return context.WithValue(ctx, callerKey{}, a)
 }

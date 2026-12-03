@@ -105,6 +105,31 @@ type probeRequest struct {
 	direct                 *passwordLogin
 }
 
+// 调用方持有目录锁。为尚在认证的浏览器连接预留名额，同一目标避免重复拨号。
+func (c *Catalog) canStartProbe(req probeRequest) bool {
+	if len(c.probes) >= 8 {
+		return false
+	}
+	if req.browser == "" {
+		return req.scope != "" || len(c.probes) == 0
+	}
+	key := browserKey{req.browser, req.targets[0]}
+	count := len(c.browsers)
+	for probe := range c.probes {
+		if probe.browser == "" {
+			continue
+		}
+		other := browserKey{probe.browser, probe.nodes[0].ID}
+		if other == key {
+			return false
+		}
+		if c.browsers[other] == nil {
+			count++
+		}
+	}
+	return c.browsers[key] != nil || count < 32
+}
+
 func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result domain.ProbeResult, err error) {
 	prefix, targets := req.prefix, req.targets
 	if len(targets) < 1 || len(targets) > 2 || req.limit < 0 || req.limit > 32 || len(prefix) > req.limit {
@@ -116,11 +141,7 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 	defer cancel(nil)
 	c := p.catalog
 	c.mu.Lock()
-	if req.browser != "" && len(c.browsers) >= 32 && c.browsers[browserKey{req.browser, targets[0]}] == nil {
-		c.mu.Unlock()
-		return result, ErrReadCapacity
-	}
-	if len(c.probes) >= 8 || (req.scope == "" && len(c.probes) > 0) {
+	if !c.canStartProbe(req) {
 		c.mu.Unlock()
 		return result, ErrReadCapacity
 	}
