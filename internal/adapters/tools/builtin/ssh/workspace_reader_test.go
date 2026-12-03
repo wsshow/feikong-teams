@@ -11,6 +11,7 @@ import (
 	"fkteams/internal/app/tools/ask"
 	"fkteams/internal/app/tools/remotefiles"
 	rt "fkteams/internal/ports/runtime"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -170,6 +171,37 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		w.request(t, "POST", admin+"hosts", domain.Host{ID: "target", Address: editHost.Addr().String()}, 200)
 		w.request(t, "PUT", admin+"hosts/target/profile", target.Profile, 200)
 		w.request(t, "POST", admin+"workspaces", domain.Workspace{ID: "docs", HostID: "target", Root: root}, 200)
+		const directory = "remote/workspaces/docs/directory"
+		var listing domain.DirectoryPage
+		if err := json.Unmarshal(w.request(t, "GET", directory, nil, 200), &listing); err != nil || len(listing.Entries) != 1 || listing.Entries[0].Name != "doc" || listing.Entries[0].Size != 9 {
+			t.Fatalf("wrong directory or symlink exposed: %+v %v", listing, err)
+		}
+		w.request(t, "GET", directory+"?path=link", nil, 502)
+		w.request(t, "GET", directory+"?path=../outside", nil, 400)
+		w.request(t, "GET", directory+"?path=/etc", nil, 400)
+		w.request(t, "GET", directory+"?path=doc", nil, 502)
+		bulk := filepath.Join(root, "pages")
+		if err := os.Mkdir(bulk, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 201 {
+			if err := os.WriteFile(filepath.Join(bulk, fmt.Sprintf("item-%03d", i)), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first := domain.DirectoryPage{}
+		if err := json.Unmarshal(w.request(t, "GET", directory+"?path=pages", nil, 200), &first); err != nil || len(first.Entries) != 200 || first.Next != "item-199" {
+			t.Fatal("incorrect directory cursor", first.Next, err)
+		}
+		last := domain.DirectoryPage{}
+		if err := json.Unmarshal(w.request(t, "GET", directory+"?path=pages&after="+first.Next, nil, 200), &last); err != nil || len(last.Entries) != 1 || last.Entries[0].Name != "item-200" || last.Next != "" {
+			t.Fatal("incorrect final page", last, err)
+		}
+
+		own := map[string]any{"subject": domain.Principal{Kind: "user", ID: "operator"}, "allow": false}
+		w.request(t, "PUT", admin+"workspaces/docs/grants", own, 200)
+		w.request(t, "GET", directory, nil, 403)
+
 		middle := startProbeHost(t, "middle", identity, []string{editHost.Addr().String()}, nil)
 		entry := startProbeHost(t, "entry", identity, []string{middle.node.Address}, nil)
 		for _, jump := range []domain.RouteNodeFacts{entry.node, middle.node} {

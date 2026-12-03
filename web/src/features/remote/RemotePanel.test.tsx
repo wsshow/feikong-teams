@@ -49,6 +49,7 @@ test("manager revokes the displayed subject on the selected workspace", async ()
   const root = createRoot(container);
   try {
     await act(async () => root.render(<RemotePanel />));
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "管理共享访问")!.click());
     await act(async () => container.querySelector<HTMLButtonElement>("#remote-grant-workspace")!.click());
     const option = [...container.querySelectorAll<HTMLElement>("[role=option]")].find((el) => el.textContent === "shared")!;
     await act(async () => option.click());
@@ -137,7 +138,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     await act(async () => root.render(<RemotePanel/>));
     expect(catalogReads).toBe(0);
     expect(container.querySelector("input[type=file]")).toBeNull();
-    await press("管理主机");
+    await press("设置工作空间");
     expect(catalogReads).toBe(1);
     expect(container.querySelector("input[type=file]")).toBeNull();
     async function press(label: string) {
@@ -161,6 +162,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     await submit("已核对指纹，验证登录", {});
     expect(container.textContent).toContain("SSH 密码登录成功");
     expect(container.querySelector<HTMLInputElement>('input[name="password"]')?.value).toBe("");
+    await press("高级设置");
     await press("SSH 密钥");
     await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
     await press("SSH 连接");
@@ -267,7 +269,8 @@ test("saving an address alone works without a secure context and keeps existing 
   }
   try {
     await act(async () => root.render(<RemotePanel/>));
-    await click("管理主机");
+    await click("设置工作空间");
+    await click("SSH 连接");
     await click("新建连接");
     const address = container.querySelector<HTMLInputElement>("input[name=address]")!;
     address.value = "server:2222";
@@ -285,6 +288,61 @@ test("saving an address alone works without a secure context and keeps existing 
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, originals);
+    dom.window.close();
+  }
+});
+
+test("a directory becomes a visible workspace and files can be opened without typing paths", async () => {
+  const dom = new JSDOM("<!doctype html><main></main>", {url: "http://localhost/remote"});
+  const globals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Reflect.get(globalThis,key)]));
+  const spaces: {id: string; host_id: string; root: string}[] = [];
+  const requests: string[] = [];
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, FormData: dom.window.FormData, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (url: string, init: RequestInit) => {
+      requests.push(url);
+      const path = new URL(url, "http://localhost");
+      let data: unknown = [];
+      if (path.pathname.endsWith("/admin/catalog")) {
+        data = {current_user:"owner", hosts:[{id:"server",address:"localhost:22",profile:{username:"reader"}}], workspaces:[], credentials:[], keys:[]};
+      } else if (path.pathname.endsWith("/admin/workspaces")) {
+        spaces.push(JSON.parse(String(init.body)));
+      } else if (path.pathname.endsWith("/remote/workspaces")) {
+        data = spaces;
+      } else if (path.pathname.endsWith("/directory")) {
+        data = {entries: path.searchParams.get("path") === "docs"
+          ? [{name:"note.md",directory:false,size:4}]
+          : [{name:"docs",directory:true,size:0}]};
+      } else if (path.pathname.endsWith("/text")) {
+        data = {content:"note",version:"v1",can_edit:false};
+      }
+      return Response.json({code:0,data});
+    },
+  });
+  const view = dom.window.document.querySelector("main")!;
+  const root = createRoot(view);
+  async function click(label: string) {
+    const button = [...view.querySelectorAll("button")].find(b => !b.closest("[hidden]") && (b.getAttribute("aria-label") === label || b.textContent === label))!;
+    await act(async () => button.click());
+  }
+  try {
+    await act(async () => root.render(<RemotePanel/>));
+    await click("设置工作空间");
+    view.querySelector<HTMLInputElement>("input[name=root]")!.value = "/srv/project";
+    await click("添加并打开");
+    expect(spaces).toEqual([{id:"project",host_id:"server",root:"/srv/project"}]);
+    expect(requests.some(path => path.includes("/grants"))).toBe(false);
+    await click("进入目录 docs");
+    await click("选择文件 note.md");
+    await click("打开文本");
+    expect(view.querySelector("textarea")?.value).toBe("note");
+    expect(view.querySelector("textarea")?.readOnly).toBe(true);
+    await click("根目录");
+    expect(view.querySelector("textarea")).toBeNull();
+    expect(view.querySelector('[aria-label="进入目录 docs"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, globals);
     dom.window.close();
   }
 });

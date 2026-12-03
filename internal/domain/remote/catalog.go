@@ -56,3 +56,17 @@ type WorkspaceGrants struct {
 	Workspace Workspace   `json:"workspace"`
 	Readers   []Principal `json:"readers"`
 }
+
+// DirectoryEntry 是工作空间当前目录下可访问的普通文件或目录。
+type DirectoryEntry struct {
+	Name      string `json:"name"`
+	Directory bool   `json:"directory"`
+	Size      int64  `json:"size"`
+	Modified  int64  `json:"modified"`
+}
+
+// DirectoryPage 按名称返回一页条目，Next 用于继续读取。
+type DirectoryPage struct {
+	Entries []DirectoryEntry `json:"entries"`
+	Next    string           `json:"next,omitempty"`
+}

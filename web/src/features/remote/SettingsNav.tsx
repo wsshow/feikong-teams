@@ -1,11 +1,12 @@
 import { Activity, FolderOpen, Gauge, KeyRound, Route, Server, ShieldCheck, Vault } from "lucide-react";
 import { Select } from "@/components/ui/select";
+import { Disclosure } from "./RemoteControls";
 import { cn } from "@/lib/cn";
 
 const groups = [
   { title: "连接与文件", items: [
     { name: "SSH 连接", icon: Server, hint: "添加服务器，或选择已保存的连接测试登录。" },
-    { name: "工作空间", icon: FolderOpen, hint: "选择服务器上可访问的目录，并管理读取和编辑权限。" },
+    { name: "工作空间", icon: FolderOpen, hint: "把服务器上的目录添加到远程首页。" },
     { name: "跳板与路线", icon: Route, hint: "选择要连接的服务器。需要经过其他主机时，可以按顺序添加跳板。" },
   ] },
   { title: "身份与访问", items: [
@@ -21,13 +22,19 @@ const groups = [
 const entries = groups.flatMap(g => g.items);
 export function sectionHint(section: string) { return entries.find(e => e.name === section)?.hint; }
 export function SettingsNav({section, change}: {section: string; change: (name: string) => void}) {
+  const button = (item: typeof entries[number]) => {
+    const {name, icon: Icon} = item;
+    return <button key={name} type="button" aria-current={section === name ? "page" : undefined}
+      className={cn("flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", section === name && "bg-accent font-semibold text-primary")}
+      onClick={() => change(name)}><Icon className="size-4 shrink-0" aria-hidden="true"/>{name}</button>;
+  };
   return <nav aria-label="远程设置分类" className="min-w-0 md:border-r md:pr-4">
     <Select className="md:hidden" aria-label="设置分类" value={section} options={entries.map(e => e.name)} onChange={change}/>
-    <div className="hidden space-y-5 md:block">{groups.map(g => <div key={g.title}>
-      <p className="mb-1 px-3 text-xs font-medium text-muted-foreground">{g.title}</p>
-      {g.items.map(({name, icon: Icon}) => <button key={name} type="button" aria-current={section === name ? "page" : undefined}
-        className={cn("flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", section === name && "bg-accent font-semibold text-primary")}
-        onClick={() => change(name)}><Icon className="size-4 shrink-0" aria-hidden="true"/>{name}</button>)}
-    </div>)}</div>
+    <div className="hidden space-y-3 md:block">
+      <div>{groups[0].items.map(button)}</div>
+      <Disclosure title="高级设置">
+        {groups.slice(1).map(g => <div key={g.title}><p className="px-3 text-xs text-muted-foreground">{g.title}</p>{g.items.map(button)}</div>)}
+      </Disclosure>
+    </div>
   </nav>;
 }

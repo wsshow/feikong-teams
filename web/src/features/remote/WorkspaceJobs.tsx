@@ -26,7 +26,6 @@ const states: Record<string, string> = {
 };
 
 export function WorkspaceJobs() {
-  const [open, setOpen] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [events, setEvents] = useState<Completion[]>([]);
   const [detail, setDetail] = useState("");
@@ -34,7 +33,6 @@ export function WorkspaceJobs() {
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     let timer: number;
     async function refresh() {
@@ -58,7 +56,7 @@ export function WorkspaceJobs() {
     }
     void refresh();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [open, revision, detail]);
+  }, [revision, detail]);
 
   async function change(path: string) {
     try {
@@ -69,9 +67,8 @@ export function WorkspaceJobs() {
     }
   }
 
-  return <section className="mt-4 space-y-2 border-t pt-3">
-    <Button variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>工作空间作业</Button>
-    {open && <>
+  return <section aria-label="工作空间作业" className="space-y-3">
+      <h2 className="text-lg font-semibold">工作空间作业</h2>
       {events.length > 0 && <section aria-label="完成通知" className="rounded border p-3">
         <h3 className="mb-2 font-medium">完成通知</h3>
         {events.map(event => <div className="flex flex-wrap items-center gap-3 py-1 text-sm" key={event.job}>
@@ -80,7 +77,7 @@ export function WorkspaceJobs() {
         </div>)}
       </section>}
       <BatchJobs templates={jobs} refresh={() => setRevision(v => v + 1)} />
-      {jobs.length === 0 && !error && <p>当前没有作业。</p>}
+      {jobs.length === 0 && !error && <p>暂无核验作业。打开工作空间内的文本文件后，可提交版本核验。</p>}
       {jobs.map(j => <div className="flex flex-wrap items-center gap-3 border-b py-2 text-sm" key={j.id}>
         <span className="break-all">{j.workspace} / {j.path}</span>
         {j.batch && <span>批次 {j.batch.slice(0,8)}</span>}
@@ -92,6 +89,5 @@ export function WorkspaceJobs() {
         {["queued", "running"].includes(j.state) && <Button variant="outline" onClick={() => void change(`${encodeURIComponent(j.id)}/cancel`)}>取消作业</Button>}
       </div>)}
       {error && <p role="alert">{error}</p>}
-    </>}
   </section>;
 }

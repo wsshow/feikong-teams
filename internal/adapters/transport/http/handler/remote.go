@@ -110,6 +110,51 @@ func (rt *Runtime) RemoteFileHandler() gin.HandlerFunc {
 	}
 }
 
+// RemoteDirectoryHandler 向交互登录用户返回已授权目录的一页条目。
+func (rt *Runtime) RemoteDirectoryHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if _, err := c.Cookie(authCookieName); err != nil || c.GetHeader("Authorization") != "" {
+			Fail(c, http.StatusForbidden, "请通过 Web 登录后浏览工作空间")
+			return
+		}
+		chain := rt.remotePrincipal(c)
+		if chain == nil {
+			return
+		}
+		release, accepted := rt.beginTask()
+		if !accepted {
+			Fail(c, 503, "服务正在关闭")
+			return
+		}
+		defer release()
+		ctx, cancel := rt.newTaskContext(c.Request.Context())
+		defer cancel()
+		page, err := rt.RemoteCatalog.ListBrowserDirectory(ctx, chain[0], c.Param("workspaceID"), c.Query("path"), c.Query("after"))
+		if err != nil {
+			switch {
+			case errors.Is(err, appremote.ErrInvalidPath):
+				Fail(c, 400, "目录路径无效")
+			case errors.Is(err, port.ErrDenied):
+				Fail(c, 403, "无法读取目录，请检查工作空间权限与服务器读取身份")
+			case errors.Is(err, appremote.ErrReadCapacity):
+				Fail(c, 429, "读取繁忙，请稍后重试")
+			case errors.Is(err, context.DeadlineExceeded):
+				Fail(c, 504, "读取目录超时")
+			default:
+				Fail(c, 502, "无法读取目录，请检查服务器连接、读取身份和目录权限")
+			}
+			return
+		}
+		if current := rt.remotePrincipal(c); current == nil {
+			return
+		} else if current[0] != chain[0] {
+			Fail(c, 403, "登录身份已变更")
+			return
+		}
+		OK(c, page)
+	}
+}
+
 // RemoteGrantHandler 以经过认证的管理员身份在线变更远程资源读取授权。
 func (rt *Runtime) RemoteGrantHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {

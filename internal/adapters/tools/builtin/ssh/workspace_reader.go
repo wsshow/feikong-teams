@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	port "fkteams/internal/ports/remote"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	domain "fkteams/internal/domain/remote"
 	"github.com/pkg/sftp"
@@ -108,7 +111,8 @@ func (WorkspaceReader) ReadFile(ctx context.Context, t domain.ReadTarget, name s
 }
 
 // 已发布的工作空间使用逐跳登记的只读签名身份，连接随本次读取释放。
-func withWorkspaceSFTP(ctx context.Context, t domain.ReadTarget, action func(*sftp.Client) ([]byte, error)) ([]byte, error) {
+func withWorkspaceSFTP[T any](ctx context.Context, t domain.ReadTarget, action func(*sftp.Client) (T, error)) (T, error) {
+	var zero T
 	nodes := append(slices.Clone(t.Prefix), domain.RouteNodeFacts{ID: t.Workspace.HostID, Address: t.Address, Username: t.Profile.Username, HostKey: t.Profile.HostKey, Identity: t.Profile.Identity})
 	var upstream probeLink
 	var root *probeRoot
@@ -122,7 +126,7 @@ func withWorkspaceSFTP(ctx context.Context, t domain.ReadTarget, action func(*sf
 		l, status := authenticateProbeHop(hop, n, upstream, port.ProbeLogin{})
 		done()
 		if status != "verified" {
-			return nil, errors.New("workspace route authentication failed")
+			return zero, errors.New("workspace route authentication failed")
 		}
 		if i == 0 {
 			root = l.root
@@ -133,34 +137,83 @@ func withWorkspaceSFTP(ctx context.Context, t domain.ReadTarget, action func(*sf
 	}
 	files, err := sftp.NewClient(upstream.client)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	defer files.Close()
 	return action(files)
 }
 
-func readWorkspaceFile(files *sftp.Client, root, name string) ([]byte, error) {
+func resolveWorkspacePath(files *sftp.Client, root, name string) (string, error) {
 	// 校验远端命名空间中的根和已有分量，服务端受限账号提供并发外部修改时的隔离。
 	canonical, err := files.RealPath(root)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if canonical != root {
-		return nil, errors.New("workspace root is not canonical on server")
+		return "", errors.New("workspace root is not canonical on server")
+	}
+	if name == "" {
+		return root, nil
 	}
 	current := root
 	for _, part := range strings.Split(name, "/") {
 		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\:") {
-			return nil, errors.New("invalid remote path component")
+			return "", errors.New("invalid remote path component")
 		}
 		current = path.Join(current, part)
 		info, err := files.Lstat(current)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
-			return nil, errors.New("remote file type not allowed")
+			return "", errors.New("remote file type not allowed")
 		}
+	}
+	return current, nil
+}
+
+// ListDirectory 只列出工作空间内当前层级的目录和普通文件，并按名称分页。
+func (WorkspaceReader) ListDirectory(ctx context.Context, t domain.ReadTarget, name, after string) (*domain.DirectoryPage, error) {
+	return withWorkspaceSFTP(ctx, t, func(files *sftp.Client) (*domain.DirectoryPage, error) {
+		dir, err := resolveWorkspacePath(files, t.Workspace.Root, name)
+		if err != nil {
+			return nil, err
+		}
+		info, err := files.Lstat(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, errors.New("expected remote directory")
+		}
+		items, err := files.ReadDirContext(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		slices.SortFunc(items, func(a, b os.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
+		page := &domain.DirectoryPage{Entries: []domain.DirectoryEntry{}}
+		for _, item := range items {
+			n := item.Name()
+			if n <= after || !utf8.ValidString(n) || strings.ContainsAny(n, "/\\:") || strings.IndexFunc(n, unicode.IsControl) >= 0 || len(path.Join(name, n)) > 4096 || (!item.IsDir() && !item.Mode().IsRegular()) {
+				continue
+			}
+			if len(page.Entries) == 200 {
+				page.Next = page.Entries[len(page.Entries)-1].Name
+				break
+			}
+			page.Entries = append(page.Entries, domain.DirectoryEntry{Name: n, Directory: item.IsDir(), Size: item.Size(), Modified: item.ModTime().Unix()})
+		}
+		return page, nil
+	})
+}
+
+func readWorkspaceFile(files *sftp.Client, root, name string) ([]byte, error) {
+	if name == "" {
+		return nil, errors.New("empty file name")
+	}
+	current, err := resolveWorkspacePath(files, root, name)
+	if err != nil {
+		return nil, err
 	}
 	const limit int64 = 1 << 20
 	file, err := files.Open(current)

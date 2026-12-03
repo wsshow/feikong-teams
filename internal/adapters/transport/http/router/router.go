@@ -79,6 +79,7 @@ func registerAPIRoutesWithRuntime(r *gin.Engine, _ bool, state *appstate.State, 
 		apiV1.POST("/logout", controlBody, handler.LogoutHandler())
 		apiV1.GET("/version", handler.VersionHandler())
 		apiV1.GET("/remote/workspaces", runtime.RemoteWorkspacesHandler())
+		apiV1.GET("/remote/workspaces/:workspaceID/directory", runtime.RemoteDirectoryHandler())
 		apiV1.GET("/remote/workspaces/:workspaceID/file", runtime.RemoteFileHandler())
 		apiV1.GET("/remote/workspaces/:workspaceID/text", runtime.RemoteTextHandler())
 		apiV1.PUT("/remote/workspaces/:workspaceID/text", contentJSONBody, runtime.RemoteTextHandler())

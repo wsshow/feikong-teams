@@ -21,7 +21,7 @@ test("an unconfirmed delivery remains visible until Web acknowledgement succeeds
   const root = createRoot(el);
   const click = async (label:string) => {await act(async () => [...el.querySelectorAll("button")].find(b => b.textContent===label)!.click());};
   try {
-    await act(async()=>root.render(<WorkspaceJobs/>));await click("工作空间作业");
+    await act(async()=>root.render(<WorkspaceJobs/>));
     await click("确认收件");
     expect(el.querySelector("[role=alert]")?.textContent).toContain("连接中断");
     await click("确认收件");

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, FolderOpen, RefreshCcw, Settings2 } from "lucide-react";
+import { ArrowLeft, ClipboardList, Download, FileText, FolderOpen, RefreshCcw, Server, Settings2 } from "lucide-react";
+import { DirectoryBrowser } from "./DirectoryBrowser";
+import { Choice, Disclosure } from "./RemoteControls";
 import { WorkspaceJobs } from "./WorkspaceJobs";
 import { RemoteTextEditor } from "./RemoteTextEditor";
 import { OwnerManager } from "./OwnerManager";
@@ -17,12 +19,19 @@ interface Workspace {
   root: string;
 }
 
-function WorkspaceDownload({ workspace }: { workspace: Workspace }) {
+function WorkspaceFiles({ workspace, setup, needsIdentity }: { workspace: Workspace; setup: () => void; needsIdentity: boolean }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
+  function selectFile(path: string) {
+    if (path !== name) {
+      active.current?.abort();
+      setError("");
+    }
+    setName(path);
+  }
   async function download() {
     if (!name || active.current) return;
     const controller = new AbortController();
@@ -53,15 +62,23 @@ function WorkspaceDownload({ workspace }: { workspace: Workspace }) {
       if (!controller.signal.aborted) setBusy(false);
     }
   }
-  return <form className="mt-4 space-y-2 border-t pt-4" onSubmit={(event) => { event.preventDefault(); void download(); }}>
-    <label className="block text-sm font-medium" htmlFor="remote-file">从 {workspace.id} 下载文件</label>
-    <div className="flex flex-wrap items-center gap-2">
-      <Input id="remote-file" className="min-w-40 flex-1" placeholder="工作空间内的相对路径" required value={name} onChange={(event) => setName(event.target.value)} />
-      <Button type="submit" disabled={busy || !name} className="min-h-11">{busy ? "正在读取…" : "下载"}</Button>
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="min-w-0"><h2 className="text-lg font-semibold">工作空间文件</h2><p className="mt-1 flex items-center gap-2 break-all text-sm text-muted-foreground"><Server className="size-4 shrink-0"/>{workspace.host_id} · {workspace.root}</p></div>
+      <Button variant="outline" size="sm" type="button" onClick={setup}>设置读取身份</Button>
     </div>
-    {error && <p role="alert" className="text-sm">{error}</p>}
-    <RemoteTextEditor key={name} workspace={workspace.id} path={name} />
-  </form>;
+    {needsIdentity ? <p role="status" className="rounded-lg border p-4 text-sm">工作空间已可见。首次浏览文件前，请为 {workspace.host_id} 配置 SSH 读取身份。</p> :
+      <DirectoryBrowser workspace={workspace.id} selected={name} onSelect={selectFile}/>}
+    <Disclosure title="按路径打开文件"><label className="grid gap-1 text-sm">工作空间内的相对路径<Input placeholder="例如 docs/README.md" value={name} onChange={e => selectFile(e.target.value)}/></label></Disclosure>
+    {name && <section aria-label="文件操作" className="space-y-3 rounded-xl border p-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex min-w-0 items-center gap-2 break-all font-medium"><FileText className="size-4 shrink-0 text-primary"/>{name}</h3>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void download()}><Download className="size-4"/>{busy ? "正在读取…" : "下载文件"}</Button>
+      </header>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <RemoteTextEditor key={name} workspace={workspace.id} path={name}/>
+    </section>}
+  </div>;
 }
 
 type Result = { items: Workspace[] } | { error: string } | null;
@@ -70,7 +87,10 @@ export function RemotePanel() {
   const [selected, setSelected] = useState("");
   const [result, setResult] = useState<Result>(null);
   const [authenticated, setAuthenticated] = useState(false);
+  const [view, setView] = useState<"files" | "jobs">("files");
   const [managing, setManaging] = useState(false);
+  const [identityHost, setIdentityHost] = useState("");
+  const [missingIdentity, setMissingIdentity] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -99,6 +119,8 @@ export function RemotePanel() {
     };
   }, [revision]);
 
+  const spaces = result && "items" in result ? result.items : [];
+  const activeSpace = spaces.find(space => space.id === selected) ?? spaces[0];
   return (
     <div className="h-full overflow-auto p-3 sm:p-6">
       <Panel className="mx-auto max-w-6xl">
@@ -108,38 +130,35 @@ export function RemotePanel() {
             {!managing && <Button variant="outline" disabled={result === null} onClick={() => setRevision((value) => value + 1)}>
               <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新
             </Button>}
-            {authenticated && (managing || (result && "items" in result && result.items.length > 0)) && <Button variant="outline" onClick={() => setManaging(!managing)}>
+            {authenticated && (managing || (result && "items" in result && result.items.length > 0)) && <Button variant="outline" onClick={() => {setIdentityHost(""); setManaging(!managing);}}>
               {managing ? <><ArrowLeft className="h-4 w-4" />返回工作空间</> : <><Settings2 className="h-4 w-4" />远程设置</>}
             </Button>}
           </div>
         </PanelHeader>
         <PanelBody hidden={managing} aria-busy={result === null}>
+          {authenticated && <nav aria-label="远程工作区视图" className="mb-5 flex gap-2 border-b pb-3">
+            <Button variant={view === "files" ? "secondary" : "ghost"} aria-pressed={view === "files"} onClick={() => setView("files")}><FolderOpen className="size-4"/>文件浏览</Button>
+            <Button variant={view === "jobs" ? "secondary" : "ghost"} aria-pressed={view === "jobs"} onClick={() => setView("jobs")}><ClipboardList className="size-4"/>作业记录</Button>
+          </nav>}
+          <div hidden={authenticated && view !== "files"}>
           {result === null ? <p role="status">正在读取工作空间…</p>
             : "error" in result ? <p role="alert">{result.error}</p>
             : result.items.length === 0 ? <div role="status" className="rounded-xl border border-dashed bg-muted/20 px-4 py-8 text-center">
                 <FolderOpen aria-hidden="true" className="mx-auto h-6 w-6 text-muted-foreground" />
                 <h2 className="mt-2 font-semibold">暂无可访问的工作空间</h2>
-                <p className="mt-1 text-sm text-muted-foreground">先添加远程主机，再为它配置工作空间。</p>
-                <Button className="mt-4" onClick={() => setManaging(true)}>管理主机</Button>
+                <p className="mt-1 text-sm text-muted-foreground">选择服务器上的目录，即可添加到这里。</p>
+                <Button className="mt-4" onClick={() => {setIdentityHost(""); setManaging(true);}}>设置工作空间</Button>
               </div>
-            : <table className="w-full table-fixed text-left text-sm">
-                <caption className="sr-only">已授权的远程工作空间</caption>
-                <thead className="text-muted-foreground">
-                  <tr>{["工作空间", "主机", "根目录"].map((label) => <th key={label} scope="col" className="pb-3 pr-2 font-medium">{label}</th>)}</tr>
-                </thead>
-                <tbody>{result.items.map((workspace) => (
-                  <tr key={workspace.id} className="border-t align-top">
-                    <th scope="row" className="break-all py-3 pr-2 font-medium"><button className="min-h-11 text-left underline underline-offset-4" type="button" aria-label={`从 ${workspace.id} 下载文件`} onClick={() => setSelected(workspace.id)}>{workspace.id}</button></th>
-                    <td className="break-all py-3 pr-2">{workspace.host_id}</td>
-                    <td className="break-all py-3 font-mono">{workspace.root}</td>
-                  </tr>
-                ))}</tbody>
-              </table>}
-          {result && "items" in result && result.items.filter((item) => item.id === selected).map((workspace) => <WorkspaceDownload key={workspace.id} workspace={workspace} />)}
-        {result && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
-        {authenticated && <WorkspaceJobs />}
+            : activeSpace && !managing && <div className="space-y-5">
+                <div className="max-w-sm"><Choice label="当前工作空间" options={spaces.map(w => w.id)} value={activeSpace.id} onChange={setSelected}/></div>
+                <WorkspaceFiles key={activeSpace.id} workspace={activeSpace} needsIdentity={activeSpace.host_id === missingIdentity}
+                  setup={() => {setIdentityHost(activeSpace.host_id); setManaging(true);}}/>
+              </div>}
+        {result && !managing && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
+          </div>
+        {authenticated && !managing && view === "jobs" && <WorkspaceJobs />}
         </PanelBody>
-        {authenticated && managing && <PanelBody><OwnerManager onChanged={() => setRevision(value => value + 1)} /></PanelBody>}
+        {authenticated && managing && <PanelBody><OwnerManager initialHost={identityHost} onIdentitySaved={host => setMissingIdentity(previous => previous === host ? "" : previous)} onOpen={(id, missingHost) => {setView("files"); setMissingIdentity(missingHost || ""); setSelected(id); setManaging(false); setRevision(value => value + 1);}} onChanged={() => setRevision(value => value + 1)} /></PanelBody>}
       </Panel>
     </div>
   );

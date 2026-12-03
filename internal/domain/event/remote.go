@@ -12,6 +12,7 @@ const (
 	ActionRemoteRevokeEdit       = "remote_revoke_edit"
 	ActionRemoteJobPolicy        = "remote_job_policy"
 	ActionRemoteSaveText         = "remote_save_text"
+	ActionRemoteListDirectory    = "remote_list_directory"
 	ActionRemoteReadFile         = "remote_read_file"
 	ActionRemoteCreateHost       = "remote_create_host"
 	ActionRemoteDeleteHost       = "remote_delete_host"

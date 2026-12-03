@@ -6,13 +6,16 @@ import { Choice, Disclosure } from "./RemoteControls";
 import { HostPasswordLogin } from "./HostPasswordLogin";
 
 interface Host { id: string; address: string }
-export function HostConnections<T extends Host>({hosts, add, username, settings}: {
+export function HostConnections<T extends Host>({hosts, add, username, settings, initialHost, showIdentity, addWorkspace}: {
   hosts: T[];
+  initialHost: string;
+  showIdentity: boolean;
+  addWorkspace: (id: string) => void;
   add: (id: string, address: string) => Promise<boolean>;
   username: (host: T) => string | undefined;
   settings: (host: T) => ReactNode;
 }) {
-  const [selection, setSelection] = useState(hosts[0]?.id ?? "");
+  const [selection, setSelection] = useState(hosts.find(h => h.id === initialHost)?.id ?? hosts[0]?.id ?? "");
   // 新建后保留同一份登录表单，以便首次核对指纹时接着完成验证。
   const [editorKey, setEditorKey] = useState(0);
   const [returnTo, setReturnTo] = useState("");
@@ -64,6 +67,7 @@ export function HostConnections<T extends Host>({hosts, add, username, settings}
         </div>
         <label className="grid gap-1 text-sm">连接标识（可选）<Input name="id" maxLength={128} placeholder="默认使用服务器地址"/></label>
       </div>}/>
-    {current && <Disclosure key={current.id} title="工作空间读取与连接管理">{settings(current)}</Disclosure>}
+    {current && <Button type="button" onClick={() => addWorkspace(current.id)}>用此服务器添加工作空间</Button>}
+    {current && <Disclosure defaultOpen={showIdentity} key={current.id} title="工作空间读取与连接管理">{settings(current)}</Disclosure>}
   </div>;
 }

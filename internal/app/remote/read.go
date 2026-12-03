@@ -98,8 +98,30 @@ func (c *Catalog) ReadAgentFile(ctx context.Context, agent, id, name string, con
 }
 
 func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, name string, confirm func(context.Context, string) bool) (data []byte, err error) {
-	if !validChain(chain) || !resourceID.MatchString(id) {
+	return withWorkspaceRead(c, ctx, chain, id, event.ActionRemoteReadFile, validFileName(name), confirm, func(ctx context.Context, target domain.ReadTarget) ([]byte, error) {
+		return c.reader.ReadFile(ctx, target, name)
+	})
+}
+
+// ListBrowserDirectory 以当前用户的读取授权列举目录，空路径表示工作空间根目录。
+func (c *Catalog) ListBrowserDirectory(ctx context.Context, user domain.Principal, id, name, after string) (*domain.DirectoryPage, error) {
+	if user.Kind != "user" {
 		return nil, port.ErrDenied
+	}
+	valid := (name == "" || validFileName(name)) && (after == "" || validFileName(after) && !strings.Contains(after, "/"))
+	return withWorkspaceRead(c, ctx, []domain.Principal{user}, id, event.ActionRemoteListDirectory, valid, func(context.Context, string) bool { return true }, func(ctx context.Context, t domain.ReadTarget) (*domain.DirectoryPage, error) {
+		reader, ok := c.reader.(port.DirectoryReader)
+		if !ok {
+			return nil, errors.New("remote directory reader unavailable")
+		}
+		return reader.ListDirectory(ctx, t, name, after)
+	})
+}
+
+func withWorkspaceRead[T any](c *Catalog, ctx context.Context, chain []domain.Principal, id, action string, validPath bool, confirm func(context.Context, string) bool, read func(context.Context, domain.ReadTarget) (T, error)) (data T, err error) {
+	var zero T
+	if !validChain(chain) || !resourceID.MatchString(id) {
+		return zero, port.ErrDenied
 	}
 	ctx, timeout := context.WithTimeout(ctx, 30*time.Second)
 	defer timeout()
@@ -112,47 +134,47 @@ func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, na
 		defer c.mu.Unlock()
 		delete(c.active, active)
 		if cause := context.Cause(ctx); cause != nil {
-			data, err = nil, cause
+			data, err = zero, cause
 		}
 		auditCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer done()
-		record := domain.AuditEntry{Action: event.ActionRemoteReadFile, Resource: id, Actors: chain, Outcome: readOutcome(err)}
+		record := domain.AuditEntry{Action: action, Resource: id, Actors: chain, Outcome: readOutcome(err)}
 		if auditErr := c.store.RecordAudit(auditCtx, record); auditErr != nil {
-			data, err = nil, errors.Join(err, fmt.Errorf("persist remote read audit: %w", auditErr))
+			data, err = zero, errors.Join(err, fmt.Errorf("persist remote read audit: %w", auditErr))
 		}
 	}()
-	if !validFileName(name) {
-		return nil, ErrInvalidPath
+	if !validPath {
+		return zero, ErrInvalidPath
 	}
 	if c.reader == nil {
-		return nil, errors.New("remote file reader unavailable")
+		return zero, errors.New("remote file reader unavailable")
 	}
 	c.mu.Lock()
 	target, err := c.store.ReadTarget(ctx, id, chain)
 	if err != nil {
 		c.mu.Unlock()
-		return nil, err
+		return zero, err
 	}
 	if len(target.Prefix) > 0 && confirm == nil {
 		c.mu.Unlock()
-		return nil, port.ErrDenied
+		return zero, port.ErrDenied
 	}
 	if len(c.active) >= 32 {
 		c.mu.Unlock()
-		return nil, ErrReadCapacity
+		return zero, ErrReadCapacity
 	}
 	active = &fileRead{route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
 	c.active[active] = struct{}{}
 	c.mu.Unlock()
 	if len(target.Prefix) > 0 && !confirm(ctx, target.RouteID) {
-		return nil, port.ErrDenied
+		return zero, port.ErrDenied
 	}
 	if cause := context.Cause(ctx); cause != nil {
-		return nil, cause
+		return zero, cause
 	}
-	data, err = c.reader.ReadFile(ctx, target, name)
+	data, err = read(ctx, target)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	return data, nil
 }

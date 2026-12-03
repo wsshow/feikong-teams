@@ -46,6 +46,11 @@ type FileReader interface {
 	ReadFile(context.Context, remote.ReadTarget, string) ([]byte, error)
 }
 
+// DirectoryReader 在已验证的读取目标内列出一层目录。
+type DirectoryReader interface {
+	ListDirectory(context.Context, remote.ReadTarget, string, string) (*remote.DirectoryPage, error)
+}
+
 // SignerInspector 检查单个公开指纹在本机 SSH Agent 中的加载状态。
 type SignerInspector interface {
 	InspectSigner(context.Context, string) (remote.SignerStatus, error)

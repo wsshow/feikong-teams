@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { APIError, get, put } from "@/api/client";
+import { Disclosure } from "./RemoteControls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -41,8 +42,8 @@ export function GrantManager({ onChanged }: { onChanged: () => void }) {
 
   const group = items.find((item) => item.workspace.id === selected);
   if (!items.length && !error) return null;
-  return <section className="mt-6 space-y-3 border-t pt-4" aria-labelledby="remote-grant-title">
-    <h2 id="remote-grant-title" className="font-semibold">读取授权</h2>
+  return <section className="mt-6 space-y-3 border-t pt-4" aria-label="共享管理">
+    <Disclosure title="管理共享访问">
     {items.length > 0 && <div>
       <label htmlFor="remote-grant-workspace" className="block text-sm">管理工作空间</label>
       <Select id="remote-grant-workspace" value={selected} options={["", ...items.map((item) => item.workspace.id)]}
@@ -67,5 +68,6 @@ export function GrantManager({ onChanged }: { onChanged: () => void }) {
       </form>
     </>}
     {error && <p role="alert">{error}</p>}
+    </Disclosure>
   </section>;
 }
