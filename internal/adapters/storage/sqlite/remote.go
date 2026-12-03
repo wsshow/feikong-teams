@@ -50,9 +50,30 @@ func (d *Database) DeleteHost(ctx context.Context, id string) error {
 	return d.changeResource(ctx, event.ActionRemoteDeleteHost, id, nil, "DELETE FROM remote_hosts WHERE id=?", id)
 }
 
-// CreateWorkspace 保存新工作空间。
-func (d *Database) CreateWorkspace(ctx context.Context, w remote.Workspace) error {
-	return d.changeResource(ctx, event.ActionRemoteCreateWorkspace, w.ID, nil, "INSERT INTO remote_workspaces(id,host_id,root) VALUES(?,?,?)", w.ID, w.HostID, w.Root)
+// CreateWorkspace 原子保存工作空间、可选的首位读取者及对应的审计记录。
+func (d *Database) CreateWorkspace(ctx context.Context, w remote.Workspace, reader *remote.Principal) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO remote_workspaces(id,host_id,root) VALUES(?,?,?)", w.ID, w.HostID, w.Root); err != nil {
+		return err
+	}
+	entry := remote.AuditEntry{Action: event.ActionRemoteCreateWorkspace, Resource: w.ID, Actors: []remote.Principal{port.AdminAuditActor(ctx)}, Outcome: "ok"}
+	if err := writeRemoteAudit(ctx, tx, entry); err != nil {
+		return err
+	}
+	if reader != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO remote_read_grants(workspace_id,kind,principal) VALUES(?,?,?)", w.ID, reader.Kind, reader.ID); err != nil {
+			return err
+		}
+		entry.Action, entry.Subject = event.ActionRemoteGrantRead, reader
+		if err := writeRemoteAudit(ctx, tx, entry); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // DeleteWorkspace 连同外键关联的授权一起删除工作空间。

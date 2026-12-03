@@ -313,3 +313,47 @@ func TestReadKeyExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPersonalWorkspaceGrantIsAtomic(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := appremote.NewCatalog(db, nil)
+	if err := c.CreateHost(ctx, domain.Host{ID: "h", Address: "localhost:22"}); err != nil {
+		t.Fatal(err)
+	}
+	w := domain.Workspace{ID: "docs", HostID: "h", Root: "/docs"}
+	user := domain.Principal{Kind: "user", ID: "owner"}
+	if _, err := db.db.Exec(`CREATE TRIGGER fail_first_grant BEFORE INSERT ON remote_read_grants BEGIN SELECT RAISE(ABORT,'test rollback'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreatePersonalWorkspace(ctx, w, user); err == nil {
+		t.Fatal("accepted failed grant")
+	}
+	if spaces, err := c.Inventory(ctx); err != nil || len(spaces) != 0 {
+		t.Fatalf("incomplete workspace after rollback: %v %v", spaces, err)
+	}
+	if _, err := db.db.Exec("DROP TRIGGER fail_first_grant"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreatePersonalWorkspace(ctx, w, user); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []domain.Principal{{Kind: "user", ID: "other"}, {Kind: "agent", ID: "owner"}, {Kind: "client", ID: "owner"}} {
+		if spaces, err := c.Visible(ctx, []domain.Principal{other}); err != nil || len(spaces) != 0 {
+			t.Fatalf("unexpected visibility %v %v", spaces, err)
+		}
+	}
+	if err := c.SetReadGrant(ctx, w.ID, user, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreatePersonalWorkspace(ctx, w, user); err == nil {
+		t.Fatal("duplicate creation succeeded")
+	}
+	if spaces, err := c.Visible(ctx, []domain.Principal{user}); err != nil || len(spaces) != 0 {
+		t.Fatalf("revoked workspace visible: %v %v", spaces, err)
+	}
+}

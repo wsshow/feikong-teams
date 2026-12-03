@@ -175,6 +175,11 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	owner("PUT", "credentials/shared", fmt.Sprintf(`{"version":1,"fingerprint":%q}`, fp))
 	run("POST", prefix+"credentials/shared/revoke", proof, `{"version":1}`, "", 409)
 	owner("POST", "workspaces", `{"id":"docs","host_id":"dev","root":"/srv/docs"}`)
+	var visible struct{ Data []remote.Workspace }
+	if err := json.Unmarshal(run("GET", "/api/fkteams/remote/workspaces", "", "", "", 200).Body.Bytes(), &visible); err != nil || len(visible.Data) != 1 || visible.Data[0].ID != "docs" {
+		t.Fatal("new personal workspace not visible to creator")
+	}
+
 	run("DELETE", prefix+"hosts/dev", proof, "", "", 409)
 	owner("PUT", "workspaces/docs/grants", `{"subject":{"kind":"client","id":"client"},"allow":true}`)
 	owner("POST", "managers", `{"username":"auditor"}`)
@@ -187,7 +192,7 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	run("POST", prefix+"hosts/dev/password-login", proof, "{}", secret.Data.Token, 403)
 	snapshot := owner("GET", "catalog", "")
 	var view struct{ Data remote.OwnerInventory }
-	if err := json.Unmarshal(snapshot.Body.Bytes(), &view); err != nil || len(view.Data.Workspaces) != 1 || len(view.Data.Hosts) != 1 || view.Data.Hosts[0].Profile == nil || len(view.Data.Workspaces[0].Readers) != 1 || len(view.Data.Managers) != 2 || len(view.Data.Keys) != 1 {
+	if err := json.Unmarshal(snapshot.Body.Bytes(), &view); err != nil || len(view.Data.Workspaces) != 1 || len(view.Data.Hosts) != 1 || view.Data.Hosts[0].Profile == nil || len(view.Data.Workspaces[0].Readers) != 2 || len(view.Data.Managers) != 2 || len(view.Data.Keys) != 1 {
 		t.Fatal("incomplete snapshot")
 	}
 	if strings.Contains(snapshot.Body.String(), secret.Data.Token) || strings.Contains(snapshot.Body.String(), "digest") {

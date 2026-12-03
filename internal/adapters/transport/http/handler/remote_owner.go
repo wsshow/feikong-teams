@@ -65,7 +65,10 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 			Fail(c, 500, "读取管理目录失败")
 			return
 		}
-		OK(c, data)
+		OK(c, struct {
+			remote.OwnerInventory
+			CurrentUser string `json:"current_user"`
+		}{data, port.AdminAuditActor(c.Request.Context()).ID})
 	})
 	routes.GET("/audit", func(c *gin.Context) {
 		cursor, err := strconv.ParseInt(c.DefaultQuery("before", "0"), 10, 64)
@@ -146,9 +149,19 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		return rt.WorkspaceJobs.SetJobPolicy(ctx, p)
 	}))
-	routes.POST("/workspaces", ownerMutation(func(ctx context.Context, _ string, w remote.Workspace) error {
-		return rt.RemoteCatalog.CreateWorkspace(ctx, w)
-	}))
+	routes.POST("/workspaces", func(c *gin.Context) {
+		var w remote.Workspace
+		if err := c.ShouldBindJSON(&w); err != nil {
+			Fail(c, 400, "工作空间参数无效")
+			return
+		}
+		ctx := c.Request.Context()
+		if c.GetHeader("Authorization") != "" {
+			ownerResult(c, rt.RemoteCatalog.CreateWorkspace(ctx, w))
+			return
+		}
+		ownerResult(c, rt.RemoteCatalog.CreatePersonalWorkspace(ctx, w, port.AdminAuditActor(ctx)))
+	})
 	routes.PUT("/workspaces/:id/grants", ownerMutation(func(ctx context.Context, id string, req struct {
 		Subject remote.Principal `json:"subject"`
 		Allow   *bool            `json:"allow"`

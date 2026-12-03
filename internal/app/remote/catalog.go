@@ -85,13 +85,25 @@ func (c *Catalog) DeleteHost(ctx context.Context, id string) error {
 
 // CreateWorkspace 将新工作空间绑定到规范的远端绝对路径。
 func (c *Catalog) CreateWorkspace(ctx context.Context, w domain.Workspace) error {
+	return c.createWorkspace(ctx, w, nil)
+}
+
+// CreatePersonalWorkspace 将新工作空间和登录用户的读取授权一起保存。
+func (c *Catalog) CreatePersonalWorkspace(ctx context.Context, w domain.Workspace, user domain.Principal) error {
+	if user.Kind != "user" || !validPrincipal(user) {
+		return port.ErrDenied
+	}
+	return c.createWorkspace(ctx, w, &user)
+}
+
+func (c *Catalog) createWorkspace(ctx context.Context, w domain.Workspace, reader *domain.Principal) error {
 	if !resourceID.MatchString(w.ID) || !resourceID.MatchString(w.HostID) {
 		return errors.New("invalid resource ID")
 	}
 	if !path.IsAbs(w.Root) || path.Clean(w.Root) != w.Root || len(w.Root) > 4096 || strings.Contains(w.Root, "\\") || strings.IndexFunc(w.Root, unicode.IsControl) >= 0 {
 		return errors.New("expected canonical absolute remote path")
 	}
-	return c.store.CreateWorkspace(ctx, w)
+	return c.store.CreateWorkspace(ctx, w, reader)
 }
 
 // DeleteWorkspace 原子删除工作空间及其授权。

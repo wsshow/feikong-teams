@@ -352,6 +352,7 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 				}
 			}
 		}
+		w.request(t, "PUT", admin+"workspaces/docs/grants", map[string]any{"subject": domain.Principal{Kind: "user", ID: "operator"}, "allow": false}, 200)
 		download(403)
 		w.request(t, "PUT", admin+"workspaces/docs/grants", map[string]any{"subject": domain.Principal{Kind: "user", ID: "operator"}, "allow": true}, 200)
 		download(200)
