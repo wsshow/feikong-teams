@@ -8,10 +8,12 @@ import (
 
 	"context"
 	"fkteams/internal/app/config"
+	"fkteams/internal/app/execution"
 	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
 	"github.com/gin-gonic/gin"
+	"time"
 )
 
 type visibleCatalog struct {
@@ -64,5 +66,70 @@ func TestRemoteInventoryRequiresVerifiedPrincipal(t *testing.T) {
 	run(generateToken(auth.Username), 200)
 	if len(store.chain) != 1 || store.chain[0] != (remote.Principal{Kind: "user", ID: "operator"}) {
 		t.Fatalf("incorrect principal %v", store.chain)
+	}
+}
+
+type drainReadStore struct {
+	port.Catalog
+	audited chan struct{}
+}
+
+func (s drainReadStore) ReadTarget(context.Context, string, []remote.Principal) (remote.ReadTarget, error) {
+	return remote.ReadTarget{Workspace: remote.Workspace{ID: "docs", HostID: "dev", Root: "/docs"}}, nil
+}
+func (s drainReadStore) RecordAudit(context.Context, remote.AuditEntry) error {
+	close(s.audited)
+	return nil
+}
+
+type drainingRead struct{ started, cancelled, release chan struct{} }
+
+func (r drainingRead) ReadFile(ctx context.Context, _ remote.ReadTarget, _ string) ([]byte, error) {
+	close(r.started)
+	<-ctx.Done()
+	close(r.cancelled)
+	<-r.release
+	return nil, ctx.Err()
+}
+func TestRemoteReadDrainsBeforeRuntimeShutdown(t *testing.T) {
+	previous := config.Get()
+	auth := config.ServerAuth{Enabled: true, Username: "reader", Password: t.TempDir(), Secret: t.TempDir()}
+	saveHandlerConfig(t, config.Config{Server: config.Server{Auth: auth}})
+	defer func() {
+		if err := config.Save(previous); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Setenv("FEIKONG_APP_DIR", t.TempDir())
+	store := drainReadStore{audited: make(chan struct{})}
+	reader := drainingRead{started: make(chan struct{}), cancelled: make(chan struct{}), release: make(chan struct{})}
+	rt := NewRuntime(RuntimeOptions{Dependencies: execution.Dependencies{RemoteCatalog: appremote.NewCatalog(store, reader)}})
+	router := gin.New()
+	router.GET("/workspaces/:workspaceID/file", rt.RemoteFileHandler())
+	req := httptest.NewRequest(http.MethodGet, "/workspaces/docs/file?path=hello", nil)
+	req.Header.Set("Authorization", "Bearer "+generateToken(auth.Username))
+	done := make(chan struct{})
+	go func() { defer close(done); router.ServeHTTP(httptest.NewRecorder(), req) }()
+	wait := func(ch chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timeout waiting for reader")
+		}
+	}
+	wait(reader.started)
+	rt.BeginShutdown()
+	wait(reader.cancelled)
+	select {
+	case <-rt.shutdownDone:
+		t.Fatal("closed runtime before read drained")
+	default:
+	}
+	close(reader.release)
+	wait(done)
+	wait(store.audited)
+	if err := rt.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }

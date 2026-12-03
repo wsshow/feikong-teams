@@ -63,8 +63,16 @@ func (rt *Runtime) RemoteFileHandler() gin.HandlerFunc {
 		if chain == nil {
 			return
 		}
+		release, accepted := rt.beginTask()
+		if !accepted {
+			Fail(c, http.StatusServiceUnavailable, "服务正在关闭")
+			return
+		}
+		defer release()
+		readCtx, cancel := rt.newTaskContext(c.Request.Context())
+		defer cancel()
 		name := c.Query("path")
-		data, err := rt.RemoteCatalog.ReadFile(c.Request.Context(), chain, c.Param("workspaceID"), name)
+		data, err := rt.RemoteCatalog.ReadFile(readCtx, chain, c.Param("workspaceID"), name)
 		if err != nil {
 			switch {
 			case errors.Is(err, port.ErrDenied):
