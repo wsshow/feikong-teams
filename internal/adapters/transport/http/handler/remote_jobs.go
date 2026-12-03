@@ -42,6 +42,12 @@ func (rt *Runtime) RegisterWorkspaceJobRoutes(routes *gin.RouterGroup) {
 			}
 		}
 	}
+	routes.GET("/events", dispatch(func(c *gin.Context, p d.Principal) (any, error) {
+		return rt.WorkspaceJobs.Inbox(c.Request.Context(), p)
+	}))
+	routes.POST("/events/:id/ack", dispatch(func(c *gin.Context, p d.Principal) (any, error) {
+		return nil, rt.WorkspaceJobs.Acknowledge(c.Request.Context(), p, c.Param("id"))
+	}))
 	routes.GET("", dispatch(func(c *gin.Context, p d.Principal) (any, error) { return rt.WorkspaceJobs.List(c.Request.Context(), p) }))
 	routes.POST("", dispatch(func(c *gin.Context, p d.Principal) (any, error) {
 		var req struct {

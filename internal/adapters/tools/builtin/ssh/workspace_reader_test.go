@@ -238,6 +238,16 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+		var events []domain.JobEvent
+		if err := json.Unmarshal(w.request(t, "GET", "remote/jobs/events", nil, 200), &events); err != nil || len(events) != 3 {
+			t.Fatal("Web completion delivery", err)
+		}
+		for range 2 {
+			w.request(t, "POST", "remote/jobs/events/"+job.ID+"/ack", map[string]any{}, 200)
+		}
+		if err := json.Unmarshal(w.request(t, "GET", "remote/jobs/events", nil, 200), &events); err != nil || len(events) != 2 {
+			t.Fatal("Web acknowledgement", err)
+		}
 		edit := map[string]any{"path": "doc", "expected_version": initial.Version, "content": "first draft"}
 		w.request(t, "PUT", endpoint, edit, 403)
 		w.request(t, "PUT", admin+"workspaces/docs/edit-grants", map[string]any{"user": "operator", "allow": true}, 200)

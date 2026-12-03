@@ -228,3 +228,19 @@ func (s *Jobs) SubmitBatch(ctx context.Context, p d.Principal, key string, b d.B
 	}
 	return id, err
 }
+
+// Inbox 返回当前交互用户未确认的完成通知。
+func (s *Jobs) Inbox(ctx context.Context, p d.Principal) ([]d.JobEvent, error) {
+	if p.Kind != "user" || !validPrincipal(p) {
+		return nil, port.ErrDenied
+	}
+	return s.store.JobEvents(ctx, p.ID)
+}
+
+// Acknowledge 记录交互用户对单个事件的收件确认。
+func (s *Jobs) Acknowledge(ctx context.Context, p d.Principal, id string) error {
+	if p.Kind != "user" || !validPrincipal(p) || !resourceID.MatchString(id) {
+		return port.ErrDenied
+	}
+	return s.store.AckJobEvent(ctx, p.ID, id)
+}

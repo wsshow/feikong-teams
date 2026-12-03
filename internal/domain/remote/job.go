@@ -46,3 +46,13 @@ type BatchSpec struct {
 	Steps         []BatchStep `json:"steps"`
 	StopOnFailure bool        `json:"stop_on_failure"`
 }
+
+// JobEvent 是可重复读取的用户完成通知，每个作业最多一个终态事件。
+type JobEvent struct {
+	Sequence  int64    `json:"sequence"`
+	Job       string   `json:"job"`
+	State     JobState `json:"state"`
+	Created   int64    `json:"created"`
+	Workspace string   `json:"workspace"`
+	Path      string   `json:"path"`
+}

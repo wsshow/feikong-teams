@@ -108,7 +108,7 @@ func TestRemoteCatalogUpgradeRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 制造 v1 表名冲突，验证整个 v2 迁移回滚。
-	_, err = db.db.Exec("DROP TABLE remote_job_deps; DROP TABLE remote_jobs; DROP TABLE remote_batches; DROP TABLE remote_edit_grants; DROP TABLE remote_route_members; DROP TABLE remote_routes; DROP TABLE remote_probe_vault; DROP TABLE remote_read_keys; DROP TABLE remote_grant_managers; DROP TABLE remote_audit; DROP TABLE remote_read_profiles; DROP TABLE remote_agent_credentials; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
+	_, err = db.db.Exec("DROP TRIGGER remote_job_finished; DROP TABLE remote_job_events; DROP TABLE remote_job_deps; DROP TABLE remote_jobs; DROP TABLE remote_batches; DROP TABLE remote_edit_grants; DROP TABLE remote_route_members; DROP TABLE remote_routes; DROP TABLE remote_probe_vault; DROP TABLE remote_read_keys; DROP TABLE remote_grant_managers; DROP TABLE remote_audit; DROP TABLE remote_read_profiles; DROP TABLE remote_agent_credentials; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
 	if err != nil {
 		t.Fatal(err)
 	}

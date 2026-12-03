@@ -211,3 +211,65 @@ func TestBatchDependencyStartsAfterBothSucceed(t *testing.T) {
 		t.Fatal("join never ran", j, err)
 	}
 }
+
+func TestCompletionAtomicityRedeliveryAndAck(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "queue.db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := db.AddJob(ctx, "a", "key", "digest", d.CheckSpec{Workspace: "docs", Path: "note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.NextJob(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec("CREATE TRIGGER fail_outbox BEFORE INSERT ON remote_job_events BEGIN SELECT RAISE(ABORT,'injected'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EndJob(ctx, j.ID, d.Succeeded); err == nil {
+		t.Fatal("notification failure accepted")
+	}
+	rows, err := db.Jobs(ctx, "a")
+	if err != nil || rows[0].State != d.Running {
+		t.Fatal("terminal without event", rows, err)
+	}
+	if _, err := db.db.Exec("DROP TRIGGER fail_outbox"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EndJob(ctx, j.ID, d.Succeeded); err != nil {
+		t.Fatal(err)
+	}
+	first, err := db.JobEvents(ctx, "a")
+	if err != nil || len(first) != 1 {
+		t.Fatal(first, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	retry, err := db.JobEvents(ctx, "a")
+	if err != nil || len(retry) != 1 || retry[0] != first[0] {
+		t.Fatal("redelivery changed", retry, err)
+	}
+	if got, err := db.JobEvents(ctx, "b"); err != nil || len(got) != 0 {
+		t.Fatal("cross-owner delivery", got, err)
+	}
+	if err := db.AckJobEvent(ctx, "b", j.ID); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.AckJobEvent(ctx, "a", j.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := db.JobEvents(ctx, "a"); err != nil || len(got) != 0 {
+		t.Fatal("acknowledged event redelivered", got, err)
+	}
+}
