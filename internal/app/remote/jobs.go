@@ -252,3 +252,14 @@ func (s *Jobs) SetJobPolicy(ctx context.Context, p d.JobPolicy) error {
 	}
 	return s.store.SetJobPolicy(ctx, p)
 }
+
+// History 获取当前用户选定作业的状态变化。
+func (s *Jobs) History(ctx context.Context, p d.Principal, id string, after int64) ([]d.JobTransition, error) {
+	if p.Kind != "user" || !validPrincipal(p) || !resourceID.MatchString(id) {
+		return nil, port.ErrDenied
+	}
+	if after < 0 {
+		return nil, ErrInvalidText
+	}
+	return s.store.JobHistory(ctx, p.ID, id, after)
+}

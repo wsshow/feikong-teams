@@ -322,3 +322,41 @@ func TestJobPolicyAdmissionAndInFlightLimits(t *testing.T) {
 		t.Fatal("changed running jobs", rows, err)
 	}
 }
+
+func TestJobHistoryCursorAndOwner(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	j, err := db.AddJob(ctx, "owner", "k", "digest", d.CheckSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.NextJob(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CancelJob(ctx, "owner", j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EndJob(ctx, j.ID, d.Unconfirmed); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.JobHistory(ctx, "owner", j.ID, 0)
+	if err != nil || len(rows) != 4 {
+		t.Fatal(rows, err)
+	}
+	for i, want := range []d.JobState{d.Queued, d.Running, d.Cancelling, d.Cancelled} {
+		if rows[i].State != want || rows[i].Snapshot {
+			t.Fatal(rows[i])
+		}
+	}
+	last, err := db.JobHistory(ctx, "owner", j.ID, rows[2].Sequence)
+	if err != nil || len(last) != 1 || last[0] != rows[3] {
+		t.Fatal(last, err)
+	}
+	if _, err := db.JobHistory(ctx, "other", j.ID, 0); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+}

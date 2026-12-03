@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"strconv"
 
 	app "fkteams/internal/app/remote"
 	d "fkteams/internal/domain/remote"
@@ -69,6 +70,13 @@ func (rt *Runtime) RegisterWorkspaceJobRoutes(routes *gin.RouterGroup) {
 		}
 		id, err := rt.WorkspaceJobs.SubmitBatch(c.Request.Context(), p, req.Key, req.BatchSpec)
 		return gin.H{"id": id}, err
+	}))
+	routes.GET("/:id/history", dispatch(func(c *gin.Context, p d.Principal) (any, error) {
+		after, err := strconv.ParseInt(c.DefaultQuery("after", "0"), 10, 64)
+		if err != nil {
+			return nil, app.ErrInvalidText
+		}
+		return rt.WorkspaceJobs.History(c.Request.Context(), p, c.Param("id"), after)
 	}))
 	routes.POST("/:id/cancel", dispatch(func(c *gin.Context, p d.Principal) (any, error) {
 		return nil, rt.WorkspaceJobs.Cancel(c.Request.Context(), p, c.Param("id"))

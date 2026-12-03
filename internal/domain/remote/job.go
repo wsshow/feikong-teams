@@ -63,3 +63,11 @@ type JobPolicy struct {
 	Quota    int   `json:"quota"`
 	Revision int64 `json:"revision"`
 }
+
+// JobTransition 是可按游标读取的作业状态记录，升级前的观测值标记为快照。
+type JobTransition struct {
+	Sequence int64    `json:"sequence"`
+	At       int64    `json:"at"`
+	State    JobState `json:"state"`
+	Snapshot bool     `json:"snapshot,omitempty"`
+}

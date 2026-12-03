@@ -13,6 +13,7 @@ interface Job {
   timeout: number;
   batch?: string;
 }
+interface Transition { sequence: number; at: number; state: string; snapshot?: boolean }
 interface Completion {
   job: string;
   state: string;
@@ -28,6 +29,8 @@ export function WorkspaceJobs() {
   const [open, setOpen] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [events, setEvents] = useState<Completion[]>([]);
+  const [detail, setDetail] = useState("");
+  const [history, setHistory] = useState<Transition[]>([]);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -37,13 +40,15 @@ export function WorkspaceJobs() {
     async function refresh() {
       try {
         const options = { signal: controller.signal };
-        const [rows, inbox] = await Promise.all([
+        const [rows, inbox, records] = await Promise.all([
           get<Job[]>("/api/fkteams/remote/jobs", options),
           get<Completion[]>("/api/fkteams/remote/jobs/events", options),
+          detail ? get<Transition[]>(`/api/fkteams/remote/jobs/${encodeURIComponent(detail)}/history`, options) : Promise.resolve([]),
         ]);
         if (!controller.signal.aborted) {
           setJobs(rows);
           setEvents(inbox);
+          setHistory(records);
           setError("");
         }
       } catch (e) {
@@ -53,7 +58,7 @@ export function WorkspaceJobs() {
     }
     void refresh();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [open, revision]);
+  }, [open, revision, detail]);
 
   async function change(path: string) {
     try {
@@ -80,6 +85,10 @@ export function WorkspaceJobs() {
         <span className="break-all">{j.workspace} / {j.path}</span>
         {j.batch && <span>批次 {j.batch.slice(0,8)}</span>}
         <span>{states[j.state] || j.state}</span>
+        <Button variant="outline" aria-expanded={detail === j.id} onClick={() => { setHistory([]); setDetail(detail === j.id ? "" : j.id); }}>执行记录</Button>
+        {detail === j.id && <ol aria-label="状态记录" className="w-full space-y-1">
+          {history.map(h => <li key={h.sequence}>{new Date(h.at * 1000).toLocaleString()} · {states[h.state]}{h.snapshot ? "（迁移快照）" : ""}</li>)}
+        </ol>}
         {["queued", "running"].includes(j.state) && <Button variant="outline" onClick={() => void change(`${encodeURIComponent(j.id)}/cancel`)}>取消作业</Button>}
       </div>)}
       {error && <p role="alert">{error}</p>}
