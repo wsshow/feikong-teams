@@ -6,6 +6,7 @@ import (
 	channel "fkteams/internal/adapters/transport/channel"
 	httpserver "fkteams/internal/adapters/transport/http"
 	"fkteams/internal/adapters/transport/http/handler"
+	"fkteams/internal/app/appdata"
 	"fkteams/internal/app/config"
 	"fkteams/internal/app/lifecycle"
 	"fkteams/internal/app/version"
@@ -53,12 +54,17 @@ func (d *ExecutionDependencies) RunServer(ctx context.Context, mode httpserver.M
 		}
 	}
 
+	ownerDigest, err := rotateRemoteOwner(appdata.Dir())
+	if err != nil {
+		return errors.Join(fmt.Errorf("initialize remote owner: %w", err), d.closeStorage())
+	}
 	runtime := handler.NewRuntime(handler.RuntimeOptions{
-		MigrationStatus: d.MigrationStatus,
-		ExecutionGate:   d.ExecutionGate,
-		Dependencies:    d.Dependencies,
-		Providers:       d.ModelProviderRegistry,
-		SkillProviders:  bootstrapskills.NewDefaultProviderRegistry(), Control: control,
+		RemoteOwnerDigest: ownerDigest,
+		MigrationStatus:   d.MigrationStatus,
+		ExecutionGate:     d.ExecutionGate,
+		Dependencies:      d.Dependencies,
+		Providers:         d.ModelProviderRegistry,
+		SkillProviders:    bootstrapskills.NewDefaultProviderRegistry(), Control: control,
 	})
 
 	httpSvc := httpserver.NewService(httpserver.ServiceOptions{

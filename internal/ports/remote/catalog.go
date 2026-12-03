@@ -12,6 +12,7 @@ var ErrDenied = errors.New("remote workspace access denied")
 
 // Catalog 保存主机、工作空间和显式的读取授权。
 type Catalog interface {
+	OwnerInventory(context.Context) (remote.OwnerInventory, error)
 	ManagedGrants(context.Context, remote.Principal) ([]remote.WorkspaceGrants, error)
 	CreateReadKey(context.Context, string, remote.Principal, []byte, int64) error
 	DeleteReadKey(context.Context, string) error
@@ -33,4 +34,19 @@ type Catalog interface {
 // FileReader 在指定目标的工作空间内读取单个普通文件。
 type FileReader interface {
 	ReadFile(context.Context, remote.ReadTarget, string) ([]byte, error)
+}
+
+type auditActorKey struct{}
+
+// WithAdminAuditActor 记录通过所有者认证的 Web 用户，仅影响审计归属。
+func WithAdminAuditActor(ctx context.Context, actor remote.Principal) context.Context {
+	return context.WithValue(ctx, auditActorKey{}, actor)
+}
+
+// AdminAuditActor 返回此管理请求的操作人，命令行入口默认为本机管理员。
+func AdminAuditActor(ctx context.Context) remote.Principal {
+	if actor, ok := ctx.Value(auditActorKey{}).(remote.Principal); ok {
+		return actor
+	}
+	return remote.LocalAdmin()
 }

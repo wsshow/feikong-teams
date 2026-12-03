@@ -59,3 +59,42 @@ test("manager revokes the displayed subject on the selected workspace", async ()
     dom.window.close();
   }
 });
+
+test("owner uses the credential picker, registers a host and locks the inventory", async () => {
+  const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
+  const originals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis,k)]));
+  const proof = crypto.randomUUID();
+  const hosts: {id:string;address:string}[] = [];
+  Object.assign(globalThis, { window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true,
+    fetch: async (path:string, init:RequestInit) => {
+      let data: unknown = [];
+      if (path.includes("/admin/")) {
+        expect(new Headers(init.headers).get("X-Fkteams-Remote-Owner")).toBe(proof);
+        if (path.endsWith("/hosts")) hosts.push(JSON.parse(String(init.body)));
+        if (path.endsWith("/catalog")) data={hosts, workspaces:[],keys:[],managers:[]};
+      }
+      return Response.json({code:0,data});
+    },
+  });
+  const container = dom.window.document.getElementById("app")!;
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<RemotePanel/>));
+    const input=container.querySelector<HTMLInputElement>("input[type=file]")!;
+    Object.defineProperty(input,"files",{value:[new File([proof],"remote-owner.key")]});
+    await act(async () => input.dispatchEvent(new dom.window.Event("change",{bubbles:true})));
+    const form=container.querySelector<HTMLFormElement>("form")!;
+    form.querySelector<HTMLInputElement>("[name=id]")!.value="build";
+    form.querySelector<HTMLInputElement>("[name=address]")!.value="localhost:22";
+    await act(async () => form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
+    expect(hosts).toEqual([{id:"build",address:"localhost:22"}]);
+    expect(container.textContent).toContain("localhost:22");
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent==="锁定管理")!.click());
+    expect(container.textContent).not.toContain("localhost:22");
+    expect(container.querySelector("input[type=file]")).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis,originals);
+    dom.window.close();
+  }
+});

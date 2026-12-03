@@ -31,6 +31,7 @@
 - 登录页、登录/退出接口、静态资源和 favicon。
 - `/p/*`、`/s/*`、文件预览读取/密码验证及公开会话分享接口；这些入口仍执行分享自身的密码和期限校验。
 - 远程工作空间列表与单文件下载也接受限时只读凭据。读取和授权管理的权限要求见[远程资源](../remote-resources.md)。
+- 远程实例管理位于 `/api/fkteams/remote/admin`，同时校验 Web 登录和 `X-Fkteams-Remote-Owner` 请求头。GET `catalog` 返回目录快照，GET `audit?before=序号` 分页读取审计。
 - `/v1/*`，使用独立的 `[openai_api] api_keys` 和 Bearer Header。
 
 ## 接口导航

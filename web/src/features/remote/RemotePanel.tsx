@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { RefreshCcw } from "lucide-react";
+import { OwnerManager } from "./OwnerManager";
 import { GrantManager } from "./GrantManager";
 import { get } from "@/api/client";
 import { Button } from "@/components/ui/button";
@@ -65,12 +66,14 @@ type Result = { items: Workspace[] } | { error: string } | null;
 export function RemotePanel() {
   const [selected, setSelected] = useState("");
   const [result, setResult] = useState<Result>(null);
+  const [authenticated, setAuthenticated] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setResult(null);
     const expire = () => {
       controller.abort();
+      setAuthenticated(false);
       setResult({ error: "请重新登录以查看远程资源" });
     };
     const refresh = () => setRevision((value) => value + 1);
@@ -80,9 +83,9 @@ export function RemotePanel() {
       signal: controller.signal,
       authFailure: "ignore",
     }).then((items) => {
-      if (!controller.signal.aborted) setResult({ items });
+      if (!controller.signal.aborted) { setAuthenticated(true); setResult({ items }); }
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setResult({ error: errorMessage(error) });
+      if (!controller.signal.aborted) { setAuthenticated(false); setResult({ error: errorMessage(error) }); }
     });
     return () => {
       controller.abort();
@@ -119,6 +122,7 @@ export function RemotePanel() {
               </table>}
           {result && "items" in result && result.items.filter((item) => item.id === selected).map((workspace) => <WorkspaceDownload key={workspace.id} workspace={workspace} />)}
         {result && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
+        {authenticated && <OwnerManager onChanged={() => setRevision(value => value + 1)} />}
         </PanelBody>
       </Panel>
     </div>

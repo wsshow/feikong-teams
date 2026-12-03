@@ -49,7 +49,8 @@ type Runtime struct {
 
 // RuntimeOptions 用于测试或嵌入式场景显式替换 HTTP runtime 依赖。
 type RuntimeOptions struct {
-	MigrationStatus domainmigration.Status
+	RemoteOwnerDigest [32]byte
+	MigrationStatus   domainmigration.Status
 	execution.Dependencies
 	QueueStore     storage.QueueStore
 	ExecutionGate  *config.ExecutionGate

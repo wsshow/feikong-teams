@@ -1,0 +1,134 @@
+package handler
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"net/http"
+	"strconv"
+	"time"
+
+	appremote "fkteams/internal/app/remote"
+	"fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
+	"github.com/gin-gonic/gin"
+)
+
+// RequireRemoteOwner 同时验证实例登录和本次服务的目录所有者凭据。
+func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
+	chain := rt.remotePrincipal(c)
+	if chain == nil {
+		c.Abort()
+		return
+	}
+	token := c.GetHeader("X-Fkteams-Remote-Owner")
+	digest := sha256.Sum256([]byte(token))
+	if token == "" || chain[0].Kind != "user" || subtle.ConstantTimeCompare(digest[:], rt.RemoteOwnerDigest[:]) != 1 {
+		Fail(c, http.StatusForbidden, "请选择本次服务启动后生成的实例管理凭据")
+		c.Abort()
+		return
+	}
+	c.Request = c.Request.WithContext(port.WithAdminAuditActor(c.Request.Context(), chain[0]))
+	c.Next()
+}
+
+// RegisterRemoteOwnerRoutes 接入实例所有者可用的目录用例。
+func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
+	routes.Use(rt.RequireRemoteOwner)
+	routes.GET("/catalog", func(c *gin.Context) {
+		data, err := rt.RemoteCatalog.OwnerInventory(c.Request.Context())
+		if err != nil {
+			Fail(c, 500, "读取管理目录失败")
+			return
+		}
+		OK(c, data)
+	})
+	routes.GET("/audit", func(c *gin.Context) {
+		cursor, err := strconv.ParseInt(c.DefaultQuery("before", "0"), 10, 64)
+		if err != nil || cursor < 0 {
+			Fail(c, 400, "无效的审计游标")
+			return
+		}
+		data, err := rt.RemoteCatalog.AuditBefore(c.Request.Context(), cursor)
+		if err != nil {
+			Fail(c, 500, "读取审计失败")
+			return
+		}
+		OK(c, data)
+	})
+	routes.POST("/hosts", ownerMutation(func(ctx context.Context, _ string, h remote.Host) error { return rt.RemoteCatalog.CreateHost(ctx, h) }))
+	routes.PUT("/hosts/:id/profile", ownerMutation(func(ctx context.Context, id string, p remote.ReadProfile) error {
+		return rt.RemoteCatalog.SetReadProfile(ctx, id, p)
+	}))
+	routes.POST("/workspaces", ownerMutation(func(ctx context.Context, _ string, w remote.Workspace) error {
+		return rt.RemoteCatalog.CreateWorkspace(ctx, w)
+	}))
+	routes.PUT("/workspaces/:id/grants", ownerMutation(func(ctx context.Context, id string, req struct {
+		Subject remote.Principal `json:"subject"`
+		Allow   *bool            `json:"allow"`
+	}) error {
+		if req.Allow == nil {
+			return appremote.ErrInvalidGrant
+		}
+		return rt.RemoteCatalog.SetReadGrant(ctx, id, req.Subject, *req.Allow)
+	}))
+	routes.DELETE("/hosts/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.DeleteHost(ctx, id) }))
+	routes.DELETE("/workspaces/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.DeleteWorkspace(ctx, id) }))
+	routes.POST("/managers", ownerMutation(func(ctx context.Context, _ string, p struct {
+		Username string `json:"username"`
+	}) error {
+		return rt.RemoteCatalog.SetManager(ctx, p.Username, true)
+	}))
+	// 主体 ID 可以包含斜线，撤销管理权限时也从 JSON 接收用户名。
+	routes.POST("/managers/revoke", ownerMutation(func(ctx context.Context, _ string, p struct {
+		Username string `json:"username"`
+	}) error {
+		return rt.RemoteCatalog.SetManager(ctx, p.Username, false)
+	}))
+	routes.POST("/keys", func(c *gin.Context) {
+		var req struct {
+			ID      string           `json:"id"`
+			Subject remote.Principal `json:"subject"`
+			TTL     string           `json:"ttl"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			Fail(c, 400, "凭据参数无效")
+			return
+		}
+		ttl, err := time.ParseDuration(req.TTL)
+		if err != nil || ttl < time.Second {
+			Fail(c, 400, "有效期至少为 1 秒，例如 24h")
+			return
+		}
+		token, err := rt.RemoteCatalog.IssueReadKey(c.Request.Context(), req.ID, req.Subject, ttl)
+		if err != nil {
+			Fail(c, 409, "签发失败，请检查凭据 ID 是否唯一、主体是否有效")
+			return
+		}
+		OK(c, gin.H{"token": token})
+	})
+	routes.DELETE("/keys/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.RevokeReadKey(ctx, id) }))
+}
+
+func ownerMutation[T any](apply func(context.Context, string, T) error) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var input T
+		if err := c.ShouldBindJSON(&input); err != nil {
+			Fail(c, 400, "请求内容无效")
+			return
+		}
+		ownerResult(c, apply(c.Request.Context(), c.Param("id"), input))
+	}
+}
+
+func ownerAction(apply func(context.Context, string) error) gin.HandlerFunc {
+	return func(c *gin.Context) { ownerResult(c, apply(c.Request.Context(), c.Param("id"))) }
+}
+
+func ownerResult(c *gin.Context, err error) {
+	if err != nil {
+		Fail(c, 409, "操作未保存，请检查输入、资源 ID 和关联的工作空间")
+		return
+	}
+	OK(c, nil)
+}

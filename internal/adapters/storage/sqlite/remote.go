@@ -142,6 +142,10 @@ func (d *Database) ManagedGrants(ctx context.Context, actor remote.Principal) ([
 	if err := requireGrantManager(ctx, tx, actor); err != nil {
 		return nil, err
 	}
+	return workspaceGrants(ctx, tx)
+}
+
+func workspaceGrants(ctx context.Context, tx *sql.Tx) ([]remote.WorkspaceGrants, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT w.id,w.host_id,w.root,g.kind,g.principal FROM remote_workspaces w
  LEFT JOIN remote_read_grants g ON g.workspace_id=w.id ORDER BY w.id,g.kind,g.principal`)
 	if err != nil {

@@ -186,3 +186,8 @@ func (c *Catalog) ManagedGrants(ctx context.Context, actor domain.Principal) ([]
 	}
 	return c.store.ManagedGrants(ctx, actor)
 }
+
+// OwnerInventory 返回所有者管理所需的资源、授权及凭据元数据。
+func (c *Catalog) OwnerInventory(ctx context.Context) (domain.OwnerInventory, error) {
+	return c.store.OwnerInventory(ctx)
+}

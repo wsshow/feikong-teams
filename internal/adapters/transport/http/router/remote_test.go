@@ -2,10 +2,15 @@ package router
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,4 +94,103 @@ func TestReadKeysAreIsolatedAndCannotEnterOtherRoutes(t *testing.T) {
 	}
 	request("GET", list, keys["alice"], 401)
 	request("GET", list, keys["bob"], 200)
+}
+
+func TestWebOwnerLifecycle(t *testing.T) {
+	t.Setenv("FEIKONG_APP_DIR", t.TempDir())
+	prev := config.Get()
+	defer func() {
+		if err := config.Save(prev); err != nil {
+			t.Error(err)
+		}
+	}()
+	auth := config.ServerAuth{Enabled: true, Username: "operator", Password: rand.Text(), Secret: rand.Text()}
+	if err := config.Save(&config.Config{Server: config.Server{Auth: auth}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	proof := rand.Text()
+	rt := handler.NewRuntime(handler.RuntimeOptions{RemoteOwnerDigest: sha256.Sum256([]byte(proof)), Dependencies: execution.Dependencies{RemoteCatalog: appremote.NewCatalog(db, nil)}})
+	defer rt.Close()
+	router, err := InitAPIWithRuntime(nil, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "/api/fkteams/remote/admin/"
+	var cookie *http.Cookie
+	run := func(method, path, key, body, bearer string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Fkteams-Remote-Owner", key)
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s returned %d, want %d", method, path, rec.Code, want)
+		}
+		return rec
+	}
+	run("GET", prefix+"catalog", proof, "", "", 401)
+	login, _ := json.Marshal(map[string]any{"username": auth.Username, "password": auth.Password, "cookie_only": true})
+	cookie = run("POST", "/api/fkteams/login", "", string(login), "", 200).Result().Cookies()[0]
+	run("GET", prefix+"catalog", "", "", "", 403)
+	if err := rt.RemoteCatalog.SetManager(ctx, auth.Username, true); err != nil {
+		t.Fatal(err)
+	}
+	run("POST", prefix+"hosts", rand.Text(), `{"id":"dev","address":"localhost:22"}`, "", 403)
+	owner := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		return run(method, prefix+path, proof, body, "", 200)
+	}
+	owner("POST", "hosts", `{"id":"dev","address":"localhost:22"}`)
+	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	owner("PUT", "hosts/dev/profile", fmt.Sprintf(`{"username":"reader","host_key":%q,"identity":%q}`, fp, fp))
+	owner("POST", "workspaces", `{"id":"docs","host_id":"dev","root":"/srv/docs"}`)
+	run("DELETE", prefix+"hosts/dev", proof, "", "", 409)
+	owner("PUT", "workspaces/docs/grants", `{"subject":{"kind":"client","id":"client"},"allow":true}`)
+	owner("POST", "managers", `{"username":"auditor"}`)
+	key := owner("POST", "keys", `{"id":"test","ttl":"1h","subject":{"kind":"client","id":"client"}}`)
+	var secret struct{ Data struct{ Token string } }
+	if err := json.Unmarshal(key.Body.Bytes(), &secret); err != nil || secret.Data.Token == "" {
+		t.Fatal("missing issued key")
+	}
+	run("GET", prefix+"catalog", proof, "", secret.Data.Token, 403)
+	snapshot := owner("GET", "catalog", "")
+	var view struct{ Data remote.OwnerInventory }
+	if err := json.Unmarshal(snapshot.Body.Bytes(), &view); err != nil || len(view.Data.Workspaces) != 1 || len(view.Data.Hosts) != 1 || view.Data.Hosts[0].Profile == nil || len(view.Data.Workspaces[0].Readers) != 1 || len(view.Data.Managers) != 2 || len(view.Data.Keys) != 1 {
+		t.Fatal("incomplete snapshot")
+	}
+	if strings.Contains(snapshot.Body.String(), secret.Data.Token) || strings.Contains(snapshot.Body.String(), "digest") {
+		t.Fatal("credential disclosed in inventory")
+	}
+	owner("DELETE", "keys/test", "")
+	run("GET", "/api/fkteams/remote/workspaces", "", "", secret.Data.Token, 401)
+	owner("POST", "managers/revoke", `{"username":"auditor"}`)
+	owner("PUT", "workspaces/docs/grants", `{"subject":{"kind":"client","id":"client"},"allow":false}`)
+	owner("DELETE", "workspaces/docs", "")
+	owner("DELETE", "hosts/dev", "")
+	var audit struct{ Data []remote.AuditEntry }
+	rec := owner("GET", "audit", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &audit); err != nil || len(audit.Data) < 2 || audit.Data[0].Actors[0] != (remote.Principal{Kind: "user", ID: auth.Username}) {
+		t.Fatal("missing authenticated audit actor")
+	}
+	if strings.Contains(rec.Body.String(), proof) || strings.Contains(rec.Body.String(), secret.Data.Token) {
+		t.Fatal("audit exposed credentials")
+	}
+	rec = owner("GET", fmt.Sprintf("audit?before=%d", audit.Data[0].Sequence), "")
+	var page struct{ Data []remote.AuditEntry }
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Data[0].Sequence != audit.Data[1].Sequence {
+		t.Fatal("incorrect audit cursor")
+	}
 }

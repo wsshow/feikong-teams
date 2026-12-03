@@ -1,0 +1,175 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { APIError, request } from "@/api/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { errorMessage } from "@/lib/errors";
+
+interface Subject { kind: string; id: string }
+interface Profile { username: string; host_key: string; identity: string }
+interface Inventory {
+  hosts: { id: string; address: string; profile?: Profile }[];
+  workspaces: { workspace: { id: string; host_id: string; root: string }; readers: Subject[] }[];
+  managers: string[];
+  keys: { id: string; subject: Subject; expires: number }[];
+}
+interface Entry { sequence: number; at: string; action: string; resource: string; actors: Subject[]; subject?: Subject; outcome: string }
+const sections = ["主机", "工作空间", "授权管理员", "只读凭据", "审计"] as const;
+const subjectNames: Record<string, string> = { user: "用户", client: "客户端", agent: "智能体", system: "系统" };
+function who(p: Subject) { return `${subjectNames[p.kind] || p.kind} · ${p.id}`; }
+function field(form: FormData, key: string) { return String(form.get(key) || ""); }
+
+function Text({ name, label, value = "", placeholder }: { name: string; label: string; value?: string; placeholder?: string }) {
+  return <label className="grid min-w-0 gap-1 text-sm">{label}<Input name={name} required defaultValue={value} placeholder={placeholder} /></label>;
+}
+function Kind({ agent = false }: { agent?: boolean }) {
+  return <label className="grid gap-1 text-sm">主体类型<select name="kind" className="min-h-10 rounded-md border bg-background px-2">
+    {(agent ? ["user", "agent", "client"] : ["user", "client"]).map(k => <option key={k} value={k}>{subjectNames[k]}</option>)}
+  </select></label>;
+}
+function Edit({ title, submit, children }: { title: string; submit: (data: FormData) => Promise<boolean>; children: ReactNode }) {
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (await submit(new FormData(form))) form.reset();
+  }
+  return <form className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2" onSubmit={save}>
+    {children}<Button className="min-h-11 self-end sm:justify-self-start" type="submit">{title}</Button>
+  </form>;
+}
+
+export function OwnerManager({ onChanged }: { onChanged: () => void }) {
+  const [owner, setOwner] = useState("");
+  const [inventory, setInventory] = useState<Inventory>();
+  const [section, setSection] = useState<typeof sections[number]>("主机");
+  const [issued, setIssued] = useState("");
+  const [entries, setEntries] = useState<Entry[]>();
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
+
+  function lock() {
+    running.current?.abort();
+    running.current = null;
+    setOwner(""); setInventory(undefined); setIssued(""); setEntries(undefined);
+    setBusy(false); setError(""); setMessage("");
+  }
+  function call<T>(token: string, signal: AbortSignal, path: string, method = "GET", body?: unknown) {
+    return request<T>(`/api/fkteams/remote/admin/${path}`, { method, signal, cache: "no-store",
+      headers: { "X-Fkteams-Remote-Owner": token }, body: body === undefined ? undefined : JSON.stringify(body) });
+  }
+  async function run(action: (signal: AbortSignal) => Promise<void>) {
+    if (running.current) return false;
+    const controller = new AbortController();
+    running.current = controller;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      await action(controller.signal);
+      return !controller.signal.aborted;
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        if (cause instanceof APIError && [401, 403].includes(cause.status)) lock();
+        setError(errorMessage(cause));
+      }
+      return false;
+    } finally {
+      if (running.current === controller) { running.current = null; setBusy(false); }
+    }
+  }
+  function unlock(file: File) {
+    return run(async signal => {
+      if (file.size > 256) throw new Error("请选择应用数据目录中的 remote-owner.key");
+      const token = (await file.text()).trim();
+      const data = await call<Inventory>(token, signal, "catalog");
+      if (!signal.aborted) { setOwner(token); setInventory(data); }
+    });
+  }
+  function mutate(path: string, method: string, body?: unknown) {
+    return run(async signal => {
+      const result = await call<{token: string} | null>(owner, signal, path, method, body);
+      if (signal.aborted) return;
+      if (result?.token) setIssued(result.token);
+      setMessage("已保存");
+      onChanged();
+      const data = await call<Inventory>(owner, signal, "catalog");
+      if (!signal.aborted) setInventory(data);
+    });
+  }
+  function refresh() {
+    return run(async signal => {
+      const data = await call<Inventory>(owner, signal, "catalog");
+      if (!signal.aborted) setInventory(data);
+    });
+  }
+  function audit(before = 0) {
+    return run(async signal => {
+      const page = await call<Entry[]>(owner, signal, `audit?before=${before}`);
+      if (!signal.aborted) { setEntries(old => before ? [...(old || []), ...page] : page); setMore(page.length === 100); }
+    });
+  }
+  function remove(label: string, description: string, action: () => unknown) {
+    return <Button type="button" variant="outline" className="min-h-11" onClick={() => { if (window.confirm(description)) action(); }}>{label}</Button>;
+  }
+  return <section className="mt-6 space-y-3 border-t pt-4" aria-label="实例管理">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">实例管理</h2>
+      {inventory && <Button variant="outline" onClick={lock}>锁定管理</Button>}
+    </div>
+    {!inventory ? <label className="grid max-w-lg gap-2 text-sm">选择实例管理凭据
+      <span className="text-muted-foreground">文件位于服务端应用目录的 data/remote-owner.key，服务每次启动时更新。</span>
+      <Input type="file" disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void unlock(file); }} />
+    </label> : <fieldset disabled={busy} className="min-w-0 space-y-4" aria-busy={busy}>
+      <div className="flex flex-wrap gap-2">{sections.map(s => <Button key={s} type="button" variant={s === section ? "default" : "outline"} aria-pressed={s === section} onClick={() => { setSection(s); if (s === "审计") void audit(); }}>{s}</Button>)}
+        {section !== "审计" && <Button type="button" variant="ghost" onClick={() => void refresh()}>刷新目录</Button>}
+      </div>
+      {section === "主机" && <>
+        <Edit title="添加主机" submit={f => mutate("hosts", "POST", { id: field(f,"id"), address: field(f,"address") })}>
+          <Text name="id" label="主机 ID"/><Text name="address" label="主机地址与端口" placeholder="server.example.org:22"/>
+        </Edit>
+        {inventory.hosts.map(h => <details key={h.id} className="rounded-lg border p-3"><summary className="cursor-pointer break-all">{h.id} · {h.address} · {h.profile ? "已绑定身份" : "待绑定身份"}</summary>
+          <div className="mt-3 space-y-2"><Edit key={JSON.stringify(h.profile)} title="保存读取身份" submit={f => mutate(`hosts/${encodeURIComponent(h.id)}/profile`, "PUT", Object.fromEntries(f))}>
+            <Text name="username" label="远端只读用户名" value={h.profile?.username}/>
+            <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={h.profile?.host_key}/>
+            <Text name="identity" label="SSH Agent 公钥指纹" placeholder="SHA256:…" value={h.profile?.identity}/>
+          </Edit>
+          {remove("删除主机", `删除主机 ${h.id}？`, () => mutate(`hosts/${encodeURIComponent(h.id)}`,"DELETE"))}</div>
+        </details>)}
+      </>}
+      {section === "工作空间" && <>
+        {inventory.hosts.length === 0 ? <p>请先添加主机。</p> : <Edit title="添加工作空间" submit={f => mutate("workspaces","POST",Object.fromEntries(f))}>
+          <Text name="id" label="工作空间 ID"/><label className="grid gap-1 text-sm">所属主机<select name="host_id" className="rounded-md border bg-background px-2">{inventory.hosts.map(h => <option key={h.id}>{h.id}</option>)}</select></label>
+          <Text name="root" label="远端根目录" placeholder="/srv/docs"/>
+        </Edit>}
+        {inventory.workspaces.map(({workspace:w, readers}) => <details key={w.id} className="rounded-lg border p-3">
+          <summary className="cursor-pointer break-all">{w.id} · {w.host_id} · {w.root}</summary>
+          <div className="mt-3 space-y-2"><Edit title="授予读取权限" submit={f => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:Object.fromEntries(f),allow:true})}>
+            <Kind agent/><Text name="id" label="主体 ID"/>
+          </Edit>{readers.map(p => <div key={JSON.stringify(p)} className="flex flex-wrap items-center justify-between gap-2">{who(p)}
+            {remove("撤销读取权限",`撤销 ${who(p)} 对 ${w.id} 的读取权限？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:p,allow:false}))}</div>)}
+          {remove("删除工作空间",`删除工作空间 ${w.id} 及其全部读取授权？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}`,"DELETE"))}</div>
+        </details>)}
+      </>}
+      {section === "授权管理员" && <>
+        <Edit title="添加授权管理员" submit={f => mutate("managers","POST",Object.fromEntries(f))}><Text name="username" label="Web 用户名"/></Edit>
+        {inventory.managers.map(username => <div key={username} className="flex flex-wrap items-center justify-between gap-2">{username}
+          {remove("移除管理员",`撤销 ${username} 管理读取授权的权限？`,() => mutate("managers/revoke","POST",{username}))}</div>)}
+      </>}
+      {section === "只读凭据" && <>
+        <Edit title="签发只读凭据" submit={f => mutate("keys","POST",{id:field(f,"id"),ttl:field(f,"ttl"),subject:{kind:field(f,"kind"),id:field(f,"subject")}})}>
+          <Text name="id" label="凭据 ID"/><Kind/><Text name="subject" label="主体 ID"/><Text name="ttl" label="有效期" value="24h"/>
+        </Edit>
+        {issued && <div role="status" className="space-y-2"><label className="block text-sm">新凭据（仅显示一次，请复制）<Input readOnly value={issued} onFocus={e => e.target.select()} /></label><Button variant="outline" onClick={() => setIssued("")}>已保存，隐藏凭据</Button></div>}
+        {inventory.keys.map(k => <div key={k.id} className="flex flex-wrap items-center justify-between gap-2"><span>{k.id} · {who(k.subject)} · {new Date(k.expires*1000).toLocaleString()} 到期</span>
+          {remove("注销凭据",`注销只读凭据 ${k.id}？`,() => mutate(`keys/${encodeURIComponent(k.id)}`,"DELETE"))}</div>)}
+      </>}
+      {section === "审计" && <div className="space-y-2">
+        {entries?.length === 0 && <p>暂无审计记录。</p>}
+        <ol className="divide-y">{entries?.map(e => <li key={e.sequence} className="break-all py-2 text-sm">#{e.sequence} · {new Date(e.at).toLocaleString()} · {e.actors.map(who).join(" / ")} · {e.action} · {e.resource}{e.subject && ` · ${who(e.subject)}`} · {e.outcome}</li>)}</ol>
+        {more && <Button variant="outline" onClick={() => void audit(entries?.at(-1)?.sequence)}>更早的记录</Button>}
+      </div>}
+    </fieldset>}
+    {message && <p role="status">{message}</p>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}

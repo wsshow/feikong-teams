@@ -80,6 +80,7 @@ func registerAPIRoutesWithRuntime(r *gin.Engine, _ bool, state *appstate.State, 
 		apiV1.GET("/version", handler.VersionHandler())
 		apiV1.GET("/remote/workspaces", runtime.RemoteWorkspacesHandler())
 		apiV1.GET("/remote/workspaces/:workspaceID/file", runtime.RemoteFileHandler())
+		runtime.RegisterRemoteOwnerRoutes(apiV1.Group("/remote/admin", controlBody))
 		apiV1.GET("/remote/grant-management", runtime.RemoteGrantInventoryHandler())
 		apiV1.PUT("/remote/workspaces/:workspaceID/read-grants", controlBody, runtime.RemoteGrantHandler())
 		apiV1.GET("/storage/migration", func(c *gin.Context) { handler.OK(c, gin.H{"migration": runtime.MigrationStatus, "ready": true}) })

@@ -70,6 +70,9 @@ func (d *Database) changeResourceAs(ctx context.Context, actor remote.Principal,
 		}
 		return tx.Commit()
 	}
+	if actor == remote.LocalAdmin() {
+		actor = port.AdminAuditActor(ctx)
+	}
 	entry := remote.AuditEntry{Action: action, Resource: id, Actors: []remote.Principal{actor}, Subject: subject, Outcome: "ok"}
 	if err := writeRemoteAudit(ctx, tx, entry); err != nil {
 		return err

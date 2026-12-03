@@ -1,6 +1,10 @@
 # 远程资源目录
 
-应用目录的本地管理员可以用 CLI 登记主机、工作空间和读取授权。目录由该应用实例的 SQLite 保存。管理命令会取得应用目录锁，运行中的 Web 或服务实例已持锁时请使用该实例支持的接口。
+在 Web 的 **远程资源 → 实例管理** 中可以维护主机、读取身份、工作空间、读取授权、授权管理员、只读凭据和审计。先在 **配置 → 服务 → Web 认证** 中启用登录，再登录并选择服务端应用目录中的 `data/remote-owner.key`。服务每次启动时自动轮换该文件。远程部署需通过私有渠道取得此文件，并通过 HTTPS 访问页面。锁定管理或离开页面会清除页面持有的管理凭据。
+
+首次使用时先添加主机，在主机详情绑定只读身份，再添加工作空间并授予读取权限。签发的只读凭据仅在页面显示一次。审计可按页查看更早的记录。
+
+本地管理员也可以用 CLI 管理同一份 SQLite 目录。管理命令会取得应用目录锁，运行中的 Web 或服务实例已持锁时请使用该实例支持的接口。
 
 ```sh
 fkteams remote host-add build build.example.org:22
@@ -50,7 +54,7 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 
 | 场景 | 当前结果 | 验证依据 |
 | --- | --- | --- |
-| 主机、工作空间、读取权限、审计 | 已实现。CLI 可管理；Web 可查询和维护读取授权 | SQLite 升级、回滚、重启、删除重建、管理权与读权分离测试 |
+| 主机、工作空间、读取权限、审计 | Web 实例管理与 CLI 均可管理，授权管理员可单独维护读取授权 | SQLite 升级、回滚、重启、删除重建、Web 管理生命周期、管理权与读权分离测试 |
 | 两个用户访问不同工作空间 | 通过独立只读凭据验证 HTTP 列表隔离，单独注销一个凭据后另一个仍有效。Web 应用交互登录沿用现有实例账号 | [路由测试](../internal/adapters/transport/http/router/remote_test.go) |
 | Web 下载与直接选中的 Agent 读取 | 已实现单目标直连、固定指纹、有界读取和应用层撤权。Agent 工具按用户与 Agent 取交集 | [本地真实 SSH/SFTP 协议及工具调用测试](../internal/adapters/tools/builtin/ssh/workspace_reader_test.go)、[撤权和持久化测试](../internal/adapters/storage/sqlite/remote_test.go) |
 | 在途操作及应用关闭 | 已验证撤权后丢弃返回数据，以及 HTTP 停止时取消并排空读取和审计 | [HTTP 测试](../internal/adapters/transport/http/handler/remote_test.go) |
