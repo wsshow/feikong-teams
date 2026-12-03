@@ -108,7 +108,7 @@ func TestRemoteCatalogUpgradeRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 制造 v1 表名冲突，验证整个 v2 迁移回滚。
-	_, err = db.db.Exec("DROP TABLE remote_grant_managers; DROP TABLE remote_audit; DROP TABLE remote_read_profiles; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
+	_, err = db.db.Exec("DROP TABLE remote_read_keys; DROP TABLE remote_grant_managers; DROP TABLE remote_audit; DROP TABLE remote_read_profiles; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,6 +283,26 @@ func TestOnlineGrantManagerCannotSelfElevate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := c.ManageReadGrant(ctx, domain.LocalAdmin(), "w", p, true); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+}
+
+func TestReadKeyExpiry(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	digest := make([]byte, 32)
+	p := domain.Principal{Kind: "client", ID: "reader"}
+	if err := db.CreateReadKey(ctx, "one", p, digest, 123); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.ReadKeyPrincipal(ctx, digest, 122); err != nil || got != p {
+		t.Fatal(err)
+	}
+	if _, err := db.ReadKeyPrincipal(ctx, digest, 123); !errors.Is(err, port.ErrDenied) {
 		t.Fatal(err)
 	}
 }

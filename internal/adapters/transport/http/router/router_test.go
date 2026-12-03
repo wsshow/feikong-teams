@@ -81,7 +81,7 @@ func TestRegisterAPIRoutesKeepsLoginAvailableForAuthHotReload(t *testing.T) {
 func TestNewEngineAddsMiddlewareAndRoutesCanBeRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	engine := newEngine(false)
+	engine := newEngine(nil)
 	registerAPIRoutesWithRuntime(engine, false, nil, handler.NewRuntime())
 
 	if len(engine.Routes()) == 0 {
@@ -119,14 +119,14 @@ func TestNewEngineOnlyTrustsConfiguredProxyHeaders(t *testing.T) {
 	if err := config.Save(&config.Config{}); err != nil {
 		t.Fatalf("save default config: %v", err)
 	}
-	if got := clientIP(newEngine(false)); got != "203.0.113.10" {
+	if got := clientIP(newEngine(nil)); got != "203.0.113.10" {
 		t.Fatalf("untrusted proxy client IP = %q, want remote address", got)
 	}
 
 	if err := config.Save(&config.Config{Server: config.Server{TrustedProxies: []string{"203.0.113.10"}}}); err != nil {
 		t.Fatalf("save trusted proxy config: %v", err)
 	}
-	if got := clientIP(newEngine(false)); got != "198.51.100.20" {
+	if got := clientIP(newEngine(nil)); got != "198.51.100.20" {
 		t.Fatalf("trusted proxy client IP = %q, want forwarded address", got)
 	}
 }

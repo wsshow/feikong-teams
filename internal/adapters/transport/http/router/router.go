@@ -30,7 +30,7 @@ const (
 )
 
 // newEngine 创建带公共中间件的 Gin 引擎
-func newEngine(_ bool) *gin.Engine {
+func newEngine(runtime *handler.Runtime) *gin.Engine {
 	r := gin.New()
 	if err := r.SetTrustedProxies(config.Get().Server.TrustedProxies); err != nil {
 		log.Printf("invalid trusted proxy configuration, ignoring proxy headers: %v", err)
@@ -42,7 +42,13 @@ func newEngine(_ bool) *gin.Engine {
 		middleware.Cors(),
 		middleware.MaxBodySize(absoluteBodyLimit),
 	)
-	r.Use(middleware.Auth())
+	standardAuth := middleware.Auth()
+	r.Use(func(c *gin.Context) {
+		if runtime != nil && runtime.HandleRemoteReadKey(c) {
+			return
+		}
+		standardAuth(c)
+	})
 	return r
 }
 
@@ -258,7 +264,7 @@ func InitWithRuntime(state *appstate.State, runtime *handler.Runtime) (*gin.Engi
 		return nil, fmt.Errorf("initialize HTTP runtime: %w", err)
 	}
 
-	r := newEngine(authEnabled)
+	r := newEngine(runtime)
 
 	webFS := web.GetFS()
 	r.GET("/assets/*filepath", serveAssets(webFS))
@@ -371,7 +377,7 @@ func InitAPIWithRuntime(state *appstate.State, runtime *handler.Runtime) (*gin.E
 		return nil, fmt.Errorf("initialize HTTP runtime: %w", err)
 	}
 
-	r := newEngine(authEnabled)
+	r := newEngine(runtime)
 	registerAPIRoutesWithRuntime(r, authEnabled, state, runtime)
 	return r, nil
 }

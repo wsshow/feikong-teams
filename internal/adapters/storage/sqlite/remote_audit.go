@@ -123,3 +123,27 @@ func (d *Database) SetManager(ctx context.Context, id string, allow bool) error 
 	}
 	return d.changeResource(ctx, action, id, &remote.Principal{Kind: "user", ID: id}, query, id)
 }
+
+const remoteReadKeySchema = `CREATE TABLE remote_read_keys(id TEXT PRIMARY KEY NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('user','client')),
+ principal TEXT NOT NULL,digest BLOB NOT NULL UNIQUE CHECK(length(digest)=32),expires INTEGER NOT NULL);
+PRAGMA user_version=6;`
+
+// CreateReadKey 保存远程只读凭据摘要和有效期。
+func (d *Database) CreateReadKey(ctx context.Context, id string, p remote.Principal, digest []byte, expires int64) error {
+	return d.changeResource(ctx, event.ActionRemoteIssueReadKey, id, &p, "INSERT INTO remote_read_keys(id,kind,principal,digest,expires) VALUES(?,?,?,?,?)", id, p.Kind, p.ID, digest, expires)
+}
+
+// DeleteReadKey 原子删除远程只读凭据并审计。
+func (d *Database) DeleteReadKey(ctx context.Context, id string) error {
+	return d.changeResource(ctx, event.ActionRemoteRevokeReadKey, id, nil, "DELETE FROM remote_read_keys WHERE id=?", id)
+}
+
+// ReadKeyPrincipal 仅解析匹配且仍然有效的凭据。
+func (d *Database) ReadKeyPrincipal(ctx context.Context, digest []byte, now int64) (remote.Principal, error) {
+	var p remote.Principal
+	err := d.db.QueryRowContext(ctx, "SELECT kind,principal FROM remote_read_keys WHERE digest=? AND expires>?", digest, now).Scan(&p.Kind, &p.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = port.ErrDenied
+	}
+	return p, err
+}

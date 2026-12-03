@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"strings"
 )
 
 // RemoteWorkspacesHandler 返回已登录用户获准访问的工作空间。
@@ -31,6 +32,18 @@ func (rt *Runtime) RemoteWorkspacesHandler() gin.HandlerFunc {
 
 func (rt *Runtime) remotePrincipal(c *gin.Context) []remote.Principal {
 	c.Header("Cache-Control", "no-store")
+	if token := readBearer(c); appremote.IsReadKey(token) {
+		if !isRemoteReadRoute(c) || rt.RemoteCatalog == nil {
+			Fail(c, http.StatusForbidden, "凭据仅支持远程读取")
+			return nil
+		}
+		p, err := rt.RemoteCatalog.ReadKeyPrincipal(c.Request.Context(), token)
+		if err != nil {
+			Fail(c, http.StatusUnauthorized, "只读凭据无效或已过期")
+			return nil
+		}
+		return []remote.Principal{p}
+	}
 	auth := config.Get().Server.Auth
 	if !auth.Enabled || auth.Validate() != nil || !validateAuthToken(RequestAuthToken(c), auth) {
 		Fail(c, http.StatusUnauthorized, "需要登录后查看远程工作空间")
@@ -119,4 +132,38 @@ func (rt *Runtime) withRemoteCaller(ctx context.Context, token, agent string) co
 		current := config.Get().Server.Auth
 		return current.Enabled && current.Username == user && current.Validate() == nil && validateAuthToken(token, current)
 	})
+}
+
+func readBearer(c *gin.Context) string {
+	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !ok {
+		return ""
+	}
+	return token
+}
+
+func isRemoteReadRoute(c *gin.Context) bool {
+	if c.Request.Method != http.MethodGet {
+		return false
+	}
+	switch c.FullPath() {
+	case "/api/fkteams/remote/workspaces", "/api/fkteams/remote/workspaces/:workspaceID/file":
+		return true
+	default:
+		return false
+	}
+}
+
+// HandleRemoteReadKey 仅将合法只读凭据交给指定的读取路由。
+func (rt *Runtime) HandleRemoteReadKey(c *gin.Context) bool {
+	token := readBearer(c)
+	if !appremote.IsReadKey(token) {
+		return false
+	}
+	if rt.remotePrincipal(c) == nil {
+		c.Abort()
+		return true
+	}
+	c.Next()
+	return true
 }

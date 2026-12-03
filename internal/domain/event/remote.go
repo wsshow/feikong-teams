@@ -2,6 +2,8 @@ package event
 
 // 远程资源操作用于持久审计，不携带文件内容和认证材料。
 const (
+	ActionRemoteIssueReadKey    = "remote_issue_read_key"
+	ActionRemoteRevokeReadKey   = "remote_revoke_read_key"
 	ActionRemoteGrantManager    = "remote_grant_manager"
 	ActionRemoteRevokeManager   = "remote_revoke_manager"
 	ActionRemoteGrantRead       = "remote_grant_read"

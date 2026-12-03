@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"fkteams/internal/app/execution"
 	appremote "fkteams/internal/app/remote"
@@ -65,6 +66,22 @@ func remoteCommand(opts Options) *ucli.Command {
 		sub("workspace-list", "查看工作空间", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) { return c.Inventory(ctx) }),
 		sub("workspace-remove", "移除工作空间及其授权", "WORKSPACE_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.DeleteWorkspace(ctx, a[0])
+		}),
+		sub("issue-read-key", "签发仅可读取授权工作空间的限时凭据", "KEY_ID user|client SUBJECT TTL", 4, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			ttl, err := time.ParseDuration(a[3])
+			if err != nil {
+				return nil, err
+			}
+			token, err := c.IssueReadKey(ctx, a[0], remote.Principal{Kind: a[1], ID: a[2]}, ttl)
+			if err != nil {
+				return nil, err
+			}
+			return struct {
+				Token string `json:"token"`
+			}{token}, nil
+		}),
+		sub("revoke-read-key", "撤销指定只读凭据", "KEY_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.RevokeReadKey(ctx, a[0])
 		}),
 		sub("manager-add", "允许某个 Web 用户管理远程工作空间读取授权", "USERNAME", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.SetManager(ctx, a[0], true)

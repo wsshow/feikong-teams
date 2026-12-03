@@ -12,7 +12,7 @@ fkteams remote revoke-read docs user alice
 
 命令使用稳定 ID。IPv6 端点使用方括号和端口。工作空间根使用规范的远端绝对路径。删除工作空间会同时删除所有授权；重新登记同名工作空间需要重新授权。删除主机前须先移除其工作空间。主体类型支持 user、agent 和 client；读取授权按调用链取交集。
 
-侧栏“远程资源”（/remote）展示当前账号的工作空间、主机和根目录，可刷新授权列表。Web 与 API 模式通过 `GET /api/fkteams/remote/workspaces` 查询当前登录用户获准读取的工作空间。使用现有登录 Cookie 或 Bearer 凭据，响应中每项包括 id、host_id 和 root。未授权任何工作空间时返回空列表。Web 登录关闭时此接口返回 HTTP 401。当前 Web 登录使用配置中的单个用户。
+侧栏“远程资源”（/remote）展示当前账号的工作空间、主机和根目录，可刷新授权列表。Web 与 API 模式通过 `GET /api/fkteams/remote/workspaces` 查询当前登录用户获准读取的工作空间。使用现有登录 Cookie 或 Bearer 凭据，响应中每项包括 id、host_id 和 root。未授权任何工作空间时返回空列表。未提供专用只读凭据且 Web 登录关闭时，此接口返回 HTTP 401。当前 Web 登录使用配置中的单个用户。
 
 目录操作本身不拨号，不导入旧 Agent SSH 配置。自定义角色的旧 ssh 工具继续使用原有配置。内置 @remote 使用下文的只读工作空间工具。
 
@@ -39,3 +39,9 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 在智能体配置中启用“远程运维”。将同一工作空间的读取权限分别授予当前登录用户和 agent 类型的 remote 主体。在 Web 对话中直接选中该智能体，指定工作空间 ID 和文件相对路径。remote_workspaces 返回两份授权的交集，remote_read 返回至多 16 KiB 的 UTF-8 文本并标记截断。工具调用不接受自报用户或 Agent 身份。
 
 此入口支持已登录 Web 用户明确选择的直接智能体请求（HTTP、SSE、WebSocket）。Runner 可以复用，用户身份每次执行时绑定。自动委派、调度、消息通道和未提供该身份的 CLI 调用会拒绝读取。新生成的配置示例使用 remote 工具组，不含 SSH 密码字段。若需沿用旧工具，请核对自定义角色的 ssh 配置及其独立权限范围。
+
+## 给用户或客户端签发独立只读凭据
+
+本机管理员可用 `fkteams remote issue-read-key laptop user alice 24h` 签发限时只读凭据，并将输出安全交付给该用户。client 类型可用于独立的 API 客户端。数据库只保存随机凭据的 SHA-256 摘要、身份和到期时间。签发凭据后仍需对相应主体执行 grant-read。凭据可通过 `fkteams remote revoke-read-key laptop` 注销。
+
+通过 HTTPS 的 Authorization Bearer 请求头使用凭据，只能访问远程工作空间列表和单文件下载两个 GET 接口。每个用户按各自授权获取结果。这类凭据不能访问通用应用设置、对话和授权管理接口。它独立于 Web 管理员登录，不会为浏览器建立应用登录会话。对外部署时仍需启用现有 Web 登录以保护应用的其他入口。
