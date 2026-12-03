@@ -42,6 +42,10 @@ func testReadIdentity(t *testing.T) (ed25519.PrivateKey, gossh.Signer) {
 }
 
 func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.ServerOption) {
+	serveFixtureWithGate(raw, cfg, nil, options...)
+}
+
+func serveFixtureWithGate(raw net.Conn, cfg *gossh.ServerConfig, gate <-chan struct{}, options ...sftp.ServerOption) {
 	defer raw.Close()
 	server, incoming, requests, err := gossh.NewServerConn(raw, cfg)
 	if err != nil {
@@ -67,6 +71,11 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 					continue
 				}
 				switch {
+				case req.Type == "exec" && sub.Name == "hostname" && gate != nil:
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte("live-host-output"))
+					<-gate
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "exec" && strings.Contains(sub.Name, "fkteams-build-"):
 					var output string
 					switch {

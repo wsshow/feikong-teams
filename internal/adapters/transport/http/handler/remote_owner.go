@@ -70,7 +70,7 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	})
 	routes.GET("/workspaces/:id/terminal", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		entries, err := rt.RemoteCatalog.BrowserCommandActivity(c.Request.Context(), browserScope(c), c.Param("id"))
+		entries, err := rt.RemoteCatalog.BrowserCommandActivity(c.Request.Context(), browserScope(c), c.Param("id"), c.Query("after"))
 		switch {
 		case errors.Is(err, appremote.ErrConnectFirst):
 			Fail(c, http.StatusPreconditionRequired, "请在当前浏览器连接目标服务器")

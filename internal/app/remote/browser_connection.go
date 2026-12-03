@@ -136,7 +136,7 @@ func (c *Catalog) fileTarget(ctx context.Context, id string, chain []domain.Prin
 }
 
 // BrowserCommandActivity 查询该管理员此次浏览器连接的命令快照，轮询不延长租约。
-func (c *Catalog) BrowserCommandActivity(ctx context.Context, scope, id string) ([]domain.CommandActivity, error) {
+func (c *Catalog) BrowserCommandActivity(ctx context.Context, scope, id, after string) (*domain.TerminalSnapshot, error) {
 	user := port.AdminAuditActor(ctx)
 	if user.Kind != "user" || !validPrincipal(user) || !resourceID.MatchString(id) || scope == "" {
 		return nil, port.ErrDenied
@@ -151,5 +151,6 @@ func (c *Catalog) BrowserCommandActivity(ctx context.Context, scope, id string) 
 	if lease == nil || target.RouteID != "" || lease.address != target.Address || time.Since(lease.touched) >= browserIdle {
 		return nil, ErrConnectFirst
 	}
-	return lease.files.CommandActivity(target.Workspace), nil
+	result := lease.files.CommandActivity(target.Workspace, after)
+	return &result, nil
 }

@@ -65,3 +65,9 @@ type CommandActivity struct {
 	Output    string `json:"output"`
 	Truncated bool   `json:"truncated,omitempty"`
 }
+
+// TerminalSnapshot 的版本绑定一次 SSH 登录；版本未变时 Items 为 nil。
+type TerminalSnapshot struct {
+	Revision string            `json:"revision"`
+	Items    []CommandActivity `json:"items"`
+}

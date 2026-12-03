@@ -21,18 +21,21 @@ export function RemoteTerminal({ workspace }: { workspace: { id: string; host_id
   useEffect(() => {
     const controller = new AbortController();
     let timer: number;
+    let revision = "";
     async function update() {
       try {
-        const data = await get<CommandActivity[]>(
-          `/api/fkteams/remote/admin/workspaces/${encodeURIComponent(workspace.id)}/terminal`,
+        const data = await get<{ revision: string; items: CommandActivity[] | null }>(
+          `/api/fkteams/remote/admin/workspaces/${encodeURIComponent(workspace.id)}/terminal?after=${encodeURIComponent(revision)}`,
           { signal: controller.signal, cache: "no-store" },
         );
         if (!controller.signal.aborted) {
-          setRecords(data);
+          revision = data.revision;
+          if (data.items) setRecords(data.items);
           setError("");
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
+          revision = "";
           setRecords(undefined);
           setError(errorMessage(cause));
         }

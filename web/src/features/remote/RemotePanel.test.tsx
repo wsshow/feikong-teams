@@ -405,15 +405,15 @@ test("terminal displays live text and drops it when permission expires", async (
     fetch: async (url: string) => {
       requests.push(url);
       if (requests.length === 3) return Response.json({message:"授权已撤销"}, {status:403});
-      return Response.json({code:0, data:[{id:1, command:"uptime", started_at:1000,
-        finished: requests.length === 2, exit_code:requests.length === 2 ? 0 : undefined, output:"<b>远端内容</b>"}]});
+      return Response.json({code:0, data:{revision:String(requests.length), items:[{id:1, command:"uptime", started_at:1000,
+        finished: requests.length === 2, exit_code:requests.length === 2 ? 0 : undefined, output:"<b>远端内容</b>"}]}});
     },
   });
   const main = dom.window.document.querySelector("main")!;
   const root = createRoot(main);
   try {
     await act(async () => root.render(<RemoteTerminal workspace={{id:"docs",host_id:"build",root:"/srv/docs"}}/>));
-    expect(requests[0]).toBe("/api/fkteams/remote/admin/workspaces/docs/terminal");
+    expect(requests[0]).toBe("/api/fkteams/remote/admin/workspaces/docs/terminal?after=");
     expect(main.textContent).toContain("执行中");
     expect(main.querySelector("pre")?.textContent).toBe("<b>远端内容</b>");
     expect(main.querySelector("b")).toBeNull();

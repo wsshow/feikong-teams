@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"sync/atomic"
+	"time"
 
 	"fkteams/internal/adapters/storage/sqlite"
 	"fkteams/internal/adapters/transport/http/handler"
@@ -285,13 +286,14 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.Close() })
+	hostnameGate := make(chan struct{})
 	go func() {
 		for {
 			conn, err := server.Accept()
 			if err != nil {
 				return
 			}
-			go serveFixtureSession(conn, cfg)
+			go serveFixtureWithGate(conn, cfg, hostnameGate)
 		}
 	}()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -395,6 +397,47 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("terminal streams output before SSH exit", func(t *testing.T) {
+		observed := make(chan bool, 1)
+		go func() {
+			defer close(hostnameGate)
+			until := time.Now().Add(4 * time.Second)
+			for time.Now().Before(until) {
+				res, err := w.client.Get(w.url + "/api/fkteams/remote/admin/workspaces/docs/terminal")
+				if err != nil {
+					break
+				}
+				var view struct{ Data domain.TerminalSnapshot }
+				err = json.NewDecoder(res.Body).Decode(&view)
+				res.Body.Close()
+				if err != nil || res.StatusCode != 200 {
+					break
+				}
+				for _, item := range view.Data.Items {
+					if item.Output == "live-host-output" && !item.Finished {
+						observed <- true
+						return
+					}
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			observed <- false
+		}()
+		if out := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["hostname"]}`); !strings.Contains(out, "live-host-output") {
+			t.Fatal(out)
+		}
+		if !<-observed {
+			t.Fatal("terminal delivery waited for command exit")
+		}
+		const url = "remote/admin/workspaces/docs/terminal"
+		var view domain.TerminalSnapshot
+		if err := json.Unmarshal(w.request(t, "GET", url, nil, 200), &view); err != nil || view.Revision == "" || len(view.Items) != 1 || !view.Items[0].Finished {
+			t.Fatal(view, err)
+		}
+		if got := w.request(t, "GET", url+"?after="+view.Revision, nil, 200); !bytes.Contains(got, []byte(`"items":null`)) {
+			t.Fatal("resent unchanged output")
+		}
+	})
 	if got := chatTool(w, "remote_workspaces", "{}"); !strings.Contains(got, `"id":"docs"`) {
 		t.Fatalf("assistant cannot see connected workspace: %s", got)
 	}
