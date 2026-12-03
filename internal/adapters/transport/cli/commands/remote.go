@@ -1,0 +1,68 @@
+package commands
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"fkteams/internal/app/execution"
+	appremote "fkteams/internal/app/remote"
+	"fkteams/internal/domain/remote"
+	ucli "github.com/urfave/cli/v3"
+)
+
+func remoteCommand(opts Options) *ucli.Command {
+	sub := func(name, usage, argsUsage string, count int, run func(context.Context, *appremote.Catalog, []string) (any, error)) *ucli.Command {
+		return &ucli.Command{Name: name, Usage: usage, ArgsUsage: argsUsage, Action: func(ctx context.Context, cmd *ucli.Command) (err error) {
+			args := cmd.Args().Slice()
+			if len(args) != count {
+				return fmt.Errorf("expected arguments: %s", argsUsage)
+			}
+			if opts.PrepareStorage != nil {
+				ctx, err = opts.PrepareStorage(ctx)
+				if err != nil {
+					return err
+				}
+				if opts.CloseStorage != nil {
+					defer func() { err = errors.Join(err, opts.CloseStorage()) }()
+				}
+			}
+			catalog := execution.FromContext(ctx).RemoteCatalog
+			if catalog == nil {
+				return errors.New("remote catalog unavailable")
+			}
+			result, err := run(ctx, catalog, args)
+			if err != nil {
+				return err
+			}
+			if result != nil {
+				return json.NewEncoder(cmd.Root().Writer).Encode(result)
+			}
+			return nil
+		}}
+	}
+	access := func(allow bool) func(context.Context, *appremote.Catalog, []string) (any, error) {
+		return func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.SetReadGrant(ctx, a[0], remote.Principal{Kind: a[1], ID: a[2]}, allow)
+		}
+	}
+	return &ucli.Command{Name: "remote", Usage: "管理远程资源目录与读取授权", Commands: []*ucli.Command{
+		sub("host-add", "登记主机", "HOST_ID HOST:PORT", 2, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.CreateHost(ctx, remote.Host{ID: a[0], Address: a[1]})
+		}),
+		sub("host-list", "查看主机", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) { return c.Hosts(ctx) }),
+		sub("host-remove", "移除未使用的主机", "HOST_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.DeleteHost(ctx, a[0])
+		}),
+		sub("workspace-add", "登记远程工作空间", "WORKSPACE_ID HOST_ID ROOT", 3, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.CreateWorkspace(ctx, remote.Workspace{ID: a[0], HostID: a[1], Root: a[2]})
+		}),
+		sub("workspace-list", "查看工作空间", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) { return c.Inventory(ctx) }),
+		sub("workspace-remove", "移除工作空间及其授权", "WORKSPACE_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.DeleteWorkspace(ctx, a[0])
+		}),
+		sub("grant-read", "授予读取权限", "WORKSPACE_ID user|agent|client SUBJECT", 3, access(true)),
+		sub("revoke-read", "撤销读取权限", "WORKSPACE_ID user|agent|client SUBJECT", 3, access(false)),
+	}}
+}

@@ -1,0 +1,140 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	modernsqlite "modernc.org/sqlite"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	appremote "fkteams/internal/app/remote"
+	domain "fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
+)
+
+func TestRemoteCatalogIsolationAndRestart(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "db")
+	open := func() *Database {
+		t.Helper()
+		db, err := Open(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	db := open()
+	defer func() { _ = db.Close() }()
+	c := appremote.NewCatalog(db)
+	host := domain.Host{ID: "dev", Address: "[::1]:22"}
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ok(c.CreateHost(ctx, host))
+	if c.CreateHost(ctx, host) == nil {
+		t.Fatal("overwrote host")
+	}
+	w := domain.Workspace{ID: "project", HostID: "dev", Root: "/srv/project"}
+	ok(c.CreateWorkspace(ctx, w))
+	if c.DeleteHost(ctx, "dev") == nil {
+		t.Fatal("removed referenced host")
+	}
+	bob := domain.Principal{Kind: "user", ID: "bob"}
+	alice := domain.Principal{Kind: "user", ID: "alice"}
+	agent := domain.Principal{Kind: "agent", ID: "alice"}
+	visible := func(want []domain.Workspace, chain ...domain.Principal) {
+		t.Helper()
+		got, err := c.Visible(ctx, chain)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("visible(%v)=%v, %v", chain, got, err)
+		}
+	}
+	if _, err := c.Visible(ctx, nil); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+	visible(nil, bob)
+	ok(c.SetReadGrant(ctx, w.ID, alice, true))
+	ok(c.SetReadGrant(ctx, w.ID, alice, true))
+	visible([]domain.Workspace{w}, alice)
+	visible(nil, alice, agent)
+	ok(c.SetReadGrant(ctx, w.ID, agent, true))
+	visible([]domain.Workspace{w}, alice, agent)
+	visible(nil, bob, agent)
+	ok(db.Close())
+	db = open()
+	c = appremote.NewCatalog(db)
+	visible([]domain.Workspace{w}, alice, agent)
+	ok(c.SetReadGrant(ctx, w.ID, agent, false))
+	visible(nil, alice, agent)
+	visible([]domain.Workspace{w}, alice)
+	ok(c.DeleteWorkspace(ctx, w.ID))
+	ok(c.CreateWorkspace(ctx, w))
+	visible(nil, alice)
+	ok(c.DeleteWorkspace(ctx, w.ID))
+	ok(c.DeleteHost(ctx, "dev"))
+}
+
+func TestRemoteCatalogRejectsMalformedResources(t *testing.T) {
+	c := appremote.NewCatalog(nil)
+	ctx := context.Background()
+	for _, addr := range []string{"user:pass@host:22", "host:0", "::1:22", "host/path:22", "host:65536", "host\n:22"} {
+		if err := c.CreateHost(ctx, domain.Host{ID: "valid", Address: addr}); err == nil {
+			t.Fatal(addr)
+		}
+	}
+	for _, root := range []string{"relative", "/srv/../etc", "/srv/./a", "/a\\b", "/a\x00"} {
+		if err := c.CreateWorkspace(ctx, domain.Workspace{ID: "w", HostID: "h", Root: root}); err == nil {
+			t.Fatal(root)
+		}
+	}
+	if _, err := c.Visible(ctx, []domain.Principal{{Kind: "admin", ID: "a"}}); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoteCatalogUpgradeRollback(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 制造 v1 表名冲突，验证整个 v2 迁移回滚。
+	_, err = db.db.Exec("DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if broken, err := Open(ctx, path); err == nil {
+		broken.Close()
+		t.Fatal("accepted incompatible schema")
+	}
+	raw := sql.OpenDB(&connector{driver: &modernsqlite.Driver{}, dsn: path})
+	defer raw.Close()
+	var version, n int
+	if err := raw.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatalf("version=%d err=%v", version, err)
+	}
+	if err := raw.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='remote_hosts'").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("partial schema: %d %v", n, err)
+	}
+	if _, err := raw.Exec("DROP TABLE remote_workspaces"); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var payload string
+	if err := db.db.QueryRow("SELECT payload FROM records WHERE namespace='test' AND key='old'").Scan(&payload); err != nil || payload != "preserved" {
+		t.Fatalf("legacy data: %q %v", payload, err)
+	}
+}

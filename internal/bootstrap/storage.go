@@ -10,6 +10,7 @@ import (
 	"fkteams/internal/app/appdata"
 	"fkteams/internal/app/config"
 	appmigration "fkteams/internal/app/migration"
+	appremote "fkteams/internal/app/remote"
 	"fkteams/web"
 	"fmt"
 	"io/fs"
@@ -108,6 +109,7 @@ func (d *ExecutionDependencies) prepareStorage(ctx context.Context, mode httpser
 		return ctx, err
 	}
 	d.Dependencies = fresh.Dependencies
+	d.RemoteCatalog = appremote.NewCatalog(database)
 	d.processBackendClose = fresh.processBackendClose
 	d.ExecutionGate = fresh.ExecutionGate
 	d.ModelProviderRegistry = fresh.ModelProviderRegistry

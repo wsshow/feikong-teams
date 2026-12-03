@@ -35,6 +35,7 @@ func Root(options ...Options) *ucli.Command {
 			webCommand(opts),
 			serveCommand(opts),
 			sessionCommand(opts),
+			remoteCommand(opts),
 			updateCommand(),
 			initCommand(),
 			generateCommand(),

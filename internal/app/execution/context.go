@@ -5,6 +5,7 @@ import (
 	"context"
 	"fkteams/internal/app/chat"
 	appprocess "fkteams/internal/app/process"
+	appremote "fkteams/internal/app/remote"
 	storageport "fkteams/internal/ports/storage"
 
 	agents "fkteams/internal/app/agent/catalog"
@@ -17,6 +18,7 @@ import (
 
 // Dependencies 保存应用实例的执行能力；副本共享注册表，不包含会话状态或取消信号。
 type Dependencies struct {
+	RemoteCatalog *appremote.Catalog
 	Queues        *chat.QueueService
 	Processes     *appprocess.Service
 	Documents     storageport.Documents
@@ -36,6 +38,7 @@ func (d Dependencies) Context(parent context.Context) context.Context {
 	}
 	parent = context.WithValue(parent, documentsKey{}, documentDependency{d.Documents})
 	parent = context.WithValue(parent, processesKey{}, d.Processes)
+	parent = context.WithValue(parent, remoteKey{}, d.RemoteCatalog)
 	parent = chat.WithQueues(parent, d.Queues)
 	ctx := runtimeport.WithRuntime(parent, d.Runtime)
 	ctx = runtimeport.WithInterruptRuntime(ctx, d.Interrupt)
@@ -55,6 +58,7 @@ func FromContext(ctx context.Context) Dependencies {
 	if dependency, ok := ctx.Value(documentsKey{}).(documentDependency); ok {
 		d.Documents = dependency.documents
 	}
+	d.RemoteCatalog, _ = ctx.Value(remoteKey{}).(*appremote.Catalog)
 	d.Processes, _ = ctx.Value(processesKey{}).(*appprocess.Service)
 	d.Queues = chat.QueuesFromContext(ctx)
 	d.Runtime, _ = runtimeport.RuntimeFromContext(ctx)
@@ -71,3 +75,4 @@ type documentsKey struct{}
 type documentDependency struct{ documents storageport.Documents }
 
 type processesKey struct{}
+type remoteKey struct{}

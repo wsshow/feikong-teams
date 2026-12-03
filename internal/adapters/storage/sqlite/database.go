@@ -75,7 +75,7 @@ func Open(ctx context.Context, path string) (*Database, error) {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fail(err)
 	}
-	if version > 1 {
+	if version > 2 {
 		return fail(fmt.Errorf("unsupported database schema version %d", version))
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
@@ -99,9 +99,15 @@ func Open(ctx context.Context, path string) (*Database, error) {
  CREATE TABLE IF NOT EXISTS migrations (
  id TEXT PRIMARY KEY, completed_at TEXT NOT NULL, manifest TEXT NOT NULL CHECK(json_valid(manifest))
  );
- PRAGMA user_version=1;`); err != nil {
+ `); err != nil {
 		_ = tx.Rollback()
 		return fail(err)
+	}
+	if version < 2 {
+		if _, err = tx.ExecContext(ctx, remoteSchema); err != nil {
+			_ = tx.Rollback()
+			return fail(fmt.Errorf("upgrade remote catalog to schema 2: %w", err))
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return fail(err)

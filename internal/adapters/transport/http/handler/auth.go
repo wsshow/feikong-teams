@@ -19,8 +19,7 @@ const (
 	authTokenTTL   = 7 * 24 * time.Hour
 )
 
-func getTokenSecret() []byte {
-	auth := config.Get().Server.Auth
+func tokenSecret(auth config.ServerAuth) []byte {
 	sum := sha256.Sum256([]byte(auth.Secret + "\x00" + auth.Username + "\x00" + auth.Password))
 	return sum[:]
 }
@@ -40,7 +39,7 @@ func AuthEnabled() (bool, error) {
 func generateToken(username string) string {
 	expiry := time.Now().Add(authTokenTTL)
 	payload := username + "|" + expiry.Format(time.RFC3339)
-	mac := hmac.New(sha256.New, getTokenSecret())
+	mac := hmac.New(sha256.New, tokenSecret(config.Get().Server.Auth))
 	mac.Write([]byte(payload))
 	sig := hex.EncodeToString(mac.Sum(nil))
 	return hex.EncodeToString([]byte(payload)) + "." + sig
@@ -48,6 +47,10 @@ func generateToken(username string) string {
 
 // ValidateToken 校验 token 有效性
 func ValidateToken(token string) bool {
+	return validateAuthToken(token, config.Get().Server.Auth)
+}
+
+func validateAuthToken(token string, auth config.ServerAuth) bool {
 	parts := splitToken(token)
 	if parts == nil {
 		return false
@@ -59,7 +62,7 @@ func ValidateToken(token string) bool {
 		return false
 	}
 
-	mac := hmac.New(sha256.New, getTokenSecret())
+	mac := hmac.New(sha256.New, tokenSecret(auth))
 	mac.Write(payloadBytes)
 	expectedSig := hex.EncodeToString(mac.Sum(nil))
 
@@ -73,7 +76,7 @@ func ValidateToken(token string) bool {
 	if idx < 0 {
 		return false
 	}
-	if payloadStr[:idx] != config.Get().Server.Auth.Username {
+	if payloadStr[:idx] != auth.Username {
 		return false
 	}
 	expiry, err := time.Parse(time.RFC3339, payloadStr[idx+1:])

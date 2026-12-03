@@ -1,0 +1,111 @@
+// Package remote 提供远程资源目录和跨入口权限用例。
+package remote
+
+import (
+	"context"
+	"errors"
+	domain "fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
+	"net"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// Catalog 由应用实例持有，管理操作仅交给本地管理员入口。
+type Catalog struct{ store port.Catalog }
+
+// NewCatalog 绑定实例级目录存储。
+func NewCatalog(store port.Catalog) *Catalog { return &Catalog{store: store} }
+
+var resourceID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+var hostnameLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+func validHost(name string) bool {
+	if net.ParseIP(name) != nil {
+		return true
+	}
+	name = strings.TrimSuffix(name, ".")
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	for _, part := range strings.Split(name, ".") {
+		if !hostnameLabel.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// CreateHost 登记稳定的主机身份，拒绝覆盖已有 ID。
+func (c *Catalog) CreateHost(ctx context.Context, h domain.Host) error {
+	if !resourceID.MatchString(h.ID) {
+		return errors.New("invalid host ID")
+	}
+	host, portText, err := net.SplitHostPort(h.Address)
+	if err != nil || !validHost(host) {
+		return errors.New("expected hostname or IP and port")
+	}
+	n, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || n == 0 {
+		return errors.New("invalid port")
+	}
+	h.Address = net.JoinHostPort(host, strconv.FormatUint(n, 10))
+	return c.store.CreateHost(ctx, h)
+}
+
+// Hosts 列出管理目录中的主机。
+func (c *Catalog) Hosts(ctx context.Context) ([]domain.Host, error) { return c.store.Hosts(ctx) }
+
+// DeleteHost 删除未被工作空间引用的主机。
+func (c *Catalog) DeleteHost(ctx context.Context, id string) error {
+	return c.store.DeleteHost(ctx, id)
+}
+
+// CreateWorkspace 将新工作空间绑定到规范的远端绝对路径。
+func (c *Catalog) CreateWorkspace(ctx context.Context, w domain.Workspace) error {
+	if !resourceID.MatchString(w.ID) || !resourceID.MatchString(w.HostID) {
+		return errors.New("invalid resource ID")
+	}
+	if !path.IsAbs(w.Root) || path.Clean(w.Root) != w.Root || len(w.Root) > 4096 || strings.Contains(w.Root, "\\") || strings.IndexFunc(w.Root, unicode.IsControl) >= 0 {
+		return errors.New("expected canonical absolute remote path")
+	}
+	return c.store.CreateWorkspace(ctx, w)
+}
+
+// DeleteWorkspace 原子删除工作空间及其授权。
+func (c *Catalog) DeleteWorkspace(ctx context.Context, id string) error {
+	return c.store.DeleteWorkspace(ctx, id)
+}
+
+func validPrincipal(p domain.Principal) bool {
+	return (p.Kind == "user" || p.Kind == "agent" || p.Kind == "client") && p.ID != "" && len(p.ID) <= 128 && strings.TrimSpace(p.ID) == p.ID && strings.IndexFunc(p.ID, unicode.IsControl) < 0
+}
+
+// SetReadGrant 增加或撤销主体对工作空间的显式读取授权。
+func (c *Catalog) SetReadGrant(ctx context.Context, id string, p domain.Principal, allow bool) error {
+	if !resourceID.MatchString(id) || !validPrincipal(p) {
+		return errors.New("invalid workspace or principal")
+	}
+	return c.store.SetReadGrant(ctx, id, p, allow)
+}
+
+// Inventory 返回本地管理员可见的全部工作空间。
+func (c *Catalog) Inventory(ctx context.Context) ([]domain.Workspace, error) {
+	return c.store.Workspaces(ctx, nil)
+}
+
+// Visible 返回调用主体及所有受委派主体读取授权的交集。
+func (c *Catalog) Visible(ctx context.Context, chain []domain.Principal) ([]domain.Workspace, error) {
+	if len(chain) == 0 || len(chain) > 32 {
+		return nil, port.ErrDenied
+	}
+	for _, p := range chain {
+		if !validPrincipal(p) {
+			return nil, port.ErrDenied
+		}
+	}
+	return c.store.Workspaces(ctx, chain)
+}

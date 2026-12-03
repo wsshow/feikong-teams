@@ -323,7 +323,7 @@ func signedTestToken(t *testing.T, username string, expiry time.Time) string {
 	t.Helper()
 
 	payload := username + "|" + expiry.Format(time.RFC3339)
-	mac := hmac.New(sha256.New, getTokenSecret())
+	mac := hmac.New(sha256.New, tokenSecret(config.Get().Server.Auth))
 	if _, err := mac.Write([]byte(payload)); err != nil {
 		t.Fatalf("write hmac payload: %v", err)
 	}
