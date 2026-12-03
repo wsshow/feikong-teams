@@ -103,7 +103,7 @@ export const modelUseOptions = [
 export function updateModel(updateDraft: EditorProps["updateDraft"], index: number, patch: Partial<ModelConfig>) {
   updateDraft((next) => {
     const models = [...(next.models || [])];
-    models[index] = { ...models[index], ...patch, original_id: models[index]?.original_id || models[index]?.id };
+    models[index] = { ...models[index], ...patch };
     next.models = models;
   });
 }

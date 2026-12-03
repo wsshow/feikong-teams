@@ -128,15 +128,15 @@ func TestChannelsList(t *testing.T) {
 func TestConfigResolveModelAndWorkspaceDir(t *testing.T) {
 	appDir := resetConfigForTest(t)
 	cfg := &Config{Models: []ModelConfig{
-		{ID: "main", Name: "主力模型", UseFor: []string{ModelUseChat}, Provider: "openai", Model: "gpt-5"},
-		{ID: "deepseek", Name: "DeepSeek", Provider: "deepseek", Model: "deepseek-chat"},
+		{ID: "main", Provider: "openai", Model: "gpt-5"},
+		{ID: "deepseek", UseFor: []string{ModelUseChat}, Provider: "deepseek", Model: "deepseek-chat"},
 	}}
 
-	if got := cfg.ResolveModel(""); got == nil || got.ID != "main" {
+	if got := cfg.ResolveModel(""); got == nil || got.ID != "deepseek" {
 		t.Fatalf("ResolveModel empty = %#v", got)
 	}
-	if got := cfg.ResolveModel("deepseek"); got == nil || got.Model != "deepseek-chat" {
-		t.Fatalf("ResolveModel deepseek = %#v", got)
+	if got := cfg.ResolveModel("main"); got == nil || got.Model != "gpt-5" {
+		t.Fatalf("ResolveModel main = %#v", got)
 	}
 	if got := cfg.ResolveModel("missing"); got != nil {
 		t.Fatalf("ResolveModel missing = %#v, want nil", got)

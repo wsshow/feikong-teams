@@ -102,6 +102,28 @@ test("model cards open isolated edits and cancellation restores renamed identifi
   expect(dialog().querySelector<HTMLInputElement>('[aria-label="ID"]')?.value).toBe("main");
 });
 
+test("saving the first chat model omits the original ID even after editing its ID", async () => {
+  config.models = [];
+  await click("重新加载");
+  await click("添加模型");
+  await change("ID", "local-chat");
+  await change("显示名称", "本地对话模型");
+  await click("确认并保存", dialog());
+  expect(writes).toHaveLength(1);
+  const models = writes[0].models;
+  expect(models).toHaveLength(1);
+  expect(models?.[0]).toMatchObject({ id: "local-chat", name: "本地对话模型", use_for: ["chat"] });
+  expect(models?.[0]).not.toHaveProperty("original_id");
+  expect(dialog()).toBeNull();
+});
+
+test("renaming a saved model preserves the original ID supplied by the server", async () => {
+  await click("编辑示例模型");
+  await change("ID", "renamed");
+  await click("确认并保存", dialog());
+  expect(writes[0].models?.[0]).toMatchObject({ id: "renamed", original_id: "main", has_api_key: true });
+});
+
 test("model vision setting saves explicit values and can return to provider behavior", async () => {
   for (const [label, expected] of [["支持", true], ["不支持", false], ["未设置（沿用供应商行为）", undefined]] as const) {
     await click("编辑示例模型");

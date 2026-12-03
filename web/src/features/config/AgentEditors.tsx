@@ -81,7 +81,7 @@ export function ModelsTab({ draft, updateDraft }: EditorProps) {
 
   return (
     <Panel>
-      <SectionHeader icon={Bot} title="模型池" description="模型通过稳定 ID 被智能体、圆桌和自定义配置引用。">
+      <SectionHeader icon={Bot} title="模型池" description="勾选「对话」用途的模型用于默认对话。智能体和圆桌可通过 ID 指定模型。">
         <Button
           className="w-full sm:w-auto"
           variant="outline"
@@ -90,7 +90,7 @@ export function ModelsTab({ draft, updateDraft }: EditorProps) {
               next.models = [
                 ...(next.models || []),
                 {
-                  id: uniqueModelID(next.models || [], "main"),
+                  id: uniqueModelID(next.models || [], "model"),
                   name: uniqueName(next.models || [], "model"),
                   use_for: (next.models || []).some((item) => item.use_for?.includes("chat")) ? [] : ["chat"],
                   provider: "openai",
