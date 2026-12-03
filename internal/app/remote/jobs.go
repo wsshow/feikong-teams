@@ -91,7 +91,7 @@ func (s *Jobs) worker(ctx context.Context) {
 		s.mu.Unlock()
 		if j.ID != "" && err == nil {
 			chain := []d.Principal{{Kind: "user", ID: j.Owner}}
-			data, readErr := s.catalog.readFile(run, chain, j.Workspace, j.Path, func(context.Context, string) bool { return true })
+			data, readErr := s.catalog.readFile(run, chain, j.Workspace, j.Path, false, func(context.Context, string) bool { return true })
 			state := d.Succeeded
 			switch {
 			case ctx.Err() != nil:

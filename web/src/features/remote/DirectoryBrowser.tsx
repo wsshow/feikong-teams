@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, FileText, Folder, FolderOpen, RefreshCcw, Search } from "lucide-react";
-import { get } from "@/api/client";
+import { HostPasswordLogin } from "./HostPasswordLogin";
+import { APIError, get } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/errors";
@@ -14,8 +15,8 @@ function sizeLabel(bytes: number) {
   return (bytes / 1048576).toFixed(1) + " MiB";
 }
 
-function DirectoryContents({workspace, path, navigate, select, selected}: {
-  workspace: string; path: string; navigate: (dir: string) => void; select: (path: string) => void; selected: string;
+function DirectoryContents({workspace, host, connectionRevision, path, navigate, select, selected}: {
+  workspace: string; host:string; connectionRevision:number; path: string; navigate: (dir: string) => void; select: (path: string) => void; selected: string;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [cursor, setCursor] = useState("");
@@ -23,6 +24,7 @@ function DirectoryContents({workspace, path, navigate, select, selected}: {
   const [filter, setFilter] = useState("");
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(true);
+  const [needsConnection, setNeedsConnection] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -32,17 +34,19 @@ function DirectoryContents({workspace, path, navigate, select, selected}: {
     void get<Page>("/api/fkteams/remote/workspaces/" + encodeURIComponent(workspace) + "/directory?" + args, {signal:controller.signal})
       .then(page => {
         if (controller.signal.aborted) return;
+        setNeedsConnection(false);
         setEntries(previous => cursor ? [...previous, ...page.entries] : page.entries);
         setNext(page.next || "");
       }).catch(cause => {
-        if (!controller.signal.aborted) { setError(errorMessage(cause)); setEntries([]); setNext(""); }
+        if (!controller.signal.aborted) { setNeedsConnection(cause instanceof APIError && cause.status === 428); setError(errorMessage(cause)); setEntries([]); setNext(""); }
       }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [workspace, path, cursor, revision]);
+  }, [workspace, path, cursor, revision, connectionRevision]);
 
   const visible = entries.filter(e => e.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
   function refresh() {setCursor(""); setNext(""); setEntries([]); setRevision(r => r+1);}
+  if (needsConnection) return <HostPasswordLogin id={host} onConnected={() => {setNeedsConnection(false); refresh();}}/>;
   return <div className="min-w-0 space-y-2">
     <div className="flex items-center gap-2">
       <div className="relative min-w-0 flex-1"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"/>
@@ -72,7 +76,7 @@ function DirectoryContents({workspace, path, navigate, select, selected}: {
   </div>;
 }
 
-export function DirectoryBrowser({workspace, selected, onSelect}: {workspace: string; selected: string; onSelect: (path: string) => void}) {
+export function DirectoryBrowser({workspace, host, connectionRevision, selected, onSelect}: {workspace: string; host:string; connectionRevision:number; selected: string; onSelect: (path: string) => void}) {
   const [path, setPath] = useState("");
   function navigate(next: string) {setPath(next); onSelect("");}
   const parts = path ? path.split("/") : [];
@@ -82,6 +86,6 @@ export function DirectoryBrowser({workspace, selected, onSelect}: {workspace: st
       {parts.map((part,i) => <span key={i} className="inline-flex min-w-0 items-center"><ChevronRight className="size-3 shrink-0"/>
         <Button type="button" variant="ghost" size="sm" className="h-auto min-h-8 break-all" onClick={() => navigate(parts.slice(0,i+1).join("/"))}>{part}</Button></span>)}
     </nav>
-    <DirectoryContents key={path} workspace={workspace} path={path} selected={selected} select={onSelect} navigate={navigate}/>
+    <DirectoryContents key={path} connectionRevision={connectionRevision} workspace={workspace} host={host} path={path} selected={selected} select={onSelect} navigate={navigate}/>
   </section>;
 }

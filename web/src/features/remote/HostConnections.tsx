@@ -6,10 +6,13 @@ import { Choice, Disclosure } from "./RemoteControls";
 import { HostPasswordLogin } from "./HostPasswordLogin";
 
 interface Host { id: string; address: string }
-export function HostConnections<T extends Host>({hosts, add, username, settings, initialHost, showIdentity, addWorkspace}: {
+export function HostConnections<T extends Host>({hosts, add, username, settings, initialHost, connectedHosts, onConnected, disconnect, routedHosts, addWorkspace}: {
   hosts: T[];
   initialHost: string;
-  showIdentity: boolean;
+  connectedHosts: string[];
+  routedHosts: string[];
+  onConnected: (host:string) => void;
+  disconnect: (host:string) => void;
   addWorkspace: (id: string) => void;
   add: (id: string, address: string) => Promise<boolean>;
   username: (host: T) => string | undefined;
@@ -57,7 +60,11 @@ export function HostConnections<T extends Host>({hosts, add, username, settings,
     {current && <div className="flex flex-wrap items-end gap-2"><div className="min-w-40 flex-1">
       <Choice label="已保存的连接" value={current.id} options={hosts.map(h => h.id)} labels={Object.fromEntries(hosts.map(h => [h.id, h.id + " · " + h.address]))} onChange={choose}/>
     </div><Button type="button" variant="outline" onClick={() => { setReturnTo(current.id); choose(""); }}><Plus className="size-4"/>新建连接</Button></div>}
-    <HostPasswordLogin key={editorKey} id={current?.id} username={current && username(current)} saveHost={saveHost}
+    {current && routedHosts.includes(current.id) ? <p className="rounded-xl border p-4 text-sm">此服务器使用已保存的跳板路线。可在下方配置 SSH 密钥。</p>
+      : current && connectedHosts.includes(current.id) ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
+        <p role="status" className="flex items-center gap-2 font-medium"><Server className="size-4 text-primary"/>服务器已连接</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => disconnect(current.id)}>断开连接</Button>
+      </div> : <HostPasswordLogin onConnected={onConnected} key={editorKey} id={current?.id} username={current && username(current)} saveHost={saveHost}
       onCancel={!current && hosts.length ? () => choose(hosts.find(h => h.id === returnTo)?.id ?? hosts[0].id) : undefined}
       connection={current ? undefined : <div className="space-y-3">
         <h3 className="flex items-center gap-2 font-medium"><Server className="size-4 text-primary"/>新建 SSH 连接</h3>
@@ -66,8 +73,8 @@ export function HostConnections<T extends Host>({hosts, add, username, settings,
           <label className="grid gap-1 text-sm">端口<Input name="port" type="number" min={1} max={65535} required defaultValue="22"/></label>
         </div>
         <label className="grid gap-1 text-sm">连接标识（可选）<Input name="id" maxLength={128} placeholder="默认使用服务器地址"/></label>
-      </div>}/>
+      </div>}/>}
     {current && <Button type="button" onClick={() => addWorkspace(current.id)}>用此服务器添加工作空间</Button>}
-    {current && <Disclosure defaultOpen={showIdentity} key={current.id} title="工作空间读取与连接管理">{settings(current)}</Disclosure>}
+    {current && <Disclosure key={current.id} title="高级连接设置"><p className="mb-3 text-sm text-muted-foreground">后台作业、智能体和跳板路线使用这里的 SSH 密钥。</p>{settings(current)}</Disclosure>}
   </div>;
 }

@@ -175,36 +175,40 @@ func resolveWorkspacePath(files *sftp.Client, root, name string) (string, error)
 // ListDirectory 只列出工作空间内当前层级的目录和普通文件，并按名称分页。
 func (WorkspaceReader) ListDirectory(ctx context.Context, t domain.ReadTarget, name, after string) (*domain.DirectoryPage, error) {
 	return withWorkspaceSFTP(ctx, t, func(files *sftp.Client) (*domain.DirectoryPage, error) {
-		dir, err := resolveWorkspacePath(files, t.Workspace.Root, name)
-		if err != nil {
-			return nil, err
-		}
-		info, err := files.Lstat(dir)
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			return nil, errors.New("expected remote directory")
-		}
-		items, err := files.ReadDirContext(ctx, dir)
-		if err != nil {
-			return nil, err
-		}
-		slices.SortFunc(items, func(a, b os.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
-		page := &domain.DirectoryPage{Entries: []domain.DirectoryEntry{}}
-		for _, item := range items {
-			n := item.Name()
-			if n <= after || !utf8.ValidString(n) || strings.ContainsAny(n, "/\\:") || strings.IndexFunc(n, unicode.IsControl) >= 0 || len(path.Join(name, n)) > 4096 || (!item.IsDir() && !item.Mode().IsRegular()) {
-				continue
-			}
-			if len(page.Entries) == 200 {
-				page.Next = page.Entries[len(page.Entries)-1].Name
-				break
-			}
-			page.Entries = append(page.Entries, domain.DirectoryEntry{Name: n, Directory: item.IsDir(), Size: item.Size(), Modified: item.ModTime().Unix()})
-		}
-		return page, nil
+		return listWorkspaceDirectory(ctx, files, t.Workspace.Root, name, after)
 	})
+}
+
+func listWorkspaceDirectory(ctx context.Context, files *sftp.Client, root, name, after string) (*domain.DirectoryPage, error) {
+	dir, err := resolveWorkspacePath(files, root, name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := files.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("expected remote directory")
+	}
+	items, err := files.ReadDirContext(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(items, func(a, b os.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
+	page := &domain.DirectoryPage{Entries: []domain.DirectoryEntry{}}
+	for _, item := range items {
+		n := item.Name()
+		if n <= after || !utf8.ValidString(n) || strings.ContainsAny(n, "/\\:") || strings.IndexFunc(n, unicode.IsControl) >= 0 || len(path.Join(name, n)) > 4096 || (!item.IsDir() && !item.Mode().IsRegular()) {
+			continue
+		}
+		if len(page.Entries) == 200 {
+			page.Next = page.Entries[len(page.Entries)-1].Name
+			break
+		}
+		page.Entries = append(page.Entries, domain.DirectoryEntry{Name: n, Directory: item.IsDir(), Size: item.Size(), Modified: item.ModTime().Unix()})
+	}
+	return page, nil
 }
 
 func readWorkspaceFile(files *sftp.Client, root, name string) ([]byte, error) {

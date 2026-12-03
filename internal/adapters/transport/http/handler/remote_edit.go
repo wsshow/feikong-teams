@@ -38,6 +38,7 @@ func (rt *Runtime) RemoteTextHandler() gin.HandlerFunc {
 		defer release()
 		ctx, cancel := rt.newTaskContext(c.Request.Context())
 		defer cancel()
+		ctx = appremote.WithBrowserScope(ctx, browserScope(c))
 		id := c.Param("workspaceID")
 		if c.Request.Method == http.MethodGet {
 			data, err := rt.RemoteCatalog.ReadBrowserFile(ctx, user, id, c.Query("path"))
@@ -54,11 +55,16 @@ func (rt *Runtime) RemoteTextHandler() gin.HandlerFunc {
 				remoteEditError(c, err)
 				return
 			}
+			canCheck, err := rt.RemoteCatalog.CanCheckInBackground(ctx, user, id)
+			if err != nil {
+				remoteEditError(c, err)
+				return
+			}
 			if !valid() {
 				Fail(c, 403, "登录身份已变更")
 				return
 			}
-			OK(c, gin.H{"content": string(data), "version": workspace.TextVersion(data), "can_edit": canEdit})
+			OK(c, gin.H{"content": string(data), "version": workspace.TextVersion(data), "can_edit": canEdit, "can_verify": canCheck})
 			return
 		}
 		var req struct {
@@ -80,6 +86,8 @@ func (rt *Runtime) RemoteTextHandler() gin.HandlerFunc {
 }
 func remoteEditError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, appremote.ErrConnectFirst):
+		Fail(c, http.StatusPreconditionRequired, "连接服务器后即可浏览此工作空间。")
 	case errors.Is(err, appremote.ErrPublishUnconfirmed):
 		Fail(c, 502, "远端可能已替换文件，请对照服务器版本后再保存")
 	case errors.Is(err, port.ErrDenied):

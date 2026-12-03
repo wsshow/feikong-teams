@@ -183,6 +183,7 @@ func LoginHandler() gin.HandlerFunc {
 		setAuthCookie(c, token, int(authTokenTTL/time.Second))
 		c.Header("Cache-Control", "no-store")
 		if req.CookieOnly {
+			setBrowserCookie(c, newBrowserNonce(), 0)
 			OK(c, gin.H{"authenticated": true})
 			return
 		}
@@ -194,6 +195,9 @@ func LoginHandler() gin.HandlerFunc {
 func LogoutHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		setAuthCookie(c, "", -1)
+		if _, err := c.Cookie(browserCookieName); err == nil {
+			setBrowserCookie(c, "", -1)
+		}
 		c.Header("Cache-Control", "no-store")
 		OK(c, nil)
 	}

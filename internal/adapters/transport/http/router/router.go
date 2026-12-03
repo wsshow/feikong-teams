@@ -76,7 +76,7 @@ func registerAPIRoutesWithRuntime(r *gin.Engine, _ bool, state *appstate.State, 
 	apiV1 := r.Group("/api/fkteams")
 	{
 		apiV1.POST("/login", controlBody, handler.LoginHandler())
-		apiV1.POST("/logout", controlBody, handler.LogoutHandler())
+		apiV1.POST("/logout", controlBody, runtime.RemoteLogoutHandler())
 		apiV1.GET("/version", handler.VersionHandler())
 		apiV1.GET("/remote/workspaces", runtime.RemoteWorkspacesHandler())
 		apiV1.GET("/remote/workspaces/:workspaceID/directory", runtime.RemoteDirectoryHandler())

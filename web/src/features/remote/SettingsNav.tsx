@@ -5,12 +5,12 @@ import { cn } from "@/lib/cn";
 
 const groups = [
   { title: "连接与文件", items: [
-    { name: "SSH 连接", icon: Server, hint: "添加服务器，或选择已保存的连接测试登录。" },
+    { name: "SSH 连接", icon: Server, hint: "连接服务器后，即可打开它的工作空间。" },
     { name: "工作空间", icon: FolderOpen, hint: "把服务器上的目录添加到远程首页。" },
     { name: "跳板与路线", icon: Route, hint: "选择要连接的服务器。需要经过其他主机时，可以按顺序添加跳板。" },
   ] },
   { title: "身份与访问", items: [
-    { name: "SSH 密钥", icon: KeyRound, hint: "登记 SSH Agent 中的公钥，供工作空间读取文件时使用。" },
+    { name: "SSH 密钥", icon: KeyRound, hint: "登记 SSH Agent 中的公钥，供后台作业、智能体和跳板路线使用。" },
     { name: "保存的登录方式", icon: Vault, hint: "加密保存密码或私钥，供重复测试 SSH 路线时使用。" },
     { name: "只读访问凭据", icon: ShieldCheck, hint: "为需要读取远程文件的客户端签发限时凭据。" },
   ] },

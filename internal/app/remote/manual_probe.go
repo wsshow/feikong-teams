@@ -28,13 +28,19 @@ func NewManualProbe(c *Catalog, t port.HandshakeProbe, v port.ProbeVault) *Manua
 }
 
 type activeProbe struct {
-	route  string
-	scope  string
-	nodes  []domain.RouteNodeFacts
-	cancel context.CancelCauseFunc
+	route   string
+	scope   string
+	browser string
+	nodes   []domain.RouteNodeFacts
+	cancel  context.CancelCauseFunc
 }
 
 func (c *Catalog) invalidateProbe(host, credential string) {
+	for key, lease := range c.browsers {
+		if key.host == host || credential != "" && lease.credential == credential {
+			c.dropBrowser(key, port.ErrDenied)
+		}
+	}
 	if c.invalidatePrefixes != nil {
 		c.invalidatePrefixes(host, credential)
 	}
@@ -73,13 +79,25 @@ type passwordLogin struct {
 
 // VerifyPassword 对已登记的单台主机执行一次 SSH 密码认证，认证材料仅用于当前请求。
 func (p *ManualProbe) VerifyPassword(ctx context.Context, host, username, hostKey string, password []byte) (domain.ProbeResult, error) {
+	return p.password(ctx, "", host, username, hostKey, password)
+}
+
+// ConnectBrowser 通过密码打开只属于当前 Web 登录会话的文件连接。
+func (p *ManualProbe) ConnectBrowser(ctx context.Context, scope, host, username, hostKey string, password []byte) (domain.ProbeResult, error) {
+	if scope == "" {
+		return domain.ProbeResult{}, port.ErrDenied
+	}
+	return p.password(ctx, scope, host, username, hostKey, password)
+}
+func (p *ManualProbe) password(ctx context.Context, browser, host, username, hostKey string, password []byte) (domain.ProbeResult, error) {
 	if !validLoginName(username) || len(password) == 0 || len(password) > 4096 || (hostKey != "" && !validFingerprint(hostKey)) {
 		return domain.ProbeResult{}, ErrRouteInput
 	}
-	return p.verify(ctx, probeRequest{targets: []string{host}, direct: &passwordLogin{username: username, hostKey: hostKey, password: password}})
+	return p.verify(ctx, probeRequest{browser: browser, targets: []string{host}, direct: &passwordLogin{username: username, hostKey: hostKey, password: password}})
 }
 
 type probeRequest struct {
+	browser                string
 	scope, route, revision string
 	prefix, targets        []string
 	limit                  int
@@ -98,6 +116,10 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 	defer cancel(nil)
 	c := p.catalog
 	c.mu.Lock()
+	if req.browser != "" && len(c.browsers) >= 32 && c.browsers[browserKey{req.browser, targets[0]}] == nil {
+		c.mu.Unlock()
+		return result, ErrReadCapacity
+	}
 	if len(c.probes) >= 8 || (req.scope == "" && len(c.probes) > 0) {
 		c.mu.Unlock()
 		return result, ErrReadCapacity
@@ -152,11 +174,20 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 			logins[n.ID] = login
 		}
 	}
-	active := &activeProbe{route: req.route, scope: req.scope, nodes: nodes, cancel: cancel}
+	active := &activeProbe{browser: req.browser, route: req.route, scope: req.scope, nodes: nodes, cancel: cancel}
 	c.probes[active] = struct{}{}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.probes, active); c.mu.Unlock() }()
-	if pool, ok := p.transport.(port.SharedHandshakeProbe); ok && req.scope != "" {
+	var files port.BrowserFiles
+	if req.browser != "" {
+		connector, ok := p.transport.(port.BrowserConnector)
+		if !ok {
+			return result, errors.New("interactive SFTP unavailable")
+		}
+		var step domain.ProbeStep
+		files, step = connector.ConnectFiles(ctx, nodes[0], req.direct.password)
+		result.Targets = []domain.ProbeStep{step}
+	} else if pool, ok := p.transport.(port.SharedHandshakeProbe); ok && req.scope != "" {
 		result = pool.CheckSession(ctx, req.scope, nodes, len(prefix), logins)
 	} else {
 		result = p.transport.Check(ctx, nodes, len(prefix), logins)
@@ -174,7 +205,13 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 		err = errors.Join(err, c.store.RecordAudit(auditCtx, domain.AuditEntry{Action: event.ActionRemoteProbeRoute, Resource: id, Actors: []domain.Principal{port.AdminAuditActor(ctx)}, Outcome: outcome}))
 	}
 	if err != nil {
+		if files != nil {
+			files.Close()
+		}
 		return domain.ProbeResult{}, err
+	}
+	if files != nil {
+		c.installBrowser(browserKey{req.browser, targets[0]}, nodes[0], files)
 	}
 	return result, nil
 }
@@ -186,6 +223,14 @@ func (req probeRequest) prepareNodes(ids []string, nodes []domain.RouteNodeFacts
 		return ErrRouteInput
 	}
 	node := &nodes[0]
+	if req.browser != "" {
+		if node.FileRoute != "" {
+			return ErrBrowserRoute
+		}
+		if node.ReadHostKey != "" && node.HostKey != node.ReadHostKey {
+			return port.ErrDenied
+		}
+	}
 	if node.HostKey != "" && req.direct.hostKey != "" && node.HostKey != req.direct.hostKey {
 		return port.ErrDenied
 	}
@@ -229,8 +274,13 @@ func (p *ManualProbe) ReleaseSession(scope string) {
 	}
 }
 
-// Close 等待实例私有的跳板传输退出。
+// Close 释放交互文件连接，并等待实例私有的跳板传输退出。
 func (p *ManualProbe) Close() {
+	p.catalog.mu.Lock()
+	for key := range p.catalog.browsers {
+		p.catalog.dropBrowser(key, port.ErrDenied)
+	}
+	p.catalog.mu.Unlock()
 	if pool, ok := p.transport.(port.SharedHandshakeProbe); ok {
 		pool.Close()
 	}

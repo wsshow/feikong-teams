@@ -17,6 +17,7 @@ import (
 )
 
 type fileRead struct {
+	browser                            *browserLease
 	edit                               bool
 	workspace, host, credential, route string
 	prefix                             []domain.RouteNodeFacts
@@ -71,7 +72,7 @@ func (c *Catalog) SetReadProfile(ctx context.Context, host string, p domain.Read
 
 // ReadFile 在固定工作空间和已验证的主体链下读取有限大小的普通文件。
 func (c *Catalog) ReadFile(ctx context.Context, chain []domain.Principal, id, name string) (data []byte, err error) {
-	return c.readFile(ctx, chain, id, name, nil)
+	return c.readFile(ctx, chain, id, name, false, nil)
 }
 
 // ReadBrowserFile 从交互登录用户已获授权的工作空间读取文件，允许使用目录固定的读取路线。
@@ -79,7 +80,7 @@ func (c *Catalog) ReadBrowserFile(ctx context.Context, user domain.Principal, id
 	if user.Kind != "user" {
 		return nil, port.ErrDenied
 	}
-	return c.readFile(ctx, []domain.Principal{user}, id, name, func(context.Context, string) bool { return true })
+	return c.readFile(ctx, []domain.Principal{user}, id, name, true, func(context.Context, string) bool { return true })
 }
 
 // ReadAgentFile 在已登录用户直接选中的智能体回合内读取，使用跳板前向发起者确认当前文件。
@@ -88,7 +89,7 @@ func (c *Catalog) ReadAgentFile(ctx context.Context, agent, id, name string, con
 	if err != nil || catalog != c {
 		return nil, port.ErrDenied
 	}
-	return c.readFile(ctx, chain, id, name, func(ctx context.Context, route string) bool {
+	return c.readFile(ctx, chain, id, name, false, func(ctx context.Context, route string) bool {
 		if confirm == nil || !confirm(ctx, route) {
 			return false
 		}
@@ -97,9 +98,9 @@ func (c *Catalog) ReadAgentFile(ctx context.Context, agent, id, name string, con
 	})
 }
 
-func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, name string, confirm func(context.Context, string) bool) (data []byte, err error) {
-	return withWorkspaceRead(c, ctx, chain, id, event.ActionRemoteReadFile, validFileName(name), confirm, func(ctx context.Context, target domain.ReadTarget) ([]byte, error) {
-		return c.reader.ReadFile(ctx, target, name)
+func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, name string, browser bool, confirm func(context.Context, string) bool) (data []byte, err error) {
+	return withWorkspaceRead(c, ctx, chain, id, event.ActionRemoteReadFile, validFileName(name), browser, confirm, func(ctx context.Context, target domain.ReadTarget, reader port.FileReader) ([]byte, error) {
+		return reader.ReadFile(ctx, target, name)
 	})
 }
 
@@ -109,8 +110,8 @@ func (c *Catalog) ListBrowserDirectory(ctx context.Context, user domain.Principa
 		return nil, port.ErrDenied
 	}
 	valid := (name == "" || validFileName(name)) && (after == "" || validFileName(after) && !strings.Contains(after, "/"))
-	return withWorkspaceRead(c, ctx, []domain.Principal{user}, id, event.ActionRemoteListDirectory, valid, func(context.Context, string) bool { return true }, func(ctx context.Context, t domain.ReadTarget) (*domain.DirectoryPage, error) {
-		reader, ok := c.reader.(port.DirectoryReader)
+	return withWorkspaceRead(c, ctx, []domain.Principal{user}, id, event.ActionRemoteListDirectory, valid, true, func(context.Context, string) bool { return true }, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.DirectoryPage, error) {
+		reader, ok := source.(port.DirectoryReader)
 		if !ok {
 			return nil, errors.New("remote directory reader unavailable")
 		}
@@ -118,7 +119,7 @@ func (c *Catalog) ListBrowserDirectory(ctx context.Context, user domain.Principa
 	})
 }
 
-func withWorkspaceRead[T any](c *Catalog, ctx context.Context, chain []domain.Principal, id, action string, validPath bool, confirm func(context.Context, string) bool, read func(context.Context, domain.ReadTarget) (T, error)) (data T, err error) {
+func withWorkspaceRead[T any](c *Catalog, ctx context.Context, chain []domain.Principal, id, action string, validPath, browser bool, confirm func(context.Context, string) bool, read func(context.Context, domain.ReadTarget, port.FileReader) (T, error)) (data T, err error) {
 	var zero T
 	if !validChain(chain) || !resourceID.MatchString(id) {
 		return zero, port.ErrDenied
@@ -150,7 +151,7 @@ func withWorkspaceRead[T any](c *Catalog, ctx context.Context, chain []domain.Pr
 		return zero, errors.New("remote file reader unavailable")
 	}
 	c.mu.Lock()
-	target, err := c.store.ReadTarget(ctx, id, chain)
+	target, lease, err := c.fileTarget(ctx, id, chain, browser)
 	if err != nil {
 		c.mu.Unlock()
 		return zero, err
@@ -163,7 +164,11 @@ func withWorkspaceRead[T any](c *Catalog, ctx context.Context, chain []domain.Pr
 		c.mu.Unlock()
 		return zero, ErrReadCapacity
 	}
-	active = &fileRead{route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
+	source := c.reader
+	if lease != nil {
+		source = lease.files
+	}
+	active = &fileRead{browser: lease, route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
 	c.active[active] = struct{}{}
 	c.mu.Unlock()
 	if len(target.Prefix) > 0 && !confirm(ctx, target.RouteID) {
@@ -172,7 +177,7 @@ func withWorkspaceRead[T any](c *Catalog, ctx context.Context, chain []domain.Pr
 	if cause := context.Cause(ctx); cause != nil {
 		return zero, cause
 	}
-	data, err = read(ctx, target)
+	data, err = read(ctx, target, source)
 	if err != nil {
 		return zero, err
 	}
@@ -196,4 +201,16 @@ func readOutcome(err error) string {
 	default:
 		return "failed"
 	}
+}
+
+// CanCheckInBackground 查询当前工作空间是否具备独立于网页连接的作业读取身份。
+func (c *Catalog) CanCheckInBackground(ctx context.Context, user domain.Principal, id string) (bool, error) {
+	if user.Kind != "user" || !validPrincipal(user) || !resourceID.MatchString(id) {
+		return false, port.ErrDenied
+	}
+	_, err := c.store.ReadTarget(ctx, id, []domain.Principal{user})
+	if errors.Is(err, port.ErrDenied) {
+		return false, nil
+	}
+	return err == nil, err
 }

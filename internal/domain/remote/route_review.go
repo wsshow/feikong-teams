@@ -2,6 +2,8 @@ package remote
 
 // RouteNodeFacts 是一次只读目录快照中的节点及其公开信任材料。
 type RouteNodeFacts struct {
+	ReadHostKey       string
+	FileRoute         string
 	ID                string
 	Address           string
 	Username          string

@@ -155,8 +155,8 @@ func TestLoginHandler(t *testing.T) {
 		t.Fatalf("cookie-only response must not expose token: %#v", data)
 	}
 	cookies := resp.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Value == "" {
-		t.Fatalf("expected cookie-only login cookie, got %#v", cookies)
+	if len(cookies) != 2 || cookies[0].Value == "" || cookies[1].Name != browserCookieName || len(cookies[1].Value) != 32 || !cookies[1].HttpOnly || cookies[1].SameSite != http.SameSiteStrictMode {
+		t.Fatal("missing or invalid browser session cookies")
 	}
 }
 

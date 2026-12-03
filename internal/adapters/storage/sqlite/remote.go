@@ -139,6 +139,15 @@ func (d *Database) SetReadProfile(ctx context.Context, id string, p remote.ReadP
 
 // ReadTarget 在同一查询内检查授权并解析目标，隐藏不可见资源。
 func (d *Database) ReadTarget(ctx context.Context, id string, chain []remote.Principal) (remote.ReadTarget, error) {
+	return d.readTarget(ctx, id, chain, false)
+}
+
+// BrowserReadTarget 解析同一读取授权，允许直连目标使用已认证浏览器连接代替 SSH Agent。
+func (d *Database) BrowserReadTarget(ctx context.Context, id string, user remote.Principal) (remote.ReadTarget, error) {
+	return d.readTarget(ctx, id, []remote.Principal{user}, true)
+}
+
+func (d *Database) readTarget(ctx context.Context, id string, chain []remote.Principal, interactive bool) (remote.ReadTarget, error) {
 	var t remote.ReadTarget
 	if len(chain) == 0 {
 		return t, port.ErrDenied
@@ -149,13 +158,13 @@ func (d *Database) ReadTarget(ctx context.Context, id string, chain []remote.Pri
 	}
 	defer tx.Rollback()
 	var q strings.Builder
-	q.WriteString(`SELECT w.id,w.host_id,w.root,h.address,p.username,p.host_key,COALESCE(c.fingerprint,p.identity),COALESCE(p.credential_id,''),COALESCE(m.route_id,'')
- FROM remote_workspaces w JOIN remote_hosts h ON h.id=w.host_id JOIN remote_read_profiles p ON p.host_id=h.id
+	q.WriteString(`SELECT w.id,w.host_id,w.root,h.address,COALESCE(p.username,''),COALESCE(p.host_key,''),COALESCE(c.fingerprint,p.identity,''),COALESCE(p.credential_id,''),COALESCE(m.route_id,'')
+ FROM remote_workspaces w JOIN remote_hosts h ON h.id=w.host_id LEFT JOIN remote_read_profiles p ON p.host_id=h.id
  LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id LEFT JOIN remote_route_members m ON m.host_id=h.id AND m.role='target'
  WHERE w.id=? AND (p.credential_id IS NULL OR c.revoked=0)`)
 	args := append([]any{id}, appendGrantFilter(&q, chain)...)
 	err = tx.QueryRowContext(ctx, q.String(), args...).Scan(&t.Workspace.ID, &t.Workspace.HostID, &t.Workspace.Root, &t.Address, &t.Profile.Username, &t.Profile.HostKey, &t.Profile.Identity, &t.Profile.CredentialID, &t.RouteID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && t.Profile.Username == "" && (!interactive || t.RouteID != "") {
 		return t, port.ErrDenied
 	}
 	if err != nil || t.RouteID == "" {

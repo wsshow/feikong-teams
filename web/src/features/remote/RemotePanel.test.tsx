@@ -85,6 +85,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
         if (path.endsWith("/catalog")) catalogReads++;
         if (path.endsWith("/hosts/build/password-login")) {
           const input = JSON.parse(String(init.body));
+          expect(input.connect_files).toBe(true);
           expect(input.username).toBe("reader");
           expect(atob(input.password) === password).toBe(true);
           data = {prefix: [], targets: [{id: "build", status: input.host_key === "verified-pin" ? "verified" : "host_key_required", offered_host_key: "verified-pin"}]};
@@ -155,18 +156,18 @@ test("signed-in owner manages hosts without a file and leaving management cancel
       for(const [name,value] of Object.entries(values)) form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value=value;
       await act(async()=>form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
     }
-    await submit("保存并测试登录", {address: "localhost", id: "build", username: "reader", password});
+    await submit("保存并连接", {address: "localhost", id: "build", username: "reader", password});
     expect(hosts).toEqual([{id:"build",address:"localhost:22"}]);
     expect(container.textContent).toContain("localhost:22");
     expect(container.textContent).toContain("首次连接，请核对主机指纹");
-    await submit("已核对指纹，验证登录", {});
-    expect(container.textContent).toContain("SSH 密码登录成功");
-    expect(container.querySelector<HTMLInputElement>('input[name="password"]')?.value).toBe("");
+    await submit("已核对指纹，连接服务器", {});
+    expect(container.textContent).toContain("服务器已连接");
+    expect(container.querySelector('input[name="password"]')).toBeNull();
     await press("高级设置");
     await press("SSH 密钥");
     await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
     await press("SSH 连接");
-    await press("工作空间读取与连接管理");
+    await press("高级连接设置");
     await pick("签名身份", "signer · v1");
     await submit("保存读取身份",{username:"reader",host_key:"pin"});
     expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
@@ -297,6 +298,8 @@ test("a directory becomes a visible workspace and files can be opened without ty
   const globals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Reflect.get(globalThis,key)]));
   const spaces: {id: string; host_id: string; root: string}[] = [];
   const requests: string[] = [];
+  let connected = false;
+  Object.defineProperty(dom.window, "isSecureContext", {value:true});
   Object.assign(globalThis, {
     window: dom.window, document: dom.window.document, FormData: dom.window.FormData, IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string, init: RequestInit) => {
@@ -304,12 +307,17 @@ test("a directory becomes a visible workspace and files can be opened without ty
       const path = new URL(url, "http://localhost");
       let data: unknown = [];
       if (path.pathname.endsWith("/admin/catalog")) {
-        data = {current_user:"owner", hosts:[{id:"server",address:"localhost:22",profile:{username:"reader"}}], workspaces:[], credentials:[], keys:[]};
+        data = {current_user:"owner", hosts:[{id:"server",address:"localhost:22"}], workspaces:[], credentials:[], keys:[]};
       } else if (path.pathname.endsWith("/admin/workspaces")) {
         spaces.push(JSON.parse(String(init.body)));
       } else if (path.pathname.endsWith("/remote/workspaces")) {
         data = spaces;
+      } else if (path.pathname.endsWith("/password-login")) {
+        expect(JSON.parse(String(init.body)).connect_files).toBe(true);
+        connected = true;
+        data = {targets:[{id:"server",status:"verified"}]};
       } else if (path.pathname.endsWith("/directory")) {
+        if (!connected) return Response.json({code:428,message:"连接服务器后即可浏览此工作空间。"},{status:428});
         data = {entries: path.searchParams.get("path") === "docs"
           ? [{name:"note.md",directory:false,size:4}]
           : [{name:"docs",directory:true,size:0}]};
@@ -332,6 +340,9 @@ test("a directory becomes a visible workspace and files can be opened without ty
     await click("添加并打开");
     expect(spaces).toEqual([{id:"project",host_id:"server",root:"/srv/project"}]);
     expect(requests.some(path => path.includes("/grants"))).toBe(false);
+    view.querySelector<HTMLInputElement>("input[name=username]")!.value = "reader";
+    view.querySelector<HTMLInputElement>("input[name=password]")!.value = crypto.randomUUID();
+    await click("连接服务器");
     await click("进入目录 docs");
     await click("选择文件 note.md");
     await click("打开文本");

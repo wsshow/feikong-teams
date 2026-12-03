@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -48,6 +49,10 @@ func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
 func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.Use(rt.RequireRemoteOwner)
 	routes.POST("/hosts/:id/password-login", rt.passwordLogin)
+	routes.POST("/hosts/:id/disconnect", func(c *gin.Context) {
+		rt.RemoteCatalog.DisconnectBrowser(browserScope(c), c.Param("id"))
+		OK(c, nil)
+	})
 	routes.POST("/probe-session/close", func(c *gin.Context) {
 		scope, ok := probeSessionScope(c)
 		if !ok || scope == "" {
@@ -67,8 +72,9 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		OK(c, struct {
 			remote.OwnerInventory
-			CurrentUser string `json:"current_user"`
-		}{data, port.AdminAuditActor(c.Request.Context()).ID})
+			CurrentUser    string   `json:"current_user"`
+			ConnectedHosts []string `json:"connected_hosts"`
+		}{data, port.AdminAuditActor(c.Request.Context()).ID, rt.RemoteCatalog.ConnectedHosts(browserScope(c))})
 	})
 	routes.GET("/audit", func(c *gin.Context) {
 		cursor, err := strconv.ParseInt(c.DefaultQuery("before", "0"), 10, 64)
@@ -257,15 +263,52 @@ func probeSessionScope(c *gin.Context) (string, bool) {
 	return hex.EncodeToString(digest[:]), true
 }
 
+const browserCookieName = "fk_remote_session"
+
+func browserScope(c *gin.Context) string {
+	nonce, _ := c.Cookie(browserCookieName)
+	return scopeForNonce(c, nonce)
+}
+
+func scopeForNonce(c *gin.Context, nonce string) string {
+	token, err := c.Cookie(authCookieName)
+	if c.GetHeader("Authorization") != "" || err != nil || token == "" || len(nonce) != 32 {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(token + "\x00" + nonce))
+	return hex.EncodeToString(digest[:])
+}
+
+func newBrowserNonce() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func setBrowserCookie(c *gin.Context, value string, age int) {
+	http.SetCookie(c.Writer, &http.Cookie{Name: browserCookieName, Value: value, Path: "/api/fkteams", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: requestUsesHTTPS(c.Request), MaxAge: age})
+}
+
+// RemoteLogoutHandler 退出登录时一并释放该浏览器在服务端的 SSH 连接。
+func (rt *Runtime) RemoteLogoutHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if scope := browserScope(c); scope != "" && rt.RemoteCatalog != nil {
+			rt.RemoteCatalog.DisconnectBrowser(scope, "")
+		}
+		LogoutHandler()(c)
+	}
+}
+
 func (rt *Runtime) passwordLogin(c *gin.Context) {
 	if !origin.AllowsCredentialInput(c.Request) {
 		Fail(c, 400, "请通过 HTTPS 或本机回环地址打开页面后再输入 SSH 密码")
 		return
 	}
 	var input struct {
-		Username string `json:"username"`
-		Password []byte `json:"password"`
-		HostKey  string `json:"host_key"`
+		Username     string `json:"username"`
+		Password     []byte `json:"password"`
+		ConnectFiles bool   `json:"connect_files"`
+		HostKey      string `json:"host_key"`
 	}
 	defer func() { clear(input.Password) }()
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -284,7 +327,30 @@ func (rt *Runtime) passwordLogin(c *gin.Context) {
 	defer release()
 	ctx, cancel := rt.newTaskContext(c.Request.Context())
 	defer cancel()
-	result, err := rt.ManualProbe.VerifyPassword(ctx, c.Param("id"), input.Username, input.HostKey, input.Password)
+	var result remote.ProbeResult
+	var err error
+	if input.ConnectFiles {
+		nonce, _ := c.Cookie(browserCookieName)
+		fresh := len(nonce) != 32
+		if fresh {
+			nonce = newBrowserNonce()
+		}
+		scope := scopeForNonce(c, nonce)
+		if scope == "" {
+			Fail(c, 403, "请在登录后的页面中连接服务器")
+			return
+		}
+		result, err = rt.ManualProbe.ConnectBrowser(ctx, scope, c.Param("id"), input.Username, input.HostKey, input.Password)
+		if err == nil && fresh && len(result.Targets) == 1 && result.Targets[0].Status == "verified" {
+			setBrowserCookie(c, nonce, 0)
+		}
+	} else {
+		result, err = rt.ManualProbe.VerifyPassword(ctx, c.Param("id"), input.Username, input.HostKey, input.Password)
+	}
+	if errors.Is(err, appremote.ErrBrowserRoute) {
+		Fail(c, 409, "此主机已绑定跳板路线，请在 SSH 密钥设置中配置路线的登录身份")
+		return
+	}
 	if errors.Is(err, appremote.ErrRouteInput) {
 		Fail(c, 400, "请检查已登记的主机、用户名、密码长度和主机指纹")
 		return

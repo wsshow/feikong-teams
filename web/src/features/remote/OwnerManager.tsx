@@ -18,6 +18,7 @@ interface Credential { id: string; fingerprint: string; version: number; revoked
 interface Profile { credential_id?: string; username: string; host_key: string; identity: string }
 interface Inventory {
   current_user: string;
+  connected_hosts?: string[];
   job_policy?: {parallel:number;quota:number;revision:number};
   routes?: StoredRoute[];
   credentials: Credential[];
@@ -68,14 +69,13 @@ function ProfileIdentity({ profile, credentials }: { profile?: Profile; credenti
   </>;
 }
 
-export function OwnerManager({ onChanged, onOpen, initialHost, onIdentitySaved }: { onChanged: () => void; onOpen: (id: string, missingHost?: string) => void; initialHost: string; onIdentitySaved: (host: string) => void }) {
+export function OwnerManager({ onChanged, onOpen, initialHost }: { onChanged: () => void; onOpen: (id: string) => void; initialHost: string }) {
   const {confirm, dialog} = useConfirmAction();
   const [vaultKey,setVaultKey]=useState<Uint8Array>();
   useEffect(()=>()=>{vaultKey?.fill(0);},[vaultKey]);
   const [inventory, setInventory] = useState<Inventory>();
   const [section, setSection] = useState<string | undefined>(initialHost ? "SSH 连接" : undefined);
   const [chosenHost, setChosenHost] = useState(initialHost);
-  const [showIdentity, setShowIdentity] = useState(!!initialHost);
   const [probeSession,setProbeSession]=useState("");
   useEffect(() => () => {
     if (!probeSession) return;
@@ -171,22 +171,21 @@ export function OwnerManager({ onChanged, onOpen, initialHost, onIdentitySaved }
     {!inventory || !section ? (error
       ? <Button variant="outline" onClick={() => void refresh()}>重新加载</Button>
       : <p role="status" className="text-sm text-muted-foreground">正在读取主机和工作空间…</p>) : <fieldset disabled={busy} className="grid min-w-0 gap-5 md:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[12rem_minmax(0,1fr)] [&_input[type=number]]:[appearance:textfield] [&_input::-webkit-inner-spin-button]:appearance-none" aria-busy={busy}>
-      <SettingsNav section={section} change={name => { setShowIdentity(false); setSection(name); setMessage(""); setError(""); if (name === "操作记录") void audit(); }}/>
+      <SettingsNav section={section} change={name => { setSection(name); setMessage(""); setError(""); if (name === "操作记录") void audit(); }}/>
       <div className="min-w-0 space-y-4">
         <header className="flex items-start justify-between gap-2">
           <div><h2 className="text-lg font-semibold">{section}</h2><p className="mt-1 text-sm text-muted-foreground">{sectionHint(section)}</p></div>
           <Button type="button" variant="ghost" size="icon" aria-label="刷新当前设置" onClick={() => void (section === "操作记录" ? audit() : refresh())}><RefreshCcw className="size-4"/></Button>
         </header>
-        {section === "SSH 连接" && <HostConnections hosts={inventory.hosts} initialHost={chosenHost} showIdentity={showIdentity}
+        {section === "SSH 连接" && <HostConnections hosts={inventory.hosts} initialHost={chosenHost} connectedHosts={inventory.connected_hosts || []}
+          routedHosts={(inventory.routes || []).flatMap(route => route.targets)}
+          onConnected={id => setInventory(prev => prev && ({...prev, connected_hosts:[...new Set([...(prev.connected_hosts || []),id])]}))}
+          disconnect={id => void mutate("hosts/" + encodeURIComponent(id) + "/disconnect","POST")}
           addWorkspace={host => {setChosenHost(host); setSection("工作空间"); setMessage("");}}
           add={addHost}
           username={h => inventory.vault_profiles?.find(p => p.host_id === h.id)?.username || h.profile?.username}
           settings={h => <>
-            <Edit key={JSON.stringify(h.profile)} title="保存读取身份" submit={async f => {
-              const saved = await mutate(`hosts/${encodeURIComponent(h.id)}/profile`, "PUT", Object.fromEntries(f));
-              if (saved) onIdentitySaved(h.id);
-              return saved;
-            }}>
+            <Edit key={JSON.stringify(h.profile)} title="保存读取身份" submit={f => mutate(`hosts/${encodeURIComponent(h.id)}/profile`, "PUT", Object.fromEntries(f))}>
               <Text name="username" label="远端只读用户名" value={h.profile?.username}/>
               <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={h.profile?.host_key}/>
               <ProfileIdentity profile={h.profile} credentials={inventory.credentials || []} />
@@ -252,19 +251,16 @@ export function OwnerManager({ onChanged, onOpen, initialHost, onIdentitySaved }
             <WorkspaceSetup hosts={inventory.hosts} preferredHost={chosenHost} existing={inventory.workspaces.map(item => item.workspace)}
               create={async w => {
                 const saved = await run(async signal => { await call(signal, "workspaces", "POST", w); });
-                if (saved) onOpen(w.id, inventory.hosts.find(h => h.id === w.host_id)?.profile ? undefined : w.host_id);
+                if (saved) onOpen(w.id);
               }}/>}
           {inventory.workspaces.map(({workspace:w, readers}) => {
             const canRead = readers.some(p => p.kind === "user" && p.id === inventory.current_user);
-            const profile = inventory.hosts.find(h => h.id === w.host_id)?.profile;
             return <article key={w.id} className="space-y-3 border-t py-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0"><h3 className="break-all font-medium">{w.id}</h3><p className="break-all text-sm text-muted-foreground">{w.host_id} · {w.root}</p></div>
-                {canRead ? <Button variant="outline" onClick={() => onOpen(w.id, profile ? undefined : w.host_id)}>打开工作空间</Button> :
+                {canRead ? <Button variant="outline" onClick={() => onOpen(w.id)}>打开工作空间</Button> :
                   <Button onClick={() => void mutate(`workspaces/${encodeURIComponent(w.id)}/grants`, "PUT", {subject:{kind:"user",id:inventory.current_user},allow:true})}>允许我访问</Button>}
               </div>
-              {!profile && <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">读取远程文件前，需要为此服务器设置读取身份。
-                <Button variant="outline" size="sm" onClick={() => {setChosenHost(w.host_id); setShowIdentity(true); setSection("SSH 连接");}}>设置读取身份</Button></div>}
               <Disclosure title="共享与权限">
             <div className="mt-3 space-y-2"><Edit title="授予读取权限" submit={f => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:Object.fromEntries(f),allow:true})}>
               <Kind agent/><Text name="id" label="主体 ID"/>

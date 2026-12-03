@@ -23,6 +23,7 @@ type Catalog struct {
 	store              port.Catalog
 	reader             port.FileReader
 	mu                 sync.Mutex
+	browsers           map[browserKey]*browserLease
 	probes             map[*activeProbe]struct{}
 	invalidatePrefixes func(string, string)
 	active             map[*fileRead]struct{}
@@ -30,7 +31,7 @@ type Catalog struct {
 
 // NewCatalog 绑定实例级目录存储。
 func NewCatalog(store port.Catalog, reader port.FileReader) *Catalog {
-	return &Catalog{store: store, reader: reader, active: make(map[*fileRead]struct{}), probes: make(map[*activeProbe]struct{})}
+	return &Catalog{browsers: make(map[browserKey]*browserLease), store: store, reader: reader, active: make(map[*fileRead]struct{}), probes: make(map[*activeProbe]struct{})}
 }
 
 var resourceID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)

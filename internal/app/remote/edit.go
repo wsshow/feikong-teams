@@ -53,17 +53,20 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 	if !validFileName(name) || len(content) > 1<<20 || !utf8.ValidString(content) {
 		return ErrInvalidText
 	}
-	writer, ok := c.reader.(port.TextWriter)
-	if !ok {
-		return errors.New("workspace editor unavailable")
-	}
 	ctx, timeout := context.WithTimeout(ctx, 30*time.Second)
 	defer timeout()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	chain := []domain.Principal{user}
 	c.mu.Lock()
-	target, err := c.store.ReadTarget(ctx, id, chain)
+	target, lease, err := c.fileTarget(ctx, id, chain, true)
+	writer, _ := c.reader.(port.TextWriter)
+	if lease != nil {
+		writer = lease.files
+	}
+	if err == nil && writer == nil {
+		err = errors.New("workspace editor unavailable")
+	}
 	if err == nil {
 		var granted bool
 		granted, err = c.store.CanEdit(ctx, id, user.ID)
@@ -78,7 +81,7 @@ func (c *Catalog) SaveBrowserText(ctx context.Context, user domain.Principal, id
 		c.mu.Unlock()
 		return err
 	}
-	op := &fileRead{edit: true, route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: chain, cancel: cancel}
+	op := &fileRead{browser: lease, edit: true, route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: chain, cancel: cancel}
 	c.active[op] = struct{}{}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.active, op); c.mu.Unlock() }()

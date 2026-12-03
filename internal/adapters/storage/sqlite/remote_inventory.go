@@ -90,10 +90,11 @@ func (d *Database) RouteNodeFacts(ctx context.Context, ids []string) ([]remote.R
 		return nil, err
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT node.value,COALESCE(h.address,''),COALESCE(v.host_key,p.host_key,''),
- COALESCE(c.fingerprint,p.identity,''),CASE WHEN v.host_id IS NULL THEN COALESCE(c.revoked,0) ELSE 0 END,COALESCE(v.username,p.username,''),COALESCE(p.credential_id,''),COALESCE(v.revision,''),COALESCE(v.kind,''),COALESCE(v.host_algorithm,''),COALESCE(c.version,0)
+ COALESCE(c.fingerprint,p.identity,''),CASE WHEN v.host_id IS NULL THEN COALESCE(c.revoked,0) ELSE 0 END,COALESCE(v.username,p.username,''),COALESCE(p.credential_id,''),COALESCE(v.revision,''),COALESCE(v.kind,''),COALESCE(v.host_algorithm,''),COALESCE(c.version,0), COALESCE(p.host_key,''), COALESCE(m.route_id,'')
  FROM json_each(?) node LEFT JOIN remote_hosts h ON h.id=node.value
  LEFT JOIN remote_read_profiles p ON p.host_id=h.id
- LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id LEFT JOIN remote_probe_vault v ON v.host_id=h.id ORDER BY node.key`, string(payload))
+ LEFT JOIN remote_agent_credentials c ON c.id=p.credential_id LEFT JOIN remote_probe_vault v ON v.host_id=h.id
+ LEFT JOIN remote_route_members m ON m.host_id=h.id AND m.role='target' ORDER BY node.key`, string(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +102,7 @@ func (d *Database) RouteNodeFacts(ctx context.Context, ids []string) ([]remote.R
 	out := make([]remote.RouteNodeFacts, 0, len(ids))
 	for rows.Next() {
 		var n remote.RouteNodeFacts
-		if err := rows.Scan(&n.ID, &n.Address, &n.HostKey, &n.Identity, &n.Revoked, &n.Username, &n.CredentialID, &n.VaultRevision, &n.VaultKind, &n.HostAlgorithm, &n.CredentialVersion); err != nil {
+		if err := rows.Scan(&n.ID, &n.Address, &n.HostKey, &n.Identity, &n.Revoked, &n.Username, &n.CredentialID, &n.VaultRevision, &n.VaultKind, &n.HostAlgorithm, &n.CredentialVersion, &n.ReadHostKey, &n.FileRoute); err != nil {
 			return nil, err
 		}
 		out = append(out, n)

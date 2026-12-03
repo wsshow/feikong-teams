@@ -128,13 +128,18 @@ func (c *Catalog) DeleteRoute(ctx context.Context, id, rev string) error {
 	return nil
 }
 func (c *Catalog) cancelRoute(id string, targets []string) {
+	for key := range c.browsers {
+		if slices.Contains(targets, key.host) {
+			c.dropBrowser(key, port.ErrDenied)
+		}
+	}
 	for read := range c.active {
 		if read.route == id || slices.Contains(targets, read.host) {
 			read.cancel(port.ErrDenied)
 		}
 	}
 	for active := range c.probes {
-		if active.route == id {
+		if active.route == id || (active.browser != "" && slices.Contains(targets, active.nodes[0].ID)) {
 			active.cancel(port.ErrDenied)
 		}
 	}

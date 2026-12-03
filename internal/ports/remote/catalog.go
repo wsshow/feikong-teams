@@ -31,6 +31,7 @@ type Catalog interface {
 	AuditBefore(context.Context, int64) ([]remote.AuditEntry, error)
 	CreateHost(context.Context, remote.Host) error
 	SetReadProfile(context.Context, string, remote.ReadProfile) error
+	BrowserReadTarget(context.Context, string, remote.Principal) (remote.ReadTarget, error)
 	ReadTarget(context.Context, string, []remote.Principal) (remote.ReadTarget, error)
 	Hosts(context.Context) ([]remote.Host, error)
 	DeleteHost(context.Context, string) error
@@ -102,4 +103,18 @@ type SharedHandshakeProbe interface {
 // TextWriter 准备有界文本替换，发布前交由用例层重新授权。
 type TextWriter interface {
 	ReplaceText(context.Context, remote.ReadTarget, string, string, []byte, func(func() error) error) error
+}
+
+// BrowserFiles 绑定已认证的临时 SFTP 连接，供当前浏览器操作工作空间文件。
+type BrowserFiles interface {
+	FileReader
+	DirectoryReader
+	TextWriter
+	Close()
+	Done() <-chan struct{}
+}
+
+// BrowserConnector 通过已核对的 SSH 目标和本次密码打开交互文件连接。
+type BrowserConnector interface {
+	ConnectFiles(context.Context, remote.RouteNodeFacts, []byte) (BrowserFiles, remote.ProbeStep)
 }

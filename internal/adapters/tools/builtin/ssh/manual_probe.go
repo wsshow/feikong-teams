@@ -15,7 +15,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-// ManualProbe 为一次管理员请求建立并验证 SSH 路线，所有连接都在返回前释放。
+// ManualProbe 负责服务端的 SSH 身份验证、路线检查和交互文件连接。
 type ManualProbe struct {
 	hopTimeout time.Duration
 	pool       *probePrefixes

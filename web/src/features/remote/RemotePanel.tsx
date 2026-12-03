@@ -19,7 +19,9 @@ interface Workspace {
   root: string;
 }
 
-function WorkspaceFiles({ workspace, setup, needsIdentity, onJobSubmitted }: { workspace: Workspace; setup: () => void; needsIdentity: boolean; onJobSubmitted: () => void }) {
+function WorkspaceFiles({ workspace, setup, onJobSubmitted }: { workspace: Workspace; setup: () => void; onJobSubmitted: () => void }) {
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  const requestConnection = () => setConnectionRevision(value => value + 1);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -44,6 +46,7 @@ function WorkspaceFiles({ workspace, setup, needsIdentity, onJobSubmitted }: { w
         credentials: "same-origin", signal: controller.signal,
       });
       if (!response.ok) {
+        if (response.status === 428) requestConnection();
         const body = await response.json().catch(() => null);
         throw new Error(errorMessage(body?.message, "下载失败，请检查工作空间授权和连接状态"));
       }
@@ -65,10 +68,9 @@ function WorkspaceFiles({ workspace, setup, needsIdentity, onJobSubmitted }: { w
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0"><h2 className="text-lg font-semibold">工作空间文件</h2><p className="mt-1 flex items-center gap-2 break-all text-sm text-muted-foreground"><Server className="size-4 shrink-0"/>{workspace.host_id} · {workspace.root}</p></div>
-      <Button variant="outline" size="sm" type="button" onClick={setup}>设置读取身份</Button>
+      <Button variant="outline" size="sm" type="button" onClick={setup}>连接设置</Button>
     </div>
-    {needsIdentity ? <p role="status" className="rounded-lg border p-4 text-sm">工作空间已可见。首次浏览文件前，请为 {workspace.host_id} 配置 SSH 读取身份。</p> :
-      <DirectoryBrowser workspace={workspace.id} selected={name} onSelect={selectFile}/>}
+    <DirectoryBrowser connectionRevision={connectionRevision} workspace={workspace.id} host={workspace.host_id} selected={name} onSelect={selectFile}/>
     <Disclosure title="按路径打开文件"><label className="grid gap-1 text-sm">工作空间内的相对路径<Input placeholder="例如 docs/README.md" value={name} onChange={e => selectFile(e.target.value)}/></label></Disclosure>
     {name && <section aria-label="文件操作" className="space-y-3 rounded-xl border p-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -76,7 +78,7 @@ function WorkspaceFiles({ workspace, setup, needsIdentity, onJobSubmitted }: { w
         <Button type="button" variant="outline" disabled={busy} onClick={() => void download()}><Download className="size-4"/>{busy ? "正在读取…" : "下载文件"}</Button>
       </header>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <RemoteTextEditor key={name} workspace={workspace.id} path={name} onJobSubmitted={onJobSubmitted}/>
+      <RemoteTextEditor key={name} workspace={workspace.id} path={name} onNeedsConnection={requestConnection} onJobSubmitted={onJobSubmitted}/>
     </section>}
   </div>;
 }
@@ -92,7 +94,6 @@ export function RemotePanel() {
   const [view, setView] = useState<"files" | "jobs">("files");
   const [managing, setManaging] = useState(false);
   const [identityHost, setIdentityHost] = useState("");
-  const [missingIdentity, setMissingIdentity] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -153,14 +154,14 @@ export function RemotePanel() {
               </div>
             : activeSpace && !managing && <div className="space-y-5">
                 <div className="max-w-sm"><Choice label="当前工作空间" options={spaces.map(w => w.id)} value={activeSpace.id} onChange={setSelected}/></div>
-                <WorkspaceFiles key={activeSpace.id} workspace={activeSpace} onJobSubmitted={refreshJobs} needsIdentity={activeSpace.host_id === missingIdentity}
+                <WorkspaceFiles key={activeSpace.id} workspace={activeSpace} onJobSubmitted={refreshJobs}
                   setup={() => {setIdentityHost(activeSpace.host_id); setManaging(true);}}/>
               </div>}
         {result && !managing && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
           </div>
         {authenticated && !managing && view === "jobs" && <WorkspaceJobs refreshKey={jobsRevision} />}
         </PanelBody>
-        {authenticated && managing && <PanelBody><OwnerManager initialHost={identityHost} onIdentitySaved={host => setMissingIdentity(previous => previous === host ? "" : previous)} onOpen={(id, missingHost) => {setView("files"); setMissingIdentity(missingHost || ""); setSelected(id); setManaging(false); setRevision(value => value + 1);}} onChanged={() => setRevision(value => value + 1)} /></PanelBody>}
+        {authenticated && managing && <PanelBody><OwnerManager initialHost={identityHost} onOpen={id => {setView("files"); setSelected(id); setManaging(false); setRevision(value => value + 1);}} onChanged={() => setRevision(value => value + 1)} /></PanelBody>}
       </Panel>
     </div>
   );

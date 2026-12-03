@@ -6,6 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"sync/atomic"
+
 	"fkteams/internal/adapters/storage/sqlite"
 	"fkteams/internal/adapters/transport/http/handler"
 	"fkteams/internal/adapters/transport/http/router"
@@ -13,10 +20,12 @@ import (
 	"fkteams/internal/app/execution"
 	appremote "fkteams/internal/app/remote"
 	domain "fkteams/internal/domain/remote"
+	gossh "golang.org/x/crypto/ssh"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -215,4 +224,134 @@ func TestWebVaultAndThreeHopPasswordLogin(t *testing.T) {
 	p := view.VaultProfiles[0]
 	w.request(t, "POST", admin+"vault/"+p.HostID+"/remove", map[string]string{"revision": p.Revision}, 200)
 	w.request(t, "POST", admin+"route-probe", req, 400)
+}
+
+func TestWebPasswordWorkspaceSession(t *testing.T) {
+	w := startProbeWeb(t)
+	login := map[string]any{"username": "operator", "password": w.password, "cookie_only": true}
+	w.request(t, "POST", "login", login, 200)
+	password := rand.Text()
+	var authentications atomic.Int32
+	cfg := &gossh.ServerConfig{PasswordCallback: func(meta gossh.ConnMetadata, submitted []byte) (*gossh.Permissions, error) {
+		authentications.Add(1)
+		if meta.User() != "reader" || string(submitted) != password {
+			return nil, errors.New("invalid login")
+		}
+		return nil, nil
+	}}
+	_, signer := testReadIdentity(t)
+	cfg.AddHostKey(signer)
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	go func() {
+		for {
+			conn, err := server.Accept()
+			if err != nil {
+				return
+			}
+			go serveFixtureSession(conn, cfg)
+		}
+	}()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "note"), []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "server", Address: server.Addr().String()}, 200)
+	w.request(t, "POST", "remote/admin/workspaces", domain.Workspace{ID: "docs", HostID: "server", Root: root}, 200)
+	const directory = "remote/workspaces/docs/directory"
+	const textPath = "remote/workspaces/docs/text"
+	const connect = "remote/admin/hosts/server/password-login"
+	w.request(t, "GET", directory, nil, 428)
+	tryConnect := func(pin, status string) {
+		t.Helper()
+		data := w.request(t, "POST", connect, map[string]any{"username": "reader", "password": []byte(password), "host_key": pin, "connect_files": true}, 200)
+		var result domain.ProbeResult
+		if err := json.Unmarshal(data, &result); err != nil || len(result.Targets) != 1 || result.Targets[0].Status != status {
+			t.Fatalf("expected connection status %s", status)
+		}
+	}
+	tryConnect("", "host_key_required")
+	if authentications.Load() != 0 {
+		t.Fatal("password submitted before host confirmation")
+	}
+	pin := gossh.FingerprintSHA256(signer.PublicKey())
+	tryConnect(pin, "verified")
+	var listing domain.DirectoryPage
+	if err := json.Unmarshal(w.request(t, "GET", directory, nil, 200), &listing); err != nil || len(listing.Entries) != 1 || listing.Entries[0].Name != "note" {
+		t.Fatal("unexpected directory listing")
+	}
+	var snapshot struct {
+		Content, Version string
+		Edit             bool `json:"can_edit"`
+		Verify           bool `json:"can_verify"`
+	}
+	if err := json.Unmarshal(w.request(t, "GET", textPath+"?path=note", nil, 200), &snapshot); err != nil || snapshot.Content != "initial" || snapshot.Edit || snapshot.Verify {
+		t.Fatal("unexpected text permissions")
+	}
+	res, err := w.client.Get(w.url + "/api/fkteams/remote/workspaces/docs/file?path=note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != 200 || string(data) != "initial" {
+		t.Fatal("file download failed")
+	}
+	w.request(t, "GET", directory+"?path=..", nil, 400)
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(t.TempDir(), filepath.Join(root, "outside")); err != nil {
+			t.Fatal(err)
+		}
+		w.request(t, "GET", directory+"?path=outside", nil, 502)
+	}
+	w.request(t, "POST", "remote/jobs", map[string]any{"workspace": "docs", "path": "note", "version": snapshot.Version, "timeout": 10, "key": rand.Text()}, 403)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := *w
+	other.client = &http.Client{Jar: jar}
+	other.request(t, "POST", "login", login, 200)
+	other.request(t, "GET", directory, nil, 428)
+	save := map[string]string{"path": "note", "expected_version": snapshot.Version, "content": "updated"}
+	w.request(t, "PUT", textPath, save, 403)
+	w.request(t, "PUT", "remote/admin/workspaces/docs/edit-grants", map[string]any{"user": "operator", "allow": true}, 200)
+	w.request(t, "PUT", textPath, save, 200)
+	w.request(t, "PUT", textPath, save, 409)
+	if got, err := os.ReadFile(filepath.Join(root, "note")); err != nil || string(got) != "updated" {
+		t.Fatal("authorized text edit missing")
+	}
+	if authentications.Load() != 1 {
+		t.Fatal("file operations repeated SSH authentication")
+	}
+	subject := domain.Principal{Kind: "user", ID: "operator"}
+	for _, allow := range []bool{false, true} {
+		w.request(t, "PUT", "remote/admin/workspaces/docs/grants", map[string]any{"subject": subject, "allow": allow}, 200)
+		if !allow {
+			w.request(t, "GET", directory, nil, 403)
+		}
+	}
+	w.request(t, "POST", "remote/admin/hosts/server/disconnect", nil, 200)
+	w.request(t, "GET", directory, nil, 428)
+	tryConnect(pin, "verified")
+	apiURL, err := url.Parse(w.url + "/api/fkteams/remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := w.client.Jar.Cookies(apiURL)
+	w.request(t, "POST", "logout", nil, 200)
+	other.client.Jar.SetCookies(apiURL, previous)
+	other.request(t, "GET", directory, nil, 428)
+	w.request(t, "POST", "login", login, 200)
+	tryConnect(pin, "verified")
+	w.request(t, "PUT", "remote/admin/routes/via", domain.Route{ID: "via", Targets: []string{"server"}}, 200)
+	w.request(t, "GET", directory, nil, 403)
+	w.request(t, "POST", connect, map[string]any{"username": "reader", "password": []byte(password), "host_key": pin, "connect_files": true}, 409)
+
 }

@@ -79,12 +79,14 @@ func (rt *Runtime) RemoteFileHandler() gin.HandlerFunc {
 		var data []byte
 		var err error
 		if _, cookieErr := c.Cookie(authCookieName); cookieErr == nil && c.GetHeader("Authorization") == "" {
-			data, err = rt.RemoteCatalog.ReadBrowserFile(readCtx, chain[0], c.Param("workspaceID"), name)
+			data, err = rt.RemoteCatalog.ReadBrowserFile(appremote.WithBrowserScope(readCtx, browserScope(c)), chain[0], c.Param("workspaceID"), name)
 		} else {
 			data, err = rt.RemoteCatalog.ReadFile(readCtx, chain, c.Param("workspaceID"), name)
 		}
 		if err != nil {
 			switch {
+			case errors.Is(err, appremote.ErrConnectFirst):
+				Fail(c, http.StatusPreconditionRequired, "连接服务器后即可浏览此工作空间。")
 			case errors.Is(err, port.ErrDenied):
 				Fail(c, http.StatusForbidden, "工作空间不可访问")
 			case errors.Is(err, appremote.ErrInvalidPath):
@@ -129,9 +131,11 @@ func (rt *Runtime) RemoteDirectoryHandler() gin.HandlerFunc {
 		defer release()
 		ctx, cancel := rt.newTaskContext(c.Request.Context())
 		defer cancel()
-		page, err := rt.RemoteCatalog.ListBrowserDirectory(ctx, chain[0], c.Param("workspaceID"), c.Query("path"), c.Query("after"))
+		page, err := rt.RemoteCatalog.ListBrowserDirectory(appremote.WithBrowserScope(ctx, browserScope(c)), chain[0], c.Param("workspaceID"), c.Query("path"), c.Query("after"))
 		if err != nil {
 			switch {
+			case errors.Is(err, appremote.ErrConnectFirst):
+				Fail(c, http.StatusPreconditionRequired, "连接服务器后即可浏览此工作空间。")
 			case errors.Is(err, appremote.ErrInvalidPath):
 				Fail(c, 400, "目录路径无效")
 			case errors.Is(err, port.ErrDenied):
