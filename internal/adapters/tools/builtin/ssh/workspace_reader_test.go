@@ -75,6 +75,10 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 					}
 					_, _ = channel.Write([]byte(output))
 					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "exec" && sub.Name == "systemctl --no-ask-password --no-pager kill --kill-who=main --signal=HUP -- web.service":
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte("fixture signal"))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "exec" && sub.Name == "systemctl --no-ask-password --no-pager restart -- web.service":
 					_ = req.Reply(true, nil)
 					_, _ = channel.Write([]byte("fixture restart"))
@@ -86,6 +90,14 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 				case req.Type == "exec" && sub.Name == "ps -e -o pid=,comm=":
 					_ = req.Reply(true, nil)
 					_, _ = channel.Write([]byte(strings.Repeat("1 process-name\n", 600) + "2 last-process\n"))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "exec" && (sub.Name == "LC_ALL=C free -b" || sub.Name == "cat /proc/loadavg"):
+					_ = req.Reply(true, nil)
+					value := "Mem: 1024 500 100 0 424 524\n"
+					if sub.Name == "cat /proc/loadavg" {
+						value = "0.01 0.10 0.20 2/300 3000\n"
+					}
+					_, _ = channel.Write([]byte(value))
 					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "exec" && sub.Name == "date -u":
 					_ = req.Reply(true, nil)

@@ -107,12 +107,10 @@ func (s *browserFiles) ReplaceText(ctx context.Context, t domain.ReadTarget, nam
 func (s *browserFiles) HostInfo(ctx context.Context, target domain.ReadTarget, detail string) (*domain.HostInfo, error) {
 	stop := s.interruptOn(ctx)
 	defer stop()
-	if err := checkWorkspaceRoot(s.files, target.Workspace.Root); err != nil {
-		return nil, err
-	}
 	var command string
 	switch detail {
 	case "":
+	case "metrics":
 	case "system":
 		command = "uname -srm"
 	case "processes":
@@ -123,12 +121,19 @@ func (s *browserFiles) HostInfo(ctx context.Context, target domain.ReadTarget, d
 		return nil, errors.New("unknown host detail")
 	}
 	info := &domain.HostInfo{Workspace: target.Workspace, User: s.link.client.User()}
-	if stats, err := s.files.StatVFS(target.Workspace.Root); err == nil {
-		info.Disk = &domain.DiskSpace{TotalBytes: stats.TotalSpace(), AvailableBytes: stats.Frsize * stats.Bavail}
+	// 根目录只用于读取该文件系统的容量；主机级查询不依赖目录存在。
+	if checkWorkspaceRoot(s.files, target.Workspace.Root) == nil {
+		if stats, err := s.files.StatVFS(target.Workspace.Root); err == nil {
+			info.Disk = &domain.DiskSpace{TotalBytes: stats.TotalSpace(), AvailableBytes: stats.Frsize * stats.Bavail}
+		}
 	}
 	output, truncated, err := s.observeCommand(ctx, target.Workspace, "uptime", 1024)
 	if err == nil && !truncated {
 		info.Uptime = strings.TrimSpace(string(output))
+	}
+	if detail == "metrics" {
+		info.Metrics = s.systemMetrics(ctx, target.Workspace)
+		info.DetailUnavailable = info.Metrics.Load == nil && info.Metrics.Memory == nil && info.Disk == nil
 	}
 	if command != "" && ctx.Err() == nil {
 		raw, cut, err := s.observeCommand(ctx, target.Workspace, command, outputCaptureBytes)
@@ -210,9 +215,6 @@ func (s *browserFiles) RunCommand(ctx context.Context, target domain.ReadTarget,
 	}
 	stop := s.interruptOn(ctx)
 	defer stop()
-	if err := checkWorkspaceRoot(s.files, target.Workspace.Root); err != nil {
-		return nil, err
-	}
 	raw, truncated, err := s.observeCommand(ctx, target.Workspace, line, outputCaptureBytes)
 	var exited *gossh.ExitError
 	code := 0

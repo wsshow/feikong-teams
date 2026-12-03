@@ -25,6 +25,7 @@ const (
 	ActionRemoteFind             = "remote_find"
 	ActionRemoteOutputRead       = "remote_output_read"
 	ActionRemoteExec             = "remote_exec"
+	ActionRemoteProcessSignal    = "remote_process_signal"
 	ActionRemoteServiceControl   = "remote_service_control"
 	ActionRemoteServiceDispatch  = "remote_service_dispatch"
 	ActionRemoteHostInfo         = "remote_host_info"

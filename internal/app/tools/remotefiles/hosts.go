@@ -21,7 +21,7 @@ type capabilitiesResult struct {
 	ErrorMessage string `json:"error_message,omitempty"`
 }
 type manyInfoInput struct {
-	Detail string   `json:"detail,omitempty" jsonschema:"description=可选明细 system、processes 或 services"`
+	Detail string   `json:"detail,omitempty" jsonschema:"description=可选明细 system、metrics、processes 或 services"`
 	IDs    []string `json:"workspace_ids" jsonschema:"description=1 至 16 个工作空间 ID,required"`
 }
 type hostResult struct {
@@ -33,7 +33,7 @@ type manyInfoResult struct {
 	ErrorMessage string       `json:"error_message,omitempty"`
 }
 type infoInput struct {
-	Detail      string `json:"detail,omitempty" jsonschema:"description=可选明细 system、processes 或 services"`
+	Detail      string `json:"detail,omitempty" jsonschema:"description=可选明细 system、metrics、processes 或 services"`
 	WorkspaceID string `json:"workspace_id" jsonschema:"description=已连接的工作空间 ID,required"`
 }
 type infoResult struct {
@@ -102,7 +102,7 @@ func hostTools(agent string) []rt.ToolDefinition {
 		return &capabilitiesResult{FileCapabilities: caps}, nil
 	}
 	return []rt.ToolDefinition{
-		{Name: "remote_info", Description: "查询指定工作空间的 SSH 登录账号、运行时间和磁盘容量，可选操作系统、进程或服务列表。缺少的字段表示远端未提供。", Handler: info},
+		{Name: "remote_info", Description: "查询指定工作空间的 SSH 登录账号、运行时间和磁盘容量，可选操作系统、结构化负载和内存指标、进程或服务列表。缺少的字段表示远端未提供。", Handler: info},
 		{Name: "remote_hosts", Description: "按服务器列出本回合可访问的工作空间和目标标识。", Handler: hosts},
 		{Name: "remote_capabilities", Description: "查看指定连接实际声明的文件扩展及当前用户的应用内编辑权限。", Handler: capabilities},
 		{Name: "remote_info_many", Description: "并发查询多个工作空间对应服务器的账号、磁盘及运行时间；按请求顺序分别返回结果和错误。", Handler: infoMany},

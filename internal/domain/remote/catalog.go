@@ -27,15 +27,28 @@ type FileCapabilities struct {
 // HostInfo 描述当前连接的账号、工作空间磁盘和可用的运行时间信息。
 type HostInfo struct {
 	OutputContinuation
-	System            string     `json:"system,omitempty"`
-	Processes         []string   `json:"processes,omitempty"`
-	Services          []string   `json:"services,omitempty"`
-	DetailUnavailable bool       `json:"detail_unavailable,omitempty"`
-	DetailTruncated   bool       `json:"detail_truncated,omitempty"`
-	Workspace         Workspace  `json:"workspace"`
-	User              string     `json:"user"`
-	Uptime            string     `json:"uptime,omitempty"`
-	Disk              *DiskSpace `json:"disk,omitempty"`
+	Metrics           *SystemMetrics `json:"metrics,omitempty"`
+	System            string         `json:"system,omitempty"`
+	Processes         []string       `json:"processes,omitempty"`
+	Services          []string       `json:"services,omitempty"`
+	DetailUnavailable bool           `json:"detail_unavailable,omitempty"`
+	DetailTruncated   bool           `json:"detail_truncated,omitempty"`
+	Workspace         Workspace      `json:"workspace"`
+	User              string         `json:"user"`
+	Uptime            string         `json:"uptime,omitempty"`
+	Disk              *DiskSpace     `json:"disk,omitempty"`
+}
+
+// SystemMetrics 保存一次采集中的可用指标；未提供的数据不填零。
+type SystemMetrics struct {
+	Load   *[3]float64  `json:"load_average,omitempty"`
+	Memory *MemoryUsage `json:"memory,omitempty"`
+}
+
+// MemoryUsage 使用字节记录系统内存容量和可供应用使用的容量。
+type MemoryUsage struct {
+	Total     uint64 `json:"total_bytes"`
+	Available uint64 `json:"available_bytes"`
 }
 
 // DiskSpace 是工作空间所在文件系统的容量与普通用户可用字节数。

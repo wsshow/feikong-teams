@@ -33,13 +33,26 @@ var ErrServiceUnconfirmed = errors.New("remote service result unconfirmed")
 
 // AgentServiceControl 将服务操作绑定到用户确认的主机、工作空间和本次租约。
 func (c *Catalog) AgentServiceControl(ctx context.Context, agent, id, action, unit string, confirm func(context.Context, domain.Host) bool) (*domain.CommandResult, error) {
-	catalog, chain, err := DirectAccess(ctx, agent)
-	if err != nil || c != catalog || !ctx.Value(callerKey{}).(callerAccess).editOwner || confirm == nil {
-		return nil, port.ErrDenied
-	}
 	command, ok := domain.ServiceCommand(action, unit)
 	if !ok {
 		return nil, errors.New("invalid service operation")
+	}
+	return c.manageService(ctx, agent, id, action, unit, command, confirm)
+}
+
+// AgentServiceSignal 将信号绑定到单个服务的主进程，避免使用可能被复用的 PID。
+func (c *Catalog) AgentServiceSignal(ctx context.Context, agent, id, unit, signal string, confirm func(context.Context, domain.Host) bool) (*domain.CommandResult, error) {
+	command, ok := domain.ServiceSignal(unit, signal)
+	if !ok {
+		return nil, errors.New("invalid process signal")
+	}
+	return c.manageService(ctx, agent, id, "signal-"+signal, unit, command, confirm)
+}
+
+func (c *Catalog) manageService(ctx context.Context, agent, id, action, unit string, command domain.ManagedCommand, confirm func(context.Context, domain.Host) bool) (*domain.CommandResult, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || c != catalog || !ctx.Value(callerKey{}).(callerAccess).editOwner || confirm == nil {
+		return nil, port.ErrDenied
 	}
 	c.mu.Lock()
 	original, lease, err := c.fileTarget(ctx, id, chain, true)

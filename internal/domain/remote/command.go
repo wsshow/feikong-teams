@@ -36,6 +36,14 @@ func ServiceCommand(action, unit string) (ManagedCommand, bool) {
 	return ManagedCommand{line: "systemctl --no-ask-password --no-pager " + action + " -- " + unit}, true
 }
 
+// ServiceSignal 为指定 systemd 服务的主进程构造信号请求，由服务管理器定位当前进程。
+func ServiceSignal(unit, signal string) (ManagedCommand, bool) {
+	if !serviceUnit.MatchString(unit) || !slices.Contains([]string{"HUP", "TERM", "USR1", "USR2"}, signal) {
+		return ManagedCommand{}, false
+	}
+	return ManagedCommand{line: "systemctl --no-ask-password --no-pager kill --kill-who=main --signal=" + signal + " -- " + unit}, true
+}
+
 // Line 返回发往 SSH exec 通道的完整命令。
 func (c ManagedCommand) Line() string { return c.line }
 

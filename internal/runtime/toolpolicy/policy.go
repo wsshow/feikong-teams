@@ -54,6 +54,7 @@ var toolPolicies = map[string]ToolPolicy{
 	"remote_task_cancel":     destructivePolicy("", false),
 	"remote_output_read":     readOnlyPolicy("", false),
 	"remote_exec":            readOnlyPolicy("", false),
+	"remote_process_signal":  destructivePolicy(approval.StoreCommand, false),
 	"remote_service_control": destructivePolicy(approval.StoreCommand, false),
 	"remote_hosts":           readOnlyPolicy("", false),
 	"remote_capabilities":    readOnlyPolicy("", false),

@@ -416,6 +416,9 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		const browse = "remote/workspaces/missing/directory"
 		const create = "remote/admin/workspaces/missing/root"
 		w.request(t, "POST", "remote/admin/workspaces", space, 200)
+		if out := chatTool(w, "remote_exec", `{"workspace_ids":["missing"],"commands":["uptime"]}`); !strings.Contains(out, "up 2 days") {
+			t.Fatal("host operation depended on the default directory", out)
+		}
 		var confirmed appremote.MissingWorkspaceRoot
 		if err := json.Unmarshal(w.request(t, "GET", browse, nil, 404), &confirmed); err != nil || confirmed.Workspace != space || confirmed.Address != server.Addr().String() {
 			t.Fatal("missing root response did not identify the exact target")
@@ -751,6 +754,9 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if got := chatTool(w, "remote_info", `{"workspace_id":"docs","detail":"arbitrary"}`); !strings.Contains(got, "error_message") {
 			t.Fatal("accepted unknown detail")
 		}
+		if got := chatTool(w, "remote_info", `{"workspace_id":"docs","detail":"metrics"}`); !strings.Contains(got, `"available_bytes":524`) || !strings.Contains(got, `"load_average":[0.01,0.1,0.2]`) {
+			t.Fatal(got)
+		}
 		const execArgs = `{"workspace_ids":["docs","second-docs"],"commands":["uptime","uname -srm"]}`
 		if got := chatTool(w, "remote_exec", execArgs); strings.Count(got, "fixture system") != 2 || strings.Count(got, `"exit_code":0`) != 4 {
 			t.Fatal(got)
@@ -795,6 +801,12 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		}
 		if got := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["uptime","uptime; whoami"]}`); !strings.Contains(got, "error_message") || strings.Contains(got, "up 2 days") {
 			t.Fatal("invalid batch partially executed")
+		}
+		if got := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"*.service","signal":"HUP"}`); !strings.Contains(got, "error_message") {
+			t.Fatal("accepted wildcard signal target")
+		}
+		if got := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"web.service","signal":"KILL"}`); !strings.Contains(got, "error_message") {
+			t.Fatal("accepted unlisted signal")
 		}
 		const serviceArgs = `{"workspace_id":"docs","action":"reload","unit":"web.service"}`
 		if got := chatTool(&other, "remote_service_control", serviceArgs); !strings.Contains(got, "error_message") {
@@ -857,6 +869,9 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			}
 			if out := chatTool(&other, "remote_service_control", args); !strings.Contains(out, "error_message") {
 				t.Fatal("auto approval crossed login boundary")
+			}
+			if out := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"web.service","signal":"HUP"}`); !strings.Contains(out, "fixture signal") {
+				t.Fatal(out)
 			}
 			const url = "remote/admin/workspaces/docs/terminal"
 			replay := w.request(t, "GET", url, nil, 200)
