@@ -25,6 +25,7 @@ type FileCapabilities struct {
 
 // HostInfo 描述当前连接的账号、工作空间磁盘和可用的运行时间信息。
 type HostInfo struct {
+	OutputContinuation
 	System            string     `json:"system,omitempty"`
 	Processes         []string   `json:"processes,omitempty"`
 	Services          []string   `json:"services,omitempty"`

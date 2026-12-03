@@ -39,9 +39,10 @@ func (ManualProbe) ConnectFiles(ctx context.Context, n domain.RouteNodeFacts, pa
 }
 
 type browserFiles struct {
-	link  probeLink
-	files *sftp.Client
-	done  chan struct{}
+	outputs outputCache
+	link    probeLink
+	files   *sftp.Client
+	done    chan struct{}
 }
 
 func (s *browserFiles) Close()                { _ = s.link.raw.Close() }
@@ -108,11 +109,13 @@ func (s *browserFiles) HostInfo(ctx context.Context, target domain.ReadTarget, d
 		info.Uptime = strings.TrimSpace(string(output))
 	}
 	if command != "" && ctx.Err() == nil {
-		raw, cut, err := runCommand(ctx, s.link.client, command, 8<<10)
+		raw, cut, err := runCommand(ctx, s.link.client, command, outputCaptureBytes)
 		info.DetailUnavailable = err != nil
-		info.DetailTruncated = cut
 		if err == nil {
-			value := strings.TrimSpace(string(raw))
+			page := s.outputs.capture(target.Workspace, raw, cut)
+			info.OutputContinuation = page.OutputContinuation
+			info.DetailTruncated = cut || page.NextPage != nil
+			value := strings.TrimSpace(page.Output)
 			if value != "" {
 				switch detail {
 				case "system":
@@ -188,7 +191,7 @@ func (s *browserFiles) RunCommand(ctx context.Context, target domain.ReadTarget,
 	if err := checkWorkspaceRoot(s.files, target.Workspace.Root); err != nil {
 		return nil, err
 	}
-	raw, truncated, err := runCommand(ctx, s.link.client, line, 8<<10)
+	raw, truncated, err := runCommand(ctx, s.link.client, line, outputCaptureBytes)
 	var exited *gossh.ExitError
 	code := 0
 	if err != nil {
@@ -197,5 +200,11 @@ func (s *browserFiles) RunCommand(ctx context.Context, target domain.ReadTarget,
 		}
 		code = exited.ExitStatus()
 	}
-	return &domain.CommandResult{Output: string(raw), ExitCode: code, Truncated: truncated}, nil
+	page := s.outputs.capture(target.Workspace, raw, truncated)
+	return &domain.CommandResult{OutputContinuation: page.OutputContinuation, Output: page.Output, ExitCode: code, Truncated: truncated || page.NextPage != nil}, nil
+}
+
+// ReadOutput 只返回当前连接的快照；后续页沿用同一工作空间的授权。
+func (s *browserFiles) ReadOutput(w domain.Workspace, cursor domain.OutputCursor) (*domain.OutputPage, error) {
+	return s.outputs.read(w, cursor)
 }

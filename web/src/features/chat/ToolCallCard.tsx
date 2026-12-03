@@ -1,6 +1,7 @@
 import { Check, ChevronRight, Circle, CircleAlert, CircleSlash, Clock3, LoaderCircle } from "lucide-react";
-import { type MouseEvent, type ReactNode, useId } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ToolCallDTO } from "@/types/events";
+import { getToolResult } from "@/api/sessions";
 import { cn } from "@/lib/cn";
 import { useDisclosureState } from "./disclosureState";
 
@@ -9,11 +10,13 @@ export function ToolCallCard({
   title,
   children,
   disclosureID,
+  sessionID,
 }: {
   tool: ToolCallDTO;
   title?: ReactNode;
   children?: ReactNode;
   disclosureID?: string;
+  sessionID?: string;
 }) {
   const [open, toggleOpen] = useDisclosureState(disclosureID || tool.ref || tool.id || tool.name || "tool");
   const detailsID = useId();
@@ -23,7 +26,7 @@ export function ToolCallCard({
   const label = title || tool.display_name || tool.name || "tool";
   const isAgentDispatch = isAgentDispatchTool(tool);
   const showArguments = Boolean(tool.arguments);
-  const showResult = Boolean(tool.result && !(isAgentDispatch && children));
+  const showResult = Boolean((tool.result || tool.result_id) && !(isAgentDispatch && children));
 
   function handleToggle(event: MouseEvent<HTMLButtonElement>) {
     event.preventDefault();
@@ -52,22 +55,18 @@ export function ToolCallCard({
         <span className={cn("shrink-0 text-xs", state.tone, !state.showLabel && "sr-only")}>{state.label}</span>
         <ChevronRight aria-hidden="true" className={cn("h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
       </button>
-      {open ? (
-        <div id={detailsID} className="ml-4 space-y-2 border-l border-border/60 pb-2 pl-4 pt-1">
-          {tool.member_name || tool.target ? <div className="text-xs text-muted-foreground">{tool.member_name || tool.target}</div> : null}
-          {showArguments ? (
-            <pre className="max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-lg bg-muted/45 p-3 text-xs leading-5 text-muted-foreground">
-              {formatArgs(tool.arguments || "")}
-            </pre>
-          ) : null}
-          {showResult ? (
-            <pre className="max-h-56 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-lg bg-muted/45 p-3 text-xs leading-5 text-foreground">
-              {formatResult(tool.result || "")}
-            </pre>
-          ) : null}
-          {children}
-        </div>
-      ) : null}
+      <div hidden={!open} id={detailsID} className="ml-4 space-y-2 border-l border-border/60 pb-2 pl-4 pt-1">
+        {open && (tool.member_name || tool.target) ? <div className="text-xs text-muted-foreground">{tool.member_name || tool.target}</div> : null}
+        {open && showArguments ? (
+          <pre className="max-h-40 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-lg bg-muted/45 p-3 text-xs leading-5 text-muted-foreground">
+            {formatArgs(tool.arguments || "")}
+          </pre>
+        ) : null}
+        {showResult ? (
+          <ToolOutput key={JSON.stringify([sessionID, tool.result_id, tool.ref, tool.id])} tool={tool} open={open} sessionID={sessionID} />
+        ) : null}
+        {open ? children : null}
+      </div>
     </div>
   );
 }
@@ -115,18 +114,65 @@ function formatArgs(value: string) {
   }
 }
 
-function formatResult(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  const formatted = formatJSON(trimmed);
-  if (formatted.length > 5000) return `${formatted.slice(0, 5000)}\n...`;
-  return formatted;
+function ToolOutput({ tool, open, sessionID }: { tool: ToolCallDTO; open: boolean; sessionID?: string }) {
+  const [saved, setSaved] = useState<string>();
+  const [expanded, setExpanded] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const raw = saved ?? tool.result ?? "";
+  const formatted = useMemo(() => open ? formatArgs(raw) : "", [open, raw]);
+  if (!open) return null;
+
+  async function showSaved() {
+    if (!sessionID || !tool.result_id || active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setLoading(true);
+    setError("");
+    try {
+      const artifact = await getToolResult(sessionID, tool.result_id, controller.signal);
+      if (artifact.id !== tool.result_id || typeof artifact.content !== "string") throw new Error();
+      if (!controller.signal.aborted) { setSaved(artifact.content); setExpanded(true); }
+    } catch {
+      if (!controller.signal.aborted) setError("未能读取归档。可重试，或检查会话记录是否已清理。");
+    } finally {
+      active.current = null;
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
+
+  const archived = Boolean(tool.result_id && saved === undefined);
+  const limited = formatted.length > 5000 && !expanded;
+  const preview = limited ? formatted.slice(0, 5000).replace(/[\uD800-\uDBFF]$/, "") : formatted;
+  const actionClass = "rounded px-1 py-1 text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2";
+  return <>
+    <pre className="max-h-56 overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words rounded-lg bg-muted/45 p-3 text-xs leading-5 text-foreground">{preview}</pre>
+    {archived && sessionID ? <button type="button" className={actionClass} disabled={loading} onClick={showSaved}>
+      {loading ? "正在读取…" : `查看已保存的原文${tool.original_chars ? `（${tool.original_chars} 字符）` : ""}`}
+    </button> : limited ? <button type="button" className={actionClass} onClick={() => setExpanded(true)}>展开本次结果</button> : null}
+    {archived && !sessionID && <p className="text-xs text-muted-foreground">此处仅显示摘要，可在原会话查看归档。</p>}
+    {!tool.result_id && /\n\.\.\.\(truncated\)\.\.\.$/.test(raw) && <p className="text-xs text-muted-foreground">这条结果只提供了摘要，记录中没有可打开的归档引用。</p>}
+    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    {!archived && <CaptureNotice name={tool.name} raw={raw} />}
+  </>;
 }
 
-function formatJSON(value: string) {
-  try {
-    return JSON.stringify(JSON.parse(value), null, 2);
-  } catch {
-    return value;
+function CaptureNotice({ name, raw }: { name: string; raw: string }) {
+  if (!["remote_read", "remote_read_many", "remote_info", "remote_info_many", "remote_exec", "remote_service_control", "remote_output_read"].includes(name)) return null;
+  const result = parseObject(raw);
+  if (!result) return null;
+  const entries: Record<string, unknown>[] = (Array.isArray(result.targets) ? result.targets : Array.isArray(result.results) ? result.results : Array.isArray(result.files) ? result.files : [result]);
+  let pending = false;
+  let snapshot = false;
+  let lost = false;
+  for (const item of entries) {
+    if (!item || typeof item !== "object") continue;
+    pending ||= Boolean(item.next_page);
+    snapshot ||= Boolean(item.next_page && item.next_tool === "remote_output_read");
+    lost ||= Boolean(item.capture_truncated || ((item.detail_truncated || item.truncated) && !item.next_page));
   }
+  if (!pending && !lost) return null;
+  return <p className="text-xs text-muted-foreground">{pending && "还有后续内容，可让助手继续读取。"}{snapshot && "请在 10 分钟内使用同一 SSH 连接续读。"}{lost && "采集达到上限，超出部分未保存。"}</p>;
 }

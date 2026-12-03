@@ -103,6 +103,8 @@ const tool = z.object({
   target: text.optional(),
   arguments: text.optional(),
   result: text.optional(),
+  result_id: text.optional(),
+  original_chars: count.optional(),
   member_name: text.optional(),
 });
 const ask = z.object({

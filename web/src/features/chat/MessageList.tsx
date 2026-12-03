@@ -671,6 +671,7 @@ export function MessagePart({
       : undefined;
     return (
       <ToolCallCard
+        sessionID={sessionID}
         disclosureID={disclosureID}
         tool={part.tool}
         title={
@@ -793,6 +794,7 @@ export function ActivityList({
         const key = `activity:${toolActivityKey(part.tool)}`;
         return (
           <ToolCallCard
+            sessionID={sessionID}
             key={key}
             disclosureID={key}
             tool={part.tool}
@@ -936,7 +938,7 @@ export function MemberActivityPart({
       <ReasoningBlock content={part.content} disclosureID={disclosureID} />
     );
   if (part.type === "tool")
-    return <ToolCallCard tool={part.tool} disclosureID={disclosureID} />;
+    return <ToolCallCard sessionID={sessionID} tool={part.tool} disclosureID={disclosureID} />;
   if (part.type === "ask") {
     return (
       <AskTimelineItem

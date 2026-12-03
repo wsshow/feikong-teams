@@ -261,7 +261,7 @@ func summarizeToolResult(content string) string {
 	if len(runes) <= resultSummaryChars {
 		return content
 	}
-	return string(runes[:resultSummaryChars]) + "\n...(truncated)..."
+	return string(runes[:resultSummaryChars]) + "\n…（其余内容已归档）"
 }
 
 type toolResultPayload struct {
@@ -293,7 +293,7 @@ func (h *HistoryRecorder) toolResultPayload(toolName, content string) toolResult
 	if err != nil {
 		return payload
 	}
-	if err := atomicfile.WriteFile(filepath.Join(h.sessionDir, rel), data, 0644); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(h.sessionDir, rel), data, 0600); err != nil {
 		return payload
 	}
 	payload.Result = ""

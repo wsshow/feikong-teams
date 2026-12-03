@@ -244,15 +244,18 @@ func readWorkspaceFile(files *sftp.Client, root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, errors.New("remote file exceeds read limits")
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("remote file is not regular")
+	}
+	if info.Size() > limit {
+		return nil, port.ErrFileTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, errors.New("remote file exceeds read limits")
+		return nil, port.ErrFileTooLarge
 	}
 	return data, nil
 }

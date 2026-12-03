@@ -95,6 +95,8 @@ type Event struct {
 	ToolCallRefs     map[int]string       `json:"tool_call_refs,omitempty"`
 	ToolName         string               `json:"tool_name,omitempty"`
 	ToolArgs         string               `json:"tool_args,omitempty"`
+	ResultID         string               `json:"result_id,omitempty"`
+	OriginalChars    int                  `json:"original_chars,omitempty"`
 	ToolResult       string               `json:"tool_result,omitempty"`
 	ToolCallIndex    *int                 `json:"tool_call_index,omitempty"`
 	MemberCallID     string               `json:"member_call_id,omitempty"`

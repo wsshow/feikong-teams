@@ -79,6 +79,10 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 					_ = req.Reply(true, nil)
 					_, _ = channel.Write([]byte("fixture reload"))
 					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "exec" && sub.Name == "ps -e -o pid=,comm=":
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte(strings.Repeat("1 process-name\n", 600) + "2 last-process\n"))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "exec" && sub.Name == "date -u":
 					_ = req.Reply(true, nil)
 					_, _ = channel.Stderr().Write([]byte(strings.Repeat("x", 9000)))

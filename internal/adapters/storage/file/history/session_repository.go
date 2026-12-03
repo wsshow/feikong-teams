@@ -2,18 +2,19 @@ package eventlog
 
 import (
 	"context"
-	"fkteams/internal/runtime/log"
-	"fkteams/internal/runtime/pathguard"
-	"strings"
-
 	"errors"
-	storageport "fkteams/internal/ports/storage"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"fkteams/internal/domain/apperror"
+	domainhistory "fkteams/internal/domain/history"
 	domainsession "fkteams/internal/domain/session"
+	storageport "fkteams/internal/ports/storage"
+	"fkteams/internal/runtime/log"
+	"fkteams/internal/runtime/pathguard"
 )
 
 // SessionRepository 将文件会话目录适配为会话存储端口。
@@ -260,4 +261,51 @@ func (r *SessionRepository) listDatabaseSessions() ([]domainsession.Record, erro
 		records = append(records, domainsession.Record{Metadata: *meta, ModTime: modified})
 	}
 	return records, nil
+}
+
+// OpenToolResult 逐层打开会话的归档目录，只接受服务端生成的结果标识。
+func (r *SessionRepository) OpenToolResult(ctx context.Context, sessionID, id string) (io.ReadCloser, int64, error) {
+	if !domainsession.ValidID(sessionID) || !filepath.IsLocal(sessionID) || !domainhistory.ValidResultID(id) {
+		return nil, 0, apperror.New(apperror.CodeInvalidArgument, "invalid tool result reference")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	missing := apperror.New(apperror.CodeNotFound, "工具结果归档不存在或已清理")
+	root, err := os.OpenRoot(r.root)
+	if err != nil {
+		return nil, 0, missing
+	}
+	defer root.Close()
+	for _, part := range []string{sessionID, toolResultsDirName} {
+		info, err := root.Lstat(part)
+		if err != nil || !info.IsDir() {
+			return nil, 0, missing
+		}
+		child, err := root.OpenRoot(part)
+		if err != nil {
+			return nil, 0, missing
+		}
+		defer child.Close()
+		opened, err := child.Stat(".")
+		if err != nil || !os.SameFile(info, opened) {
+			return nil, 0, missing
+		}
+		root = child
+	}
+	name := id + ".json"
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, 0, missing
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, 0, missing
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		f.Close()
+		return nil, 0, missing
+	}
+	return f, opened.Size(), nil
 }

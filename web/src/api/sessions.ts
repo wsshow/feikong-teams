@@ -28,6 +28,10 @@ export async function getSession(sessionID: string, signal?: AbortSignal) {
   return { ...session, view: decodePresentationSnapshot(session.view), queue: decodeQueueItems(session.queue) };
 }
 
+export function getToolResult(sessionID: string, resultID: string, signal?: AbortSignal) {
+  return get<{ id: string; content: string }>(`/api/fkteams/sessions/${encodeURIComponent(sessionID)}/tool-results/${encodeURIComponent(resultID)}`, { signal });
+}
+
 export function deleteSession(sessionID: string) {
   return del<{ session_id: string }>(`/api/fkteams/sessions/${encodeURIComponent(sessionID)}`);
 }

@@ -47,6 +47,7 @@ func (e TranscriptEvent) RuntimeEvent() (event.Event, error) {
 		result.ToolName, result.ToolArgs = e.Name, e.Args
 		result.ToolCall = &message.ToolCall{ID: e.CallID, Extra: message.CloneMetadata(e.Extra), Function: message.FunctionCall{Name: e.Name, Arguments: e.Args}}
 	case TranscriptToolCallEnd:
+		result.ResultID, result.OriginalChars = e.ArchivedResultID(), e.OriginalChars
 		result.ToolResult = e.Result
 		if result.Message != nil {
 			result.ToolResult = result.Message.Content

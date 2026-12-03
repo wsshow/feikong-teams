@@ -15,6 +15,7 @@ var (
 	ErrRootMissing             = errors.New("workspace root does not exist")
 	ErrRootParentMissing       = errors.New("workspace parent directory does not exist")
 	ErrRootInvalid             = errors.New("workspace root must be a canonical directory without symlinks")
+	ErrFileTooLarge            = errors.New("remote file exceeds text read limit")
 	ErrDirectoryMissing        = errors.New("remote directory no longer exists")
 	ErrDirectoryPermission     = errors.New("remote directory permission denied")
 	ErrAtomicCreateUnavailable = errors.New("atomic remote file creation unavailable")
@@ -124,6 +125,7 @@ type TextWriter interface {
 
 // BrowserFiles 绑定已认证的临时 SFTP 连接，供当前浏览器操作工作空间文件。
 type BrowserFiles interface {
+	ReadOutput(remote.Workspace, remote.OutputCursor) (*remote.OutputPage, error)
 	RunCommand(context.Context, remote.ReadTarget, remote.ManagedCommand) (*remote.CommandResult, error)
 	ReadBlock(context.Context, remote.ReadTarget, string, int64, int) (*remote.FileBlock, error)
 	FileCapabilities() remote.FileCapabilities

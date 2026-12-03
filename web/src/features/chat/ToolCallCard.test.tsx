@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -27,8 +27,8 @@ afterEach(async () => {
   dom.window.close();
 });
 
-async function render(tool: Partial<ToolCallDTO>, children?: React.ReactNode) {
-  await act(async () => root.render(<ToolCallCard tool={{ name: "execute", ...tool }} disclosureID={`tool-test:${disclosureID}`}>{children}</ToolCallCard>));
+async function render(tool: Partial<ToolCallDTO>, children?: React.ReactNode, sessionID?: string) {
+  await act(async () => root.render(<ToolCallCard sessionID={sessionID} tool={{ name: "execute", ...tool }} disclosureID={`tool-test:${disclosureID}`}>{children}</ToolCallCard>));
 }
 
 function header() { return container.querySelector<HTMLButtonElement>("button")!; }
@@ -112,4 +112,53 @@ test("agent details keep nested content without duplicating the dispatch result"
   await act(async () => header().click());
   expect(container.textContent).toContain("成员执行详情");
   expect(container.textContent).not.toContain("duplicate result");
+});
+
+test("saved output loads on demand, supports retry and survives collapsing the card", async () => {
+  const id = "result_12345678-1234-4567-89ab-123456789abc";
+  const content = JSON.stringify({ processes: ["末尾的进程"], detail_truncated: true });
+  const fetch = spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response("", { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ code: 0, data: { id, content } }));
+  try {
+    await render({ name: "remote_info", result: "摘要", result_id: id, original_chars: 9429 }, undefined, "one");
+    await act(async () => header().click());
+    const action = () => container.querySelectorAll("button")[1];
+    expect(action().textContent).toContain("9429");
+    expect(fetch).toHaveBeenCalledTimes(0);
+    await act(async () => action().click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("可重试");
+    await act(async () => action().click());
+    expect(fetch.mock.calls[0][0]).toBe(`/api/fkteams/sessions/one/tool-results/${id}`);
+    expect(container.textContent).toContain("末尾的进程");
+    expect(container.textContent).toContain("超出部分未保存");
+    await act(async () => header().click());
+    await act(async () => header().click());
+    expect(container.textContent).toContain("末尾的进程");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test("a long live result expands locally and shows its source continuation", async () => {
+  const fetch = spyOn(globalThis, "fetch");
+  try {
+    await render({ name: "remote_exec", result: JSON.stringify({ results: [{ output: "文".repeat(5100) + "输出末尾", next_page: { offset: 8192 } }] }) });
+    await act(async () => header().click());
+    expect(container.textContent).toContain("可让助手继续读取");
+    expect(container.textContent).not.toContain("输出末尾");
+    await act(async () => container.querySelectorAll("button")[1].click());
+    expect(container.textContent).toContain("输出末尾");
+    expect(fetch).toHaveBeenCalledTimes(0);
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test("shared preview does not offer a session archive request", async () => {
+  await render({ name: "remote_info", result: "摘要", result_id: "result_12345678-1234-4567-89ab-123456789abc" });
+  await act(async () => header().click());
+  expect(container.textContent).toContain("在原会话查看归档");
+  expect(container.querySelectorAll("button")).toHaveLength(1);
 });

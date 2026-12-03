@@ -321,7 +321,7 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	}
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, browser)
-	if err == nil && (action == event.ActionRemoteExec || action == event.ActionRemoteServiceControl || action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
+	if err == nil && (action == event.ActionRemoteOutputRead || action == event.ActionRemoteExec || action == event.ActionRemoteServiceControl || action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
 		err = ErrConnectFirst
 	}
 	if err != nil {
@@ -385,4 +385,19 @@ func (c *Catalog) CanCheckInBackground(ctx context.Context, user domain.Principa
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// AgentOutputPage 在回合绑定的工作空间租约上读取原始快照的下一页。
+func (c *Catalog) AgentOutputPage(ctx context.Context, agent string, cursor domain.OutputCursor) (*domain.OutputPage, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c {
+		return nil, port.ErrDenied
+	}
+	return withWorkspaceAccess(c, ctx, chain, cursor.WorkspaceID, event.ActionRemoteOutputRead, true, true, nil, func(_ context.Context, t domain.ReadTarget, source port.FileReader) (*domain.OutputPage, error) {
+		files, ok := source.(port.BrowserFiles)
+		if !ok {
+			return nil, ErrConnectFirst
+		}
+		return files.ReadOutput(t.Workspace, cursor)
+	})
 }

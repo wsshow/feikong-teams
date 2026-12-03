@@ -215,6 +215,7 @@ func (p *Projector) Apply(e event.Event) Update {
 			if e.Type == event.TypeToolCallFailed {
 				tool.Status = "error"
 			}
+			tool.ResultID, tool.OriginalChars = e.ResultID, e.OriginalChars
 			tool.Result = e.ToolResult
 			if tool.Result == "" {
 				tool.Result = e.Content

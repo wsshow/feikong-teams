@@ -640,6 +640,8 @@
       "created_at": "2026-01-01T00:00:00Z",
       "event_id": "history-tool",
       "message_id": "history-tool",
+      "original_chars": 6400,
+      "result_id": "result_12345678-1234-4567-89ab-123456789abc",
       "session_id": "session",
       "tool_call": {
         "display_name": "read_file",

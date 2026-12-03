@@ -31,9 +31,9 @@ fkteams remote revoke-read docs user alice
 | 操作 | 对话工具及行为 |
 | --- | --- |
 | 发现与状态 | `remote_hosts` 按主机列出可见工作空间，`remote_workspaces` 列出工作空间。用 `remote_capabilities` 查看 SFTP 扩展及应用编辑权限。`remote_info` 查询单个目标，`remote_info_many` 一次接收 1–16 个工作空间、至多 4 个并发，各自报告结果或错误。可选操作系统、进程名与 PID、systemd 服务列表，具体字段取决于远端环境。 |
-| 远程命令 | `remote_exec` 接收工作空间 ID 列表和诊断命令列表，例如在 cc 和 staging 执行 `uptime`、`df -Pk`。可选命令见 `remote_capabilities`。每次至多 16 项，至多 4 个目标并发，按目标及命令分别返回退出码和最多 8 KiB 的合并输出。服务器须允许 SSH exec。 |
+| 远程命令 | `remote_exec` 接收工作空间 ID 列表和诊断命令列表，例如在 cc 和 staging 执行 `uptime`、`df -Pk`。可选命令见 `remote_capabilities`。每次至多 16 项，至多 4 个目标并发，按目标及命令分别返回退出码和合并输出，每页最多 8 KiB。服务器须允许 SSH exec。 |
 | 服务管理 | `remote_service_control` 由实例所有者确认一台服务器和一个 systemd 服务后执行 `reload` 或 `try-restart`。后者只重启正在运行的服务，远程账号须已有对应权限。断线后可查询服务状态。 |
-| 文件 | `remote_list_dir` 分页列目录，`remote_find` 搜索目录树、文件名通配符或 UTF-8 原文，返回属性与首次匹配行号，并标记截断或跳过的项目。`remote_read` 与 `remote_read_many`（1–8 个路径）读取文本，每个文件最多向模型返回 16 KiB。完整读取会返回可用于 `remote_edit` 的内容版本。新文本用 `remote_create_text` 创建。 |
+| 文件 | `remote_list_dir` 分页列目录，`remote_find` 搜索目录树、文件名通配符或 UTF-8 原文，返回属性与首次匹配行号，并标记截断或跳过的项目。`remote_read` 与 `remote_read_many`（1–8 个路径）读取文本，每个文件每页最多 16 KiB。超过 1 MiB、至多 256 MiB 的普通文件可用 remote_download_start 下载。把 next_page 原样传给 remote_read 可续读同一版本，文件变化时需从头读取。完整读取会返回可用于 `remote_edit` 的内容版本。新文本用 `remote_create_text` 创建。 |
 | 单文件传输和同步 | `remote_upload` 将本地工作空间的 UTF-8 文本上传至新路径，`remote_download` 将远程普通文件下载至新的本地路径。单文件上限 1 MiB，写入前确认。`remote_sync` 比较两个工作空间的单个文本，默认只返回差异类型、字节数和双方版本。提交时重新核验版本，确认后写入目标。 |
 | 可恢复下载 | `remote_download_start` 确认远程源文件和本地目标，返回传输标识。`remote_transfer_resume` 按 1 MiB 分块接收并核验，`remote_transfer_status` 分别报告已接收和已核验的字节数，`remote_transfer_pause` 与 `remote_transfer_cancel` 可暂停或取消。每个用户最多有 8 项未完成下载，单文件最多 256 MiB。服务重启后，重新连接同一账号和主机，可凭工作空间及传输标识继续。完成核验后才创建目标，同名文件会保留。 |
 | 作业 | `remote_task_submit` 按稳定请求键提交后台文件版本核验，`remote_task_list`、`remote_task_get`、`remote_task_output`、`remote_task_cancel` 查询状态、读取状态变化和取消。后台工作进程使用工作空间的独立读取身份。 |
@@ -86,7 +86,9 @@ SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中
 
 ## 在对话中读取文件
 
-在「远程」连接 SSH 并打开自己的工作空间后，可直接在同一浏览器问个人助手“这个工作空间有哪些文件？”。助手用 `remote_workspaces` 列出可见工作空间，`remote_list_dir` 分页列出目录，`remote_read` 读取相对路径下至多 16 KiB 的 UTF-8 文本。Web 对话会复用开始请求时已建立的直连，断开、退出登录或连接过期会收回该连接的读取能力。
+进程和服务列表、系统明细及远程命令输出较长时，首屏给出 next_tool 和 next_page。助手可用 remote_output_read 继续读取同一次采集。每次最多采集 1 MiB，达到上限且有丢弃内容时标记 capture_truncated。每条 SSH 连接保留最近 16 份分页快照，最长可续读 10 分钟，断开后失效。会话中已归档的工具结果可从工具卡片打开。
+
+在「远程」连接 SSH 并打开自己的工作空间后，可直接在同一浏览器问个人助手“这个工作空间有哪些文件？”。助手用 `remote_workspaces` 列出可见工作空间，`remote_list_dir` 分页列出目录，`remote_read` 按页读取相对路径下的 UTF-8 文本。Web 对话会复用开始请求时已建立的直连，断开、退出登录或连接过期会收回该连接的读取能力。
 
 通过独立 SSH 身份和保存的路线读取时，仍检查用户与直接选中的智能体各自的读取授权。
 

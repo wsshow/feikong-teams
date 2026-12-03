@@ -6,8 +6,10 @@ import (
 	appsession "fkteams/internal/app/session"
 	domainsession "fkteams/internal/domain/session"
 	"fkteams/internal/runtime/log"
+	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -376,5 +378,20 @@ func (rt *Runtime) UpdateSessionHandler() gin.HandlerFunc {
 			return
 		}
 		OK(c, metadata)
+	}
+}
+
+// GetToolResultHandler 按需流式返回当前会话已保存的工具原文。
+func (rt *Runtime) GetToolResultHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		f, size, err := rt.SessionService.OpenToolResult(c.Request.Context(), c.Param("sessionID"), c.Param("resultID"))
+		if err != nil {
+			FailError(c, err)
+			return
+		}
+		defer f.Close()
+		const prefix = `{"code":0,"data":`
+		c.Header("Cache-Control", "private, no-store")
+		c.DataFromReader(http.StatusOK, size+int64(len(prefix))+1, "application/json; charset=utf-8", io.MultiReader(strings.NewReader(prefix), f, strings.NewReader("}")), nil)
 	}
 }

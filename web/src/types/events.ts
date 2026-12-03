@@ -9,6 +9,8 @@ export interface ToolCallDTO {
   target?: string;
   arguments?: string;
   result?: string;
+  result_id?: string;
+  original_chars?: number;
   status?: string;
   agent_name?: string;
   member_name?: string;
@@ -126,7 +128,7 @@ const usage = { prompt_tokens: count, completion_tokens: count, total_tokens: co
 const toolMetadata = {
   tool_name: str, tool_call_ref: str, tool_display_name: str, tool_kind: str,
   tool_target: str, tool_args: str, tool_result: str, tool_call_id: str, tool_call_index: count,
-  result_ref: str, summary: str, truncated: flag, original_chars: count,
+  result_ref: str, result_id: str, summary: str, truncated: flag, original_chars: count,
 };
 const message = { ...content, ...usage, ...toolMetadata, role: str, delta_kind: str, content_parts: contentParts, reasoning_content: str, tool_calls: toolCalls, tool_call: toolCall };
 const assistant = { ...message, message_id: required(identity) };

@@ -36,6 +36,7 @@ func (c ManagedCommand) Line() string { return c.line }
 
 // CommandResult 保存远程进程的退出状态和有界合并输出。
 type CommandResult struct {
+	OutputContinuation
 	ExitCode  int    `json:"exit_code"`
 	Output    string `json:"output"`
 	Truncated bool   `json:"truncated"`

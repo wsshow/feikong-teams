@@ -130,6 +130,10 @@ func RuntimeEventPayload(event events.Event, resolver toolmeta.Resolver) map[str
 	if event.ToolArgs != "" {
 		result["tool_args"] = event.ToolArgs
 	}
+	if event.ResultID != "" {
+		result["result_id"] = event.ResultID
+		result["original_chars"] = event.OriginalChars
+	}
 	if event.ToolResult != "" {
 		result["tool_result"] = event.ToolResult
 	}

@@ -180,6 +180,7 @@ func registerAPIRoutesWithRuntime(r *gin.Engine, _ bool, state *appstate.State, 
 		{
 			sessions.GET("", runtime.ListSessionsHandler())
 			sessions.POST("", smallJSONBody, runtime.CreateSessionHandler())
+			sessions.GET("/:sessionID/tool-results/:resultID", runtime.GetToolResultHandler())
 			sessions.GET("/:sessionID", runtime.GetSessionHandler())
 			sessions.PATCH("/:sessionID", smallJSONBody, runtime.UpdateSessionHandler())
 			sessions.DELETE("/:sessionID", controlBody, runtime.DeleteSessionHandler())

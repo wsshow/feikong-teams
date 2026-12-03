@@ -266,3 +266,74 @@ func TestLongBusinessToolFailureKeepsStatusAfterReload(t *testing.T) {
 		t.Fatalf("summarized failure was reported as %s", tool.Status)
 	}
 }
+
+func TestGetSessionToolArchiveIsScopedToItsRealDirectory(t *testing.T) {
+	rt := newTestRuntime(t)
+	router := gin.New()
+	router.GET("/sessions/:sessionID/tool-results/:resultID", rt.GetToolResultHandler())
+	router.GET("/sessions/:sessionID", rt.GetSessionHandler())
+	sessionDir := rt.sessionDirPath("one")
+	dir := filepath.Join(sessionDir, "tool-results")
+	content := strings.Repeat("一", 8000) + "结尾"
+	recorder := eventlog.NewHistoryRecorder()
+	recorder.SetSessionDir(sessionDir)
+	call := message.ToolCall{ID: "call", Function: message.FunctionCall{Name: "remote_info"}}
+	for _, e := range []event.Event{
+		{Type: event.TypeUserMessage, MessageID: "user", Content: "进程"},
+		{Type: event.TypeAssistantStarted, MessageID: "assistant"},
+		{Type: event.TypeAssistantCompleted, MessageID: "assistant", Message: &message.Message{Role: message.RoleAssistant, ToolCalls: []message.ToolCall{call}}},
+		{Type: event.TypeToolCallStarted, MessageID: "assistant", ToolName: "remote_info", ToolCall: &call, ToolCallID: "call", ToolCallRef: "tool_call:call"},
+		{Type: event.TypeToolCallCompleted, MessageID: "assistant", ToolName: "remote_info", ToolResult: content, ToolCallID: "call", ToolCallRef: "tool_call:call"},
+	} {
+		e.RunID = "run"
+		recorder.RecordEvent(recorder.SequenceEvent(e))
+	}
+	recorder.FinalizeCurrent()
+	if err := recorder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	resp := performRequest(router, http.MethodGet, "/sessions/one", nil)
+	var dto struct{ View presentation.Snapshot }
+	decodeRawData(t, resp, &dto)
+	var id string
+	for _, item := range dto.View.Items {
+		if item.Node == nil {
+			continue
+		}
+		for _, part := range item.Node.Parts {
+			if part.Tool != nil && part.Tool.OriginalChars == 8002 && !strings.Contains(part.Tool.Result, "结尾") {
+				id = part.Tool.ResultID
+			}
+		}
+	}
+	if id == "" {
+		t.Fatal("replayed card lacks usable archive metadata", resp.Code)
+	}
+	get := func(sid, result string) int {
+		resp := performRequest(router, http.MethodGet, "/sessions/"+sid+"/tool-results/"+result, nil)
+		if resp.Code == http.StatusOK {
+			var got eventlog.ToolResultArtifact
+			decodeRawData(t, resp, &got)
+			if got.Content != content || got.ID != id || resp.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatal("incorrect archived content")
+			}
+		}
+		return resp.Code
+	}
+	if get("one", id) != 200 || get("two", id) != 404 || get("one", "metadata.json") != 400 {
+		t.Fatal("archive lookup scope")
+	}
+	if err := os.MkdirAll(rt.sessionDirPath("two"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, filepath.Join(rt.sessionDirPath("two"), "tool-results")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	const alias = "result_12345678-1234-4567-89ab-123456789abd"
+	if err := os.Symlink(id+".json", filepath.Join(dir, alias+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if get("two", id) != 404 || get("one", alias) != 404 {
+		t.Fatal("followed an archive symlink")
+	}
+}

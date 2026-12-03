@@ -22,6 +22,7 @@ const (
 	ActionRemoteDownloadBlock    = "remote_download_block"
 	ActionRemoteCapabilities     = "remote_capabilities"
 	ActionRemoteFind             = "remote_find"
+	ActionRemoteOutputRead       = "remote_output_read"
 	ActionRemoteExec             = "remote_exec"
 	ActionRemoteServiceControl   = "remote_service_control"
 	ActionRemoteServiceDispatch  = "remote_service_dispatch"

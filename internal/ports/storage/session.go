@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"io"
 
 	domainsession "fkteams/internal/domain/session"
 )
@@ -15,4 +16,9 @@ type SessionRepository interface {
 	DeleteSession(ctx context.Context, sessionID string) error
 	// ClearSessionHistory 清除会话历史及队列，保留元数据；活跃会话返回冲突。
 	ClearSessionHistory(ctx context.Context, sessionID string) error
+}
+
+// ToolResultArchive 打开会话持有的只读工具结果归档。
+type ToolResultArchive interface {
+	OpenToolResult(context.Context, string, string) (io.ReadCloser, int64, error)
 }

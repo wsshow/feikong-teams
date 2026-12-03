@@ -25,6 +25,11 @@ type commandEntry struct {
 	*domain.CommandResult
 	ErrorMessage string `json:"error_message,omitempty"`
 }
+type outputResult struct {
+	*domain.OutputPage
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+
 type execResult struct {
 	Results      []commandEntry `json:"results,omitempty"`
 	ErrorMessage string         `json:"error_message,omitempty"`
@@ -99,6 +104,17 @@ func commandTools(agent string) []rt.ToolDefinition {
 		return result, nil
 	}
 	return []rt.ToolDefinition{
+		{Name: event.ActionRemoteOutputRead, Description: "把上一页返回的 next_page 原样传入，续读同一次采集。使用相同的工作空间连接；快照过期或断开后需重新查询。", Handler: func(ctx context.Context, req *domain.OutputCursor) (*outputResult, error) {
+			c, _, err := appremote.DirectAccess(ctx, agent)
+			if err != nil || req == nil {
+				return &outputResult{ErrorMessage: "需要当前回合的连接及上一页的 next_page"}, nil
+			}
+			page, err := c.AgentOutputPage(ctx, agent, *req)
+			if err != nil {
+				return &outputResult{ErrorMessage: "无法续读这份快照，请核对工作空间和连接。快照过期或被清理后，重新查询会得到新的结果。"}, nil
+			}
+			return &outputResult{OutputPage: page}, nil
+		}},
 		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。可指定多台主机，每台按顺序执行。", Handler: run},
 		{Name: event.ActionRemoteServiceControl, Description: "经当前用户确认，在一台已连接服务器上重载或条件重启一个 systemd 服务。try-restart 只重启已运行的服务。", Handler: control},
 	}

@@ -3,6 +3,8 @@ package session
 
 import (
 	"context"
+	domainhistory "fkteams/internal/domain/history"
+	"io"
 	"strings"
 	"time"
 
@@ -139,4 +141,20 @@ func NormalizeTitle(title string) string {
 		return string(runes[:maxTitleRunes]) + "..."
 	}
 	return title
+}
+
+// OpenToolResult 打开指定会话内的工具原文，交由调用方流式读取并关闭。
+func (s *Service) OpenToolResult(ctx context.Context, sessionID, id string) (io.ReadCloser, int64, error) {
+	if !domainsession.ValidID(sessionID) || !domainhistory.ValidResultID(id) {
+		return nil, 0, apperror.New(apperror.CodeInvalidArgument, "invalid session or tool result ID")
+	}
+	repo, err := s.requireRepository()
+	if err != nil {
+		return nil, 0, err
+	}
+	archive, ok := repo.(storageport.ToolResultArchive)
+	if !ok {
+		return nil, 0, apperror.New(apperror.CodeUnavailable, "tool result storage unavailable")
+	}
+	return archive.OpenToolResult(ctx, sessionID, id)
 }

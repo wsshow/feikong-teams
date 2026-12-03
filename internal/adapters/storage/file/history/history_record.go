@@ -30,7 +30,7 @@ func truncateErrorContent(s string) string {
 	}
 	head := maxErrorContentLen * 2 / 3
 	tail := maxErrorContentLen - head
-	return string(runes[:head]) + "\n...(truncated)...\n" + string(runes[len(runes)-tail:])
+	return string(runes[:head]) + "\n…（中间的错误详情未保存）…\n" + string(runes[len(runes)-tail:])
 }
 
 func toolResultKey(event Event) string {

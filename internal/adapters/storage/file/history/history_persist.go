@@ -364,6 +364,9 @@ func transcriptToolResult(event TranscriptEvent) string {
 		return event.Result
 	}
 	if event.Summary != "" {
+		if event.ArchivedResultID() != "" {
+			return event.Summary + "\n已保存本次工具输出，可在原会话的工具卡片查看原文。"
+		}
 		return event.Summary
 	}
 	if event.ResultRef != "" {

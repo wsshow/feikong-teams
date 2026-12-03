@@ -74,17 +74,19 @@ type Part struct {
 
 // Tool 保存后端确认的工具归属与执行状态。
 type Tool struct {
-	ID          string `json:"id"`
-	Ref         string `json:"ref"`
-	Name        string `json:"name"`
-	DisplayName string `json:"display_name,omitempty"`
-	Kind        string `json:"kind,omitempty"`
-	Target      string `json:"target,omitempty"`
-	Arguments   string `json:"arguments,omitempty"`
-	Result      string `json:"result,omitempty"`
-	Status      string `json:"status"`
-	MessageID   string `json:"message_id"`
-	MemberName  string `json:"member_name,omitempty"`
+	ID            string `json:"id"`
+	Ref           string `json:"ref"`
+	Name          string `json:"name"`
+	DisplayName   string `json:"display_name,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Target        string `json:"target,omitempty"`
+	Arguments     string `json:"arguments,omitempty"`
+	ResultID      string `json:"result_id,omitempty"`
+	OriginalChars int    `json:"original_chars,omitempty"`
+	Result        string `json:"result,omitempty"`
+	Status        string `json:"status"`
+	MessageID     string `json:"message_id"`
+	MemberName    string `json:"member_name,omitempty"`
 }
 
 // Member 保存一次成员委派的有序内容。

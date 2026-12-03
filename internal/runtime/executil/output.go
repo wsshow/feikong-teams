@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-const truncatedMarker = "\n[output truncated]"
+const truncatedMarker = "\n[输出已达采集上限，超出部分未保存]"
 
 // CombinedOutput 执行命令并限制 stdout 与 stderr 的合计内存占用。
 func CombinedOutput(command *exec.Cmd, limit int64) ([]byte, bool, error) {

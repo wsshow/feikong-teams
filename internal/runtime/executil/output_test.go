@@ -15,7 +15,7 @@ func TestCombinedOutputLimitsAndMarksOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !truncated || String(output, truncated) != "1234\n[output truncated]" {
+	if !truncated || String(output, truncated) != "1234\n[输出已达采集上限，超出部分未保存]" {
 		t.Fatalf("output = %q, truncated = %v", String(output, truncated), truncated)
 	}
 }
@@ -41,7 +41,7 @@ func TestCombinedOutputHelper(t *testing.T) {
 }
 
 func TestStringDoesNotSplitUTF8(t *testing.T) {
-	if got := String([]byte("123\xe4"), true); got != "123\n[output truncated]" {
+	if got := String([]byte("123\xe4"), true); got != "123\n[输出已达采集上限，超出部分未保存]" {
 		t.Fatalf("String() = %q", got)
 	}
 }

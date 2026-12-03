@@ -726,8 +726,43 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if got := chatTool(w, "remote_exec", execArgs); strings.Count(got, "fixture system") != 2 || strings.Count(got, `"exit_code":0`) != 4 {
 			t.Fatal(got)
 		}
-		if got := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["date -u"]}`); !strings.Contains(got, `"exit_code":7`) || !strings.Contains(got, `"truncated":true`) || strings.Contains(got, strings.Repeat("x", 8193)) {
-			t.Fatal("exit status or output limit lost")
+		var batchOutput struct{ Results []domain.CommandResult }
+		got := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["date -u"]}`)
+		if err := json.Unmarshal([]byte(got), &batchOutput); err != nil || len(batchOutput.Results) != 1 {
+			t.Fatal("missing diagnostic result", err)
+		}
+		first := batchOutput.Results[0]
+		if first.ExitCode != 7 || !first.Truncated || first.NextPage == nil || first.NextTool != event.ActionRemoteOutputRead || first.Output != strings.Repeat("x", outputPageBytes) {
+			t.Fatal("missing exit status, preview or continuation")
+		}
+		readPage := func(w *probeWeb, cursor domain.OutputCursor) string {
+			t.Helper()
+			args, err := json.Marshal(cursor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return chatTool(w, event.ActionRemoteOutputRead, string(args))
+		}
+		cursor := *first.NextPage
+		var last domain.OutputPage
+		rawPage := readPage(w, cursor)
+		if err := json.Unmarshal([]byte(rawPage), &last); err != nil || last.NextPage != nil || last.Output != strings.Repeat("x", 9000-outputPageBytes) || rawPage != readPage(w, cursor) {
+			t.Fatal("snapshot continuation lost data or was not repeatable", err)
+		}
+		if !strings.Contains(readPage(&other, cursor), "error_message") {
+			t.Fatal("snapshot available to another login")
+		}
+		cursor.WorkspaceID = "second-docs"
+		if !strings.Contains(readPage(w, cursor), "error_message") {
+			t.Fatal("snapshot available from another workspace")
+		}
+		var processes domain.HostInfo
+		got = chatTool(w, "remote_info", `{"workspace_id":"docs","detail":"processes"}`)
+		if err := json.Unmarshal([]byte(got), &processes); err != nil || processes.NextPage == nil || !processes.DetailTruncated || len(processes.Processes) == 0 {
+			t.Fatal("missing process continuation", err)
+		}
+		if !strings.Contains(readPage(w, *processes.NextPage), "last-process") {
+			t.Fatal("missing process list tail")
 		}
 		if got := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["uptime","uptime; whoami"]}`); !strings.Contains(got, "error_message") || strings.Contains(got, "up 2 days") {
 			t.Fatal("invalid batch partially executed")
