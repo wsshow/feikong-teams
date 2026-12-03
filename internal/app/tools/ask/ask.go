@@ -151,3 +151,19 @@ func GetTools() ([]runtimeport.Tool, error) {
 	}
 	return []runtimeport.Tool{askTool}, nil
 }
+
+// ConfirmOnce 通过当前交互页面确认一次固定操作，仅接受匹配本次请求的明确选择。
+func ConfirmOnce(ctx context.Context, question, allow string) bool {
+	handler, ok := runtimeHandlerFromContext(ctx)
+	if !ok {
+		return false
+	}
+	metadata, _ := runtimeport.InterruptMetadataFromContext(ctx)
+	if metadata.MemberCallID != "" {
+		return false
+	}
+	tool, _ := runtimeport.ToolRuntimeMetadataFromContext(ctx)
+	id := uuid.NewString()
+	response, err := handler(ctx, RuntimeRequest{ID: id, Info: &AskInfo{Question: question, Options: []string{"拒绝", allow}}, ToolCallID: tool.CallID, ToolName: tool.Name})
+	return ctx.Err() == nil && err == nil && response != nil && response.AskID == id && len(response.Selected) == 1 && response.Selected[0] == allow && response.FreeText == ""
+}

@@ -66,7 +66,7 @@ func (c *Catalog) SetReadProfile(ctx context.Context, host string, p domain.Read
 
 // ReadFile 在固定工作空间和已验证的主体链下读取有限大小的普通文件。
 func (c *Catalog) ReadFile(ctx context.Context, chain []domain.Principal, id, name string) (data []byte, err error) {
-	return c.readFile(ctx, chain, id, name, false)
+	return c.readFile(ctx, chain, id, name, nil)
 }
 
 // ReadBrowserFile 从交互登录用户已获授权的工作空间读取文件，允许使用目录固定的读取路线。
@@ -74,10 +74,25 @@ func (c *Catalog) ReadBrowserFile(ctx context.Context, user domain.Principal, id
 	if user.Kind != "user" {
 		return nil, port.ErrDenied
 	}
-	return c.readFile(ctx, []domain.Principal{user}, id, name, true)
+	return c.readFile(ctx, []domain.Principal{user}, id, name, func(context.Context, string) bool { return true })
 }
 
-func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, name string, browser bool) (data []byte, err error) {
+// ReadAgentFile 在已登录用户直接选中的智能体回合内读取，使用跳板前向发起者确认当前文件。
+func (c *Catalog) ReadAgentFile(ctx context.Context, agent, id, name string, confirm func(context.Context, string) bool) ([]byte, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || catalog != c {
+		return nil, port.ErrDenied
+	}
+	return c.readFile(ctx, chain, id, name, func(ctx context.Context, route string) bool {
+		if confirm == nil || !confirm(ctx, route) {
+			return false
+		}
+		current, _, err := DirectAccess(ctx, agent)
+		return err == nil && current == c
+	})
+}
+
+func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, name string, confirm func(context.Context, string) bool) (data []byte, err error) {
 	if !validChain(chain) || !resourceID.MatchString(id) {
 		return nil, port.ErrDenied
 	}
@@ -113,7 +128,7 @@ func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, na
 		c.mu.Unlock()
 		return nil, err
 	}
-	if len(target.Prefix) > 0 && !browser {
+	if len(target.Prefix) > 0 && confirm == nil {
 		c.mu.Unlock()
 		return nil, port.ErrDenied
 	}
@@ -124,6 +139,12 @@ func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, na
 	active = &fileRead{route: target.RouteID, prefix: target.Prefix, credential: target.Profile.CredentialID, workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
 	c.active[active] = struct{}{}
 	c.mu.Unlock()
+	if len(target.Prefix) > 0 && !confirm(ctx, target.RouteID) {
+		return nil, port.ErrDenied
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, cause
+	}
 	data, err = c.reader.ReadFile(ctx, target, name)
 	if err != nil {
 		return nil, err

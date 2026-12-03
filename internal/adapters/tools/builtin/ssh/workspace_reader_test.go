@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fkteams/internal/adapters/storage/sqlite"
 	appremote "fkteams/internal/app/remote"
+	"fkteams/internal/app/tools/ask"
 	"fkteams/internal/app/tools/remotefiles"
 	rt "fkteams/internal/ports/runtime"
 	"io"
@@ -239,6 +240,40 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		invoke(runCtx, true)
+		middle := startProbeHost(t, "middle", identity, []string{target.Address}, nil)
+		entry := startProbeHost(t, "entry", identity, []string{middle.node.Address}, nil)
+		for _, n := range []domain.RouteNodeFacts{entry.node, middle.node} {
+			if err := catalog.CreateHost(ctx, domain.Host{ID: n.ID, Address: n.Address}); err != nil {
+				t.Fatal(err)
+			}
+			if err := catalog.SetReadProfile(ctx, n.ID, domain.ReadProfile{Username: n.Username, HostKey: n.HostKey, Identity: n.Identity}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := catalog.SaveRoute(ctx, domain.Route{ID: "bound", Prefix: []string{"entry", "middle"}, Targets: []string{"target"}, MaxJumps: 2}); err != nil {
+			t.Fatal(err)
+		}
+		invoke(runCtx, false)
+		if entry.accepts.Load() != 0 {
+			t.Fatal("dialed before consent")
+		}
+		invoke(ask.WithRuntimeHandler(runCtx, func(_ context.Context, r ask.RuntimeRequest) (*ask.AskResponse, error) {
+			return &ask.AskResponse{AskID: "obsolete", Selected: []string{r.Info.Options[1]}}, nil
+		}), false)
+		invoke(ask.WithRuntimeHandler(runCtx, func(_ context.Context, r ask.RuntimeRequest) (*ask.AskResponse, error) {
+			return &ask.AskResponse{AskID: r.ID, Selected: []string{r.Info.Options[1]}}, nil
+		}), true)
+		if entry.accepts.Load() != 1 || middle.accepts.Load() != 1 {
+			t.Fatal("approved read failed to follow bound route")
+		}
+		invoke(runCtx, false)
+		r, err := db.Route(ctx, "bound")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := catalog.DeleteRoute(ctx, r.ID, r.Revision); err != nil {
+			t.Fatal(err)
+		}
 		invoke(ctx, false)
 		invoke(appremote.WithDirectAccess(ctx, catalog, user.ID, "coder", func() bool { return true }), false)
 		enabled = false

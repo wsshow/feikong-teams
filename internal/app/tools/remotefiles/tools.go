@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	appremote "fkteams/internal/app/remote"
+	"fkteams/internal/app/tools/ask"
 	domain "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
 	rt "fkteams/internal/ports/runtime"
+	"fmt"
 	"unicode/utf8"
 )
 
@@ -41,14 +43,17 @@ func GetTools(agent string) ([]rt.Tool, error) {
 		return &listResult{Workspaces: items}, nil
 	}
 	read := func(ctx context.Context, req *fileInput) (*fileResult, error) {
-		catalog, chain, err := appremote.DirectAccess(ctx, agent)
+		catalog, _, err := appremote.DirectAccess(ctx, agent)
 		if err != nil {
 			return &fileResult{ErrorMessage: "工作空间访问未授权"}, nil
 		}
 		if req == nil {
 			return &fileResult{ErrorMessage: "需要工作空间和相对路径"}, nil
 		}
-		data, err := catalog.ReadFile(ctx, chain, req.WorkspaceID, req.Path)
+		data, err := catalog.ReadAgentFile(ctx, agent, req.WorkspaceID, req.Path, func(ctx context.Context, route string) bool {
+			question := fmt.Sprintf("允许智能体 %q 本次通过路线 %q 读取工作空间 %q 中的文件 %q 吗？", agent, route, req.WorkspaceID, req.Path)
+			return ask.ConfirmOnce(ctx, question, "允许读取此文件")
+		})
 		if err != nil {
 			msg := "读取远程文件失败"
 			if errors.Is(err, port.ErrDenied) {
