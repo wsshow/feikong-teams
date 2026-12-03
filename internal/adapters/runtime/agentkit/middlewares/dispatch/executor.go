@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fkteams/internal/adapters/model/providers/copilot"
 	kitruntime "fkteams/internal/adapters/runtime/agentkit"
+	"fkteams/internal/app/config"
 	"fkteams/internal/runtime/approval"
 	"fkteams/internal/runtime/events"
 	retry "fkteams/internal/runtime/retry"
@@ -165,7 +166,7 @@ func (m *middleware) createSubAgent(ctx context.Context, name, desc string) (*ki
 		Name: name, Description: fmt.Sprintf("执行子任务: %s", desc), SystemPrompt: subAgentInstruction,
 		Model: m.chatModel, Tools: m.tools, Handlers: m.handlers,
 		ModelRetryConfig: kitruntime.AdaptModelRetryConfigForRunner(retry.NewModelRetryConfig()),
-		MaxIterations:    retry.MaxIterations(),
+		MaxIterations:    config.AgentIterations(),
 	})
 }
 

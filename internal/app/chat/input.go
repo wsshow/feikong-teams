@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	"fkteams/internal/app/config"
 	appmemory "fkteams/internal/app/memory"
 	domainhistory "fkteams/internal/domain/history"
 	domainmemory "fkteams/internal/domain/memory"
 	domainmessage "fkteams/internal/domain/message"
-	"fkteams/internal/runtime/env"
 	"fkteams/internal/runtime/log"
 )
 
@@ -162,7 +162,7 @@ func buildHistoryMessages(recorder HistoryProjector) []domainmessage.Message {
 
 // debugContextEnabled 检查是否启用上下文调试日志
 func debugContextEnabled() bool {
-	return env.Get(env.DebugContext) == "1"
+	return config.ContextDebugEnabled()
 }
 
 // logMessages 打印消息列表摘要
@@ -176,47 +176,9 @@ func logMessages(tag string, msgs []domainmessage.Message) {
 	}
 	log.Debugf("[%s] 共 %d 条消息, 约 %d 字符", tag, len(msgs), totalChars)
 	for i, m := range msgs {
-		role := string(m.Role)
-		preview := truncatePreview(m.Content, 120)
-		extra := ""
-
-		// 工具调用：拆分为独立的 tool_call / tool_result 展示
-		if len(m.ToolCalls) > 0 {
-			for _, tc := range m.ToolCalls {
-				name := tc.Function.Name
-				if tc.Function.Arguments != "" {
-					name += "(" + tc.Function.Arguments + ")"
-				}
-				log.Debugf("  [%d] %-10s | %s", i+1, "tool_call", truncatePreview(name, 160))
-			}
-			continue
-		}
-		if m.Role == domainmessage.RoleTool {
-			log.Debugf("  [%d] %-10s | %s%s", i+1, "tool_result", preview, extra)
-			continue
-		}
-
-		if m.ReasoningContent != "" {
-			extra += fmt.Sprintf(" reasoning=%dchars", len([]rune(m.ReasoningContent)))
-		}
-		if len(m.ContentParts) > 0 {
-			extra += fmt.Sprintf(" multimodal_parts=%d", len(m.ContentParts))
-		}
-		if m.Name != "" {
-			extra += fmt.Sprintf(" name=%s", m.Name)
-		}
-		log.Debugf("  [%d] %-10s | %s%s", i+1, role, preview, extra)
+		log.Debugf("[%s] message=%d role=%s content_bytes=%d reasoning_bytes=%d parts=%d tool_calls=%d",
+			tag, i+1, m.Role, len(m.Content), len(m.ReasoningContent), len(m.ContentParts), len(m.ToolCalls))
 	}
-}
-
-func truncatePreview(s string, n int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "..."
 }
 
 func ProjectAgentMessages(agentMessages []domainhistory.AgentMessage) []domainmessage.Message {

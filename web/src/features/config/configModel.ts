@@ -3,6 +3,7 @@ import type { AppConfig, AgentConfig, ChannelDiscordConfig, ChannelQQConfig, Cha
 
 export const knownTopLevelConfigKeys = new Set([
   "models",
+  "runtime",
   "server",
   "agents",
   "tools",

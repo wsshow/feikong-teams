@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"context"
+	"fkteams/internal/app/config"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,8 +10,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"fkteams/internal/runtime/env"
 
 	md "github.com/JohannesKaufmann/html-to-markdown/v2"
 	"github.com/PuerkitoBio/goquery"
@@ -261,7 +260,7 @@ func extractHTMLBody(html string) (string, error) {
 
 // createHTTPClient 创建HTTP客户端
 func createHTTPClient(timeoutSec int) *http.Client {
-	proxyStr := env.Get(env.ProxyURL)
+	proxyStr := config.ProxyAddress()
 	var proxyFunc func(*http.Request) (*url.URL, error)
 
 	if proxyStr != "" {

@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
+
 	"strings"
 
 	"fkteams/internal/app/appstate"
+	"fkteams/internal/app/config"
 	"fkteams/internal/app/tools"
 	runtimeport "fkteams/internal/ports/runtime"
-	"fkteams/internal/runtime/env"
 	"fkteams/internal/runtime/resources"
 	"fkteams/internal/runtime/retry"
 	"fkteams/internal/runtime/toolpolicy"
@@ -143,7 +143,7 @@ func resolveMiddlewares(ctx context.Context, def Definition, model runtimeport.C
 	if enableSummary {
 		summaryMiddleware, err := pipelineRuntime.NewSummaryMiddleware(ctx, &runtimeport.SummaryConfig{
 			Model:                  model,
-			MaxTokensBeforeSummary: maxTokensBeforeSummary(),
+			MaxTokensBeforeSummary: config.SummaryTokenLimit(),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("init summary middleware: %w", err)
@@ -217,16 +217,6 @@ func cleanerFromContext(ctx context.Context) *resources.Cleaner {
 		return state.Cleaner()
 	}
 	return nil
-}
-
-func maxTokensBeforeSummary() int {
-	maxTokens := runtimeport.DefaultMaxTokensBeforeSummary
-	if v := env.Get(env.MaxTokensBeforeSummary); v != "" {
-		if n, _ := strconv.Atoi(v); n > 0 {
-			maxTokens = n
-		}
-	}
-	return maxTokens
 }
 
 func resolveNamedToolGroups(ctx context.Context, names []string, cleaner *resources.Cleaner) ([]runtimeport.Tool, error) {

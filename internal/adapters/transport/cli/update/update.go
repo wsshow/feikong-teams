@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"encoding/json"
+	"fkteams/internal/app/config"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"fkteams/internal/runtime/env"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/wsshow/selfupdate"
@@ -131,7 +130,7 @@ func (up Updater) Apply(rel *Release,
 	dstFilename := srcFilename
 
 	// 配置HTTP客户端
-	proxyStr := env.Get(env.ProxyURL)
+	proxyStr := config.ProxyAddress()
 	var proxyFunc func(*http.Request) (*url.URL, error)
 	if proxyStr != "" {
 		proxyURL, err := url.Parse(proxyStr)

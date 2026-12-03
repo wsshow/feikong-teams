@@ -206,7 +206,15 @@ export interface ToolInfo {
   included_tools?: string[];
 }
 
+export interface RuntimeSettings {
+  proxy_url?: string;
+  max_iterations?: number;
+  summary_tokens?: number;
+  debug_context?: boolean;
+}
+
 export interface AppConfig {
+  runtime?: RuntimeSettings;
   models?: ModelConfig[];
   server?: ServerConfig;
   agents?: AgentsConfig;

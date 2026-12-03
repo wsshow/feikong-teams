@@ -2,13 +2,12 @@ package providerkit
 
 import (
 	"context"
+	"fkteams/internal/app/config"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
-
-	"fkteams/internal/runtime/env"
 )
 
 // Config 统一模型配置（供各 provider 子包使用）
@@ -81,7 +80,7 @@ func ListOpenAIModels(ctx context.Context, cfg *Config) ([]ModelInfo, error) {
 // NewHTTPClient 创建支持代理的 HTTP 客户端
 func NewHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if proxyURL := env.Get(env.ProxyURL); proxyURL != "" {
+	if proxyURL := config.ProxyAddress(); proxyURL != "" {
 		if u, err := url.Parse(proxyURL); err == nil {
 			transport.Proxy = http.ProxyURL(u)
 		}

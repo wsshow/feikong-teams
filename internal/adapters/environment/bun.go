@@ -1,7 +1,8 @@
 package environment
 
 import (
-	"fkteams/internal/runtime/env"
+	"fkteams/internal/app/config"
+
 	"fmt"
 	"os"
 	"path/filepath"
@@ -80,7 +81,7 @@ func (b *bunInitializer) upgrade() error {
 
 // ConfigureMirror 当 FEIKONG_PROXY_URL 不为空或 mirror 为 true 时，配置 bun 国内镜像源
 func (b *bunInitializer) ConfigureMirror(mirror bool) {
-	proxyURL := env.Get(env.ProxyURL)
+	proxyURL := config.ProxyAddress()
 	if proxyURL == "" && !mirror {
 		return
 	}

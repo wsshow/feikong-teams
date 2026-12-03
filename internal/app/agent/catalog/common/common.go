@@ -6,13 +6,13 @@ import (
 	"fkteams/internal/app/config"
 	runtimeport "fkteams/internal/ports/runtime"
 	modelregistry "fkteams/internal/runtime/model"
-	retry "fkteams/internal/runtime/retry"
+
 	"fmt"
 )
 
 // MaxIterations 返回智能体最大迭代次数
 func MaxIterations() int {
-	return retry.MaxIterations()
+	return config.AgentIterations()
 }
 
 // WorkspaceDir 返回工作目录

@@ -280,3 +280,18 @@ test("service restart asks for confirmation and sends a single action", async ()
   expect(calls).toEqual(["/api/fkteams/restart"]);
   expect(container.textContent).toContain("已请求重启");
 });
+
+test("runtime editor saves an explicit unlimited iteration cap and restores inheritance", async () => {
+  await click("服务");
+  await click("编辑运行参数");
+  await change("普通智能体最大迭代次数","0");
+  await change("触发摘要的 token 数","70000");
+  await change("代理地址","http://localhost:7890");
+  await click("确认并保存",dialog());
+  expect(writes[0].runtime).toMatchObject({max_iterations:0,summary_tokens:70000,proxy_url:"http://localhost:7890"});
+  await click("编辑运行参数");
+  await change("普通智能体最大迭代次数","");
+  await click("确认并保存",dialog());
+  expect(writes[1].runtime?.max_iterations).toBeUndefined();
+  expect(writes[1].runtime?.summary_tokens).toBe(70000);
+});

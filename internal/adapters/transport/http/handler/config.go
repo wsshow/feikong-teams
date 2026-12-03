@@ -35,6 +35,9 @@ func GetConfigHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		resp := config.Snapshot()
 		cfg := resp
+		if resp.Runtime.ProxyURL != "" {
+			resp.Runtime.ProxyURL = sensitivePassword
+		}
 
 		// 处理模型 APIKey：不返回真实密钥，仅标记是否已配置
 		models := make([]config.ModelConfig, len(cfg.Models))
@@ -115,6 +118,14 @@ func (rt *Runtime) UpdateConfigHandlerWithState(state *appstate.State) gin.Handl
 		}
 		if err := javascripthooks.ValidateDefinitions(newCfg.JavaScript.Hooks); err != nil {
 			Fail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+
+		if newCfg.Runtime.ProxyURL == sensitivePassword {
+			newCfg.Runtime.ProxyURL = oldCfg.Runtime.ProxyURL
+		}
+		if err := newCfg.ValidateRuntime(); err != nil {
+			Fail(c, 400, err.Error())
 			return
 		}
 

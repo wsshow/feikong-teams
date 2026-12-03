@@ -142,8 +142,15 @@ enabled = true
 
 默认应用目录为 `~/.fkteams`，可通过 `FEIKONG_APP_DIR` 覆盖。配置保存在 `config/config.toml`，业务数据主要保存在 `data/fkteams.db`，文件工作区为 `workspace/`。附件、报告和缓存仍使用文件目录；备份与升级见[存储说明](storage.md)。
 
+在 **配置 → 服务 → 运行参数** 可以设置代理地址、普通智能体最大迭代次数、摘要触发阈值和上下文诊断日志。填写的值保存到 `[runtime]` 并优先于环境变量，清空对应项或选择“沿用部署设置”可恢复环境值。诊断日志记录角色、消息大小及工具调用数。代理凭据保存后以掩码回显。已有通道连接需重启后采用新的代理。
+
+Deep 专属的迭代次数、Shell 输出与超时、委派、摘要、项目规则和结果存储键在 **配置 → 深度**。自定义智能体的 SSH 主机密钥文件在 **配置 → 智能体**，选择 SSH 工具组后可填写服务端路径。
+
 | 变量名 | 说明 | 默认值 |
 | ------ | ---- | ------ |
 | `FEIKONG_APP_DIR` | 应用数据目录 | `~/.fkteams` |
 | `FEIKONG_PROXY_URL` | 代理地址 | - |
 | `FEIKONG_MAX_ITERATIONS` | 智能体最大迭代次数，`0` 或 `-1` 表示不限制 | `60` |
+| `FEIKONG_MAX_TOKENS_BEFORE_SUMMARY` | 触发上下文压缩的 token 阈值 | `819200` |
+| `FEIKONG_DEBUG_CONTEXT` | 设为 `1` 启用上下文诊断 | 关闭 |
+| `FEIKONG_NO_SELF_RESTART` | 由外部进程管理器接管服务重启 | 未设置 |

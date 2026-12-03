@@ -5,11 +5,12 @@ import { configActions, appActions } from "@/app/store";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import { authRestoredEvent, clearServerAuthentication, expireAuthentication } from "@/lib/auth-session";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { cn } from "@/lib/cn";
-import type { AppConfig } from "@/types/config";
+import type { AppConfig, RuntimeSettings } from "@/types/config";
 import { knownTopLevelConfigKeys, approvalStoreOptions, type EditorProps, setServer, setAuth, setQQ, setDiscord, setWeixin, normalizeConfig, normalizeConfigForSave, normalizeApprovalStores } from "./configModel";
 import { ModelsTab, AgentsTab, RoundtableTab, DeepTab } from "./AgentEditors";
 import { IntegrationLogin, ServiceControls } from "./IntegrationLogin";
@@ -170,6 +171,10 @@ export function ServerTab({ draft, updateDraft }: EditorProps) {
   const server = draft.server || {};
   const auth = server.auth || {};
   const openaiAPI = draft.openai_api || {};
+  const runtime = draft.runtime || {};
+  function updateRuntime(patch: RuntimeSettings) {
+    updateDraft(next => { next.runtime = { ...next.runtime, ...patch }; });
+  }
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <ConfigEditCard editorKey="server" title="服务配置" description="监听地址、日志、跨域来源与可信代理。"
@@ -196,6 +201,20 @@ export function ServerTab({ draft, updateDraft }: EditorProps) {
             onChange={(values) => updateDraft((next) => setServer(next, { trusted_proxies: values }))}
           />
         </div>
+      </ConfigEditCard>
+      <ConfigEditCard editorKey="runtime-settings" title="运行参数" description="留空使用部署环境的设置，已填写的值优先生效。">
+        <TextField label="代理地址" type="password" value={runtime.proxy_url} placeholder="http://proxy.example.org:8080" onChange={proxy_url => updateRuntime({proxy_url})} />
+        <label className="grid gap-1 text-sm">普通智能体最大迭代次数
+          <Input type="number" aria-label="普通智能体最大迭代次数" min={-1} max={2147483647} value={runtime.max_iterations ?? ""}
+            placeholder="默认 60，0 或 -1 表示不限" onChange={e => updateRuntime({max_iterations:e.target.value === "" ? undefined : e.target.valueAsNumber})} />
+        </label>
+        <label className="grid gap-1 text-sm">触发摘要的 token 数
+          <Input type="number" aria-label="触发摘要的 token 数" min={1} max={2147483647} value={runtime.summary_tokens ?? ""}
+            placeholder="默认 819200" onChange={e => updateRuntime({summary_tokens:e.target.value === "" ? undefined : e.target.valueAsNumber})} />
+        </label>
+        <SelectField label="上下文诊断日志" options={["inherit","on","off"]} optionLabels={{inherit:"沿用部署设置",on:"启用",off:"关闭"}}
+          value={runtime.debug_context === undefined ? "inherit" : runtime.debug_context ? "on" : "off"}
+          onChange={v => updateRuntime({debug_context:v === "inherit" ? undefined : v === "on"})} />
       </ConfigEditCard>
       <ConfigEditCard editorKey="web-auth" title="Web 认证" description="设置 Web UI 的登录方式与凭证。" badges={[auth.enabled ? "已启用" : "未启用"]}
         summary={[{ label: "用户名", value: auth.username || "未设置" }]}>

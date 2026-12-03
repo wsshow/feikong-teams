@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"fkteams/internal/app/appstate"
@@ -465,3 +466,28 @@ func (m *handlerFakeMemory) Count() int   { return m.count }
 func (m *handlerFakeMemory) Clear() error { m.cleared = true; return nil }
 
 var _ appstate.MemoryManager = (*handlerFakeMemory)(nil)
+
+func TestRuntimeProxyRoundTripsWithoutExposingCredentials(t *testing.T) {
+	configured := "http://proxy.example.org:8080"
+	saveHandlerConfig(t, config.Config{Runtime: config.RuntimeSettings{ProxyURL: configured}})
+	rt := NewRuntime()
+	defer rt.Close()
+	r := gin.New()
+	r.GET("/config", GetConfigHandler())
+	r.PUT("/config", rt.UpdateConfigHandlerWithState(nil))
+	rec := performRequest(r, http.MethodGet, "/config", nil)
+	var cfg config.Config
+	decodeRawData(t, rec, &cfg)
+	if cfg.Runtime.ProxyURL != sensitivePassword {
+		t.Fatal("proxy settings exposed")
+	}
+	cfg.Runtime.SummaryTokens = new(2048)
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = performRequest(r, http.MethodPut, "/config", strings.NewReader(string(body)))
+	if rec.Code != 200 || config.ProxyAddress() != configured || config.SummaryTokenLimit() != 2048 {
+		t.Fatalf("proxy round trip status %d", rec.Code)
+	}
+}

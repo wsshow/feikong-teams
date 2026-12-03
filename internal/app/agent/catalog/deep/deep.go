@@ -6,11 +6,11 @@ import (
 	"fkteams/internal/app/config"
 	"fkteams/internal/app/tools"
 	runtimeport "fkteams/internal/ports/runtime"
-	"fkteams/internal/runtime/env"
+
 	retry "fkteams/internal/runtime/retry"
 	"fkteams/internal/runtime/toolpolicy"
 	"fmt"
-	"strconv"
+
 	"time"
 )
 
@@ -52,12 +52,7 @@ func NewAgent(ctx context.Context, subAgents []runtimeport.Agent) (runtimeport.A
 		pipelineRuntime.NewSteeringMiddleware(),
 	}
 	if deepCfg.Context.Summary {
-		maxTokens := runtimeport.DefaultMaxTokensBeforeSummary
-		if v := env.Get(env.MaxTokensBeforeSummary); v != "" {
-			if n, _ := strconv.Atoi(v); n > 0 {
-				maxTokens = n
-			}
-		}
+		maxTokens := config.SummaryTokenLimit()
 		summaryMiddleware, err := pipelineRuntime.NewSummaryMiddleware(ctx, &runtimeport.SummaryConfig{
 			Model:                  chatModel,
 			MaxTokensBeforeSummary: maxTokens,
@@ -121,7 +116,7 @@ func deepMaxIterations(configured int) int {
 	if configured > 0 {
 		return configured
 	}
-	return retry.MaxIterations()
+	return config.AgentIterations()
 }
 
 func uniqueToolNames(values []string) []string {

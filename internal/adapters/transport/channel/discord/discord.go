@@ -3,6 +3,7 @@ package discord
 import (
 	"context"
 	"errors"
+	"fkteams/internal/app/config"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,7 +13,7 @@ import (
 	"time"
 
 	channel "fkteams/internal/adapters/transport/channel"
-	"fkteams/internal/runtime/env"
+
 	"fkteams/internal/runtime/log"
 
 	"github.com/bwmarrin/discordgo"
@@ -129,7 +130,7 @@ func (c *Channel) Start(ctx context.Context) error {
 	session.Dialer = &dialer
 
 	// 配置代理（FEIKONG_PROXY_URL）
-	if proxyStr := env.Get(env.ProxyURL); proxyStr != "" {
+	if proxyStr := config.ProxyAddress(); proxyStr != "" {
 		proxyURL, err := url.Parse(proxyStr)
 		if err != nil {
 			return fmt.Errorf("parse Discord proxy URL: %w", err)

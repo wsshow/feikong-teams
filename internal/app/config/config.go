@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"fkteams/internal/app/appdata"
 	hookport "fkteams/internal/ports/hooks"
@@ -430,6 +431,7 @@ type OpenAIAPI struct {
 
 // Config 应用全局配置
 type Config struct {
+	Runtime    RuntimeSettings    `toml:"runtime" json:"runtime"`
 	Models     []ModelConfig      `toml:"models" json:"models"`
 	Memory     Memory             `toml:"memory" json:"memory"`
 	Server     Server             `toml:"server" json:"server"`
@@ -474,6 +476,10 @@ func (c *Config) ResolveDefaultModel(use string) *ModelConfig {
 }
 
 func (c *Config) ValidateModels() error {
+	// 独立使用远程目录或先设置 Web 登录时，允许模型池为空。
+	if len(c.Models) == 0 {
+		return nil
+	}
 	modelIDs := make(map[string]struct{}, len(c.Models))
 	uses := make(map[string]string)
 	for _, m := range c.Models {
@@ -513,6 +519,11 @@ func (c *Config) ValidateRoundtable() error {
 func (c *Config) ValidateDeep() error {
 	if c == nil {
 		return nil
+	}
+	if c.Deep.Shell.Timeout != "" {
+		if _, err := time.ParseDuration(c.Deep.Shell.Timeout); err != nil {
+			return fmt.Errorf("invalid deep shell timeout")
+		}
 	}
 	if c.Deep.MaxIterations < 0 {
 		return fmt.Errorf("deep.max_iterations must be >= 0")
@@ -694,11 +705,14 @@ func Save(cfg *Config) error {
 
 	filePath := configFilePath()
 	snapshot := cloneConfig(cfg)
+	if err := snapshot.ValidateRuntime(); err != nil {
+		return err
+	}
 	data, err := toml.Marshal(snapshot)
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
-	if err := atomicfile.WriteFile(filePath, data, 0644); err != nil {
+	if err := atomicfile.WriteFile(filePath, data, 0600); err != nil {
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 
@@ -712,6 +726,15 @@ func cloneConfig(cfg *Config) *Config {
 		return nil
 	}
 	cloned := *cfg
+	if v := cfg.Runtime.MaxIterations; v != nil {
+		cloned.Runtime.MaxIterations = new(*v)
+	}
+	if v := cfg.Runtime.SummaryTokens; v != nil {
+		cloned.Runtime.SummaryTokens = new(*v)
+	}
+	if v := cfg.Runtime.DebugContext; v != nil {
+		cloned.Runtime.DebugContext = new(*v)
+	}
 	cloned.Models = append([]ModelConfig(nil), cfg.Models...)
 	for i := range cloned.Models {
 		cloned.Models[i].UseFor = append([]string(nil), cfg.Models[i].UseFor...)
@@ -816,7 +839,7 @@ func load() (*Config, error) {
 		}
 		return nil, err
 	}
-	return &config, nil
+	return &config, config.ValidateRuntime()
 }
 
 func defaultConfig() *Config {
@@ -1075,5 +1098,7 @@ func GenerateExample() error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.WriteFile(filePath, data, 0644)
+	// 以注释提供覆盖示例，使已有部署继续使用环境变量。
+	data = []byte(strings.Replace(string(data), "[runtime]", "[runtime]\n# proxy_url = \"http://127.0.0.1:7890\"\n# max_iterations = 60\n# summary_tokens = 819200\n# debug_context = false", 1))
+	return atomicfile.WriteFile(filePath, data, 0600)
 }

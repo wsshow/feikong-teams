@@ -1,7 +1,8 @@
 package environment
 
 import (
-	"fkteams/internal/runtime/env"
+	"fkteams/internal/app/config"
+
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,7 +77,7 @@ func (u *uvInitializer) upgrade(uvPath string) error {
 
 // ConfigureMirror 当 FEIKONG_PROXY_URL 不为空或 mirror 为 true 时，配置 uv 国内镜像源
 func (u *uvInitializer) ConfigureMirror(mirror bool) {
-	proxyURL := env.Get(env.ProxyURL)
+	proxyURL := config.ProxyAddress()
 	if proxyURL == "" && !mirror {
 		return
 	}

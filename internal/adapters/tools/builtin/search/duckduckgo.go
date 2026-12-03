@@ -2,8 +2,9 @@ package search
 
 import (
 	"context"
+	"fkteams/internal/app/config"
 	runtimeport "fkteams/internal/ports/runtime"
-	"fkteams/internal/runtime/env"
+
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,7 +13,7 @@ import (
 
 func NewDuckDuckGoTool(ctx context.Context) (runtimeport.Tool, error) {
 	// 1. 获取代理配置
-	proxyStr := env.Get(env.ProxyURL)
+	proxyStr := config.ProxyAddress()
 
 	var proxyFunc func(*http.Request) (*url.URL, error)
 

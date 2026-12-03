@@ -1,7 +1,7 @@
 package environment
 
 import (
-	"fkteams/internal/runtime/env"
+	"fkteams/internal/app/config"
 
 	"github.com/pterm/pterm"
 )
@@ -93,7 +93,7 @@ func runSelected(selectedOptions []string, mirror bool) {
 
 // appendProxyEnv 如果设置了 FEIKONG_PROXY_URL，注入 HTTP_PROXY/HTTPS_PROXY 环境变量。
 func appendProxyEnv(values []string) []string {
-	proxyURL := env.Get(env.ProxyURL)
+	proxyURL := config.ProxyAddress()
 	if proxyURL == "" {
 		return values
 	}

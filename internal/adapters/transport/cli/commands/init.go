@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"fkteams/internal/adapters/environment"
+	"fkteams/internal/app/config"
 
 	ucli "github.com/urfave/cli/v3"
 )
@@ -29,6 +30,9 @@ func initCommand() *ucli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if err := config.Init(); err != nil {
+				return err
+			}
 			mirror := cmd.Bool("mirror")
 			if cmd.Bool("all") {
 				environment.RunWith(nil, mirror)

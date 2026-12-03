@@ -121,6 +121,10 @@ AgentKit 接收本次运行的历史输入，不另外启用其会话持久化�
 
 `config.Get()` 通过 `atomic.Pointer` 发布快照。HTTP、通道和调度共享 `ExecutionGate`，读取租约覆盖依赖构建、执行和收尾；配置写入只在空闲时取得写租约，否则返回冲突。校验与保存后统一重载目录、Runner/MCP 缓存、通道 Runner 和记忆开关。监听地址、服务启停和连接配置仍需重启。
 
+运行参数集中由 `app/config` 解析，显式配置优先于原有环境变量。Web 的 Copilot 登录通过实例级 `app/integration.DeviceLogin` 绑定设备授权会话与执行门；微信通道将当前扫码状态发布到该实例的 `LoginNotice`。两个入口均要求有效的 Web 登录。
+
+远程实例管理同时验证 Web 身份及启动时生成的目录所有者凭据，通过原有 `app/remote.Catalog` 提交变更。授权管理员沿用单独的授权检查，只读凭据仅能访问工作空间列表和文件读取。SQLite 在同一事务中保存目录写入及实际操作人的审计记录。
+
 组合根在业务启动前取得应用目录锁，通过 `ports/storage.Documents` 注入 SQLite 文档存储。历史追加片段、metadata、队列、记忆、任务、分享、调度和脚本状态存入数据库，附件、报告与工作区文件保留在文件目录。旧文件实现用于兼容读取和测试；首次升级由 `app/migration.Service` 备份、校验并事务导入，详见[存储与升级](storage.md)。
 
 服务按注册顺序启动、按 LIFO 停止。应用取消传递给所属任务，`Stop` 等待真实退出，再执行 Cleanup 并释放 MCP、数据库和目录锁。`ShutdownTimeout` 只限制调用方等待，后台继续排空；嵌入方使用 `WaitShutdown(ctx)` 确认资源释放。停止与清理错误必须返回调用方。
