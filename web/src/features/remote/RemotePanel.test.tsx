@@ -66,6 +66,7 @@ test("owner uses the credential picker, registers a host and locks the inventory
   const proof = crypto.randomUUID();
   const vaultKey = crypto.getRandomValues(new Uint8Array(32));
   const password = crypto.randomUUID();
+  let vaultWrites=0;
   const vaultProfiles: {host_id:string;username:string;host_key:string;kind:string;revision:string}[] = [];
   Object.defineProperty(dom.window,"isSecureContext",{value:true});
   const hosts: {id:string;address:string;profile?:unknown}[] = [];
@@ -98,6 +99,7 @@ test("owner uses the credential picker, registers a host and locks the inventory
           data={valid:false,over_limit:false,steps:[{id:"build",issues:[]},{id:"build",issues:["repeated_node"]}]};
         }
         if (path.endsWith("/vault/build")) {
+          vaultWrites++;
           const payload=JSON.parse(String(init.body));
           expect(atob(payload.secret)===password).toBe(true);
           expect(payload.vault_key===btoa(String.fromCharCode(...vaultKey))).toBe(true);
@@ -171,7 +173,26 @@ test("owner uses the credential picker, registers a host and locks the inventory
     await press("移除");
     await press("实连验证");
     expect(container.textContent).toContain("指纹和登录均已验证");
+    await press("加密托管");
+    const hostPicker = container.querySelector("select")!;
+    await act(async () => { hostPicker.value="build"; hostPicker.dispatchEvent(new dom.window.Event("change",{bubbles:true})); });
+    const kindPicker = [...container.querySelectorAll("select")].find(el=>[...el.options].some(o=>o.value==="private_key"))!;
+    await act(async () => {kindPicker.value="private_key";kindPicker.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
+    const saving = [...container.querySelectorAll("form")].find(f=>f.querySelector("[name=private_key]"))!;
+    // jsdom 的文件输入使用 FormData 构造时的 File 对象。
+    let finish!: (bytes:ArrayBuffer)=>void;
+    const slowFile = new File([new Uint8Array(1)],"private.key");
+    Object.defineProperty(slowFile,"arrayBuffer",{value:()=>new Promise<ArrayBuffer>(resolve=>{finish=resolve;})});
+    const NativeFormData=dom.window.FormData;
+    Object.assign(globalThis,{FormData:class extends NativeFormData {
+      override get(name:string) {return name==="private_key" ? slowFile : super.get(name);}
+    }});
+    await act(async () => saving.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
+    expect(typeof finish).toBe("function");
     await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent==="锁定管理")!.click());
+    await act(async()=>finish(new ArrayBuffer(32)));
+    expect(vaultWrites).toBe(1);
+    expect(vaultProfiles).toHaveLength(0);
     expect(container.textContent).not.toContain("localhost:22");
     expect(container.querySelector("input[type=file]")).not.toBeNull();
   } finally {

@@ -20,7 +20,7 @@ import (
 var ErrVaultKey = errors.New("unable to unlock credential")
 
 func vaultCipher(key []byte) (cipher.AEAD, error) {
-	if len(key) != 32 {
+	if len(key) != 32 || [32]byte(key) == ([32]byte{}) {
 		return nil, ErrVaultKey
 	}
 	block, err := aes.NewCipher(key)

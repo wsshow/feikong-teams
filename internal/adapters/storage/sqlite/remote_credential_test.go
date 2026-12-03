@@ -277,6 +277,9 @@ func TestVaultRotationCancelsProbeAndDetectsTampering(t *testing.T) {
 		t.Fatal(err)
 	}
 	login := port.ProbeLogin{Kind: "password", Secret: []byte(rand.Text())}
+	if err := probe.SaveLogin(ctx, profile, login, make([]byte, 32)); !errors.Is(err, appremote.ErrVaultKey) {
+		t.Fatal("cleared key accepted on initial save")
+	}
 	if err := probe.SaveLogin(ctx, profile, login, key); err != nil {
 		t.Fatal(err)
 	}

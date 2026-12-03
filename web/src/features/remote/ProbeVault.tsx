@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -7,6 +7,8 @@ export function encodeBytes(data: Uint8Array) { return btoa(String.fromCharCode(
 
 export function VaultKey({ unlocked, select }: { unlocked: boolean; select: (key?: Uint8Array) => void }) {
   const [error,setError] = useState("");
+  const selection = useRef(0);
+  useLayoutEffect(() => () => { selection.current++; }, []);
   function generate() {
     const key = crypto.getRandomValues(new Uint8Array(32));
     const url = URL.createObjectURL(new Blob([key]));
@@ -22,17 +24,19 @@ export function VaultKey({ unlocked, select }: { unlocked: boolean; select: (key
     <p className="text-sm text-muted-foreground">同一实例的托管凭证共用一个解锁文件。首次使用时下载并单独备份；若丢失，须移除全部托管凭证后重新录入。</p>
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" type="button" onClick={generate}>生成并下载新解锁文件</Button>
-      {unlocked && <Button variant="outline" type="button" onClick={() => select()}>卸载解锁文件</Button>}
+      {unlocked && <Button variant="outline" type="button" onClick={() => { selection.current++; select(); }}>卸载解锁文件</Button>}
     </div>
     <label className="grid gap-1 text-sm">选择已保存的解锁文件
       <Input type="file" onChange={async e => {
         const file=e.target.files?.[0]; e.target.value="";
         if (!file) return;
+        const version = ++selection.current;
         setError("");
         try {
           if(file.size!==32) throw new Error();
-          select(new Uint8Array(await file.arrayBuffer()));
-        } catch {select();setError("无法读取解锁文件，请选择页面生成的 32 字节文件。");}
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          if (selection.current === version) select(bytes); else bytes.fill(0);
+        } catch {if (selection.current !== version) return; select();setError("无法读取解锁文件，请选择页面生成的 32 字节文件。");}
       }}/>
     </label>
     <p role="status" className="text-sm">{error || (unlocked ? "解锁文件已载入本页" : "尚未载入解锁文件")}</p>
@@ -41,13 +45,15 @@ export function VaultKey({ unlocked, select }: { unlocked: boolean; select: (key
 
 interface Props {
   hosts: {id:string}[]; profiles: VaultProfile[]; vaultKey?: Uint8Array;
-  mutate: (path:string,method:string,body:unknown) => Promise<boolean>;
+  mutate: (path:string,method:string,body:unknown, prepare?: (signal: AbortSignal) => Promise<unknown>) => Promise<boolean>;
 }
 export function ProbeVault({hosts,profiles,vaultKey,mutate}:Props) {
   const [host,setHost]=useState("");
   const [kind,setKind]=useState("password");
   const [error,setError]=useState("");
   const profile=profiles.find(p => p.host_id===host);
+  const generation = useRef(0);
+  useLayoutEffect(() => () => { generation.current++; }, [vaultKey, host, profile?.revision]);
   async function save(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if(!vaultKey) return;
@@ -56,15 +62,23 @@ export function ProbeVault({hosts,profiles,vaultKey,mutate}:Props) {
     const encode=(name:string)=>encodeBytes(new TextEncoder().encode(String(data.get(name)||"")));
     setError("");
     if(!window.isSecureContext){setError("请通过 HTTPS 或本机回环地址打开管理页面。");return;}
-    let secret: string;
-    try {
-      if(kind==="private_key"){
-        const file=data.get("private_key") as File;
-        if(!file || !file.size || file.size>32768){setError("请选择不超过 32 KiB 的私钥文件。");return;}
-        secret=encodeBytes(new Uint8Array(await file.arrayBuffer()));
-      } else {secret=encode("password");}
-      if(await mutate(`vault/${encodeURIComponent(host)}`,"PUT",{username:data.get("username"),host_key:data.get("host_key"),host_algorithm:data.get("host_algorithm"),kind,revision:profile?.revision||"",vault_key:encodeBytes(vaultKey),secret,passphrase:encode("passphrase")})) form.reset();
-    } catch {setError("无法读取登录材料。");}
+    const version = generation.current;
+    const saved = await mutate(`vault/${encodeURIComponent(host)}`, "PUT", undefined, async signal => {
+      let secret: string;
+      if (kind === "private_key") {
+        const file = data.get("private_key") as File;
+        if (!file?.size || file.size > 32768) throw new Error("请选择不超过 32 KiB 的私钥文件。");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        try {
+          signal.throwIfAborted();
+          if (version !== generation.current) throw new Error("凭证输入已取消");
+          secret = encodeBytes(bytes);
+        } finally { bytes.fill(0); }
+      } else { secret = encode("password"); }
+      return {username:data.get("username"),host_key:data.get("host_key"),host_algorithm:data.get("host_algorithm"),kind,
+        revision:profile?.revision || "",vault_key:encodeBytes(vaultKey),secret,passphrase:encode("passphrase")};
+    });
+    if (saved) form.reset();
   }
   return <div className="space-y-3">
     <h3 className="font-medium">主机实连凭证</h3>

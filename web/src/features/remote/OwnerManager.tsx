@@ -118,9 +118,11 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
       if (!signal.aborted) { setOwner(token); setInventory(data); }
     });
   }
-  function mutate(path: string, method: string, body?: unknown) {
+  function mutate(path: string, method: string, body?: unknown, prepare?: (signal: AbortSignal) => Promise<unknown>) {
     return run(async signal => {
-      const result = await call<{token: string} | null>(owner, signal, path, method, body);
+      const payload = prepare ? await prepare(signal) : body;
+      signal.throwIfAborted();
+      const result = await call<{token: string} | null>(owner, signal, path, method, payload);
       if (signal.aborted) return;
       if (result?.token) setIssued(result.token);
       setMessage("已保存");
