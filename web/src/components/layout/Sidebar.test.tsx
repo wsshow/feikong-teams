@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Provider } from "react-redux";
+import { readDesktopSidebarOpen } from "@/lib/storage";
 
 let dom: JSDOM;
 let root: Root;
@@ -42,6 +43,29 @@ afterEach(async () => {
   globalThis.fetch = originalFetch;
   Object.assign(globalThis, originalGlobals);
   dom.window.close();
+});
+
+test("a fresh sidebar shows compact labels and restores only desktop toggle choices", async () => {
+  expect(readDesktopSidebarOpen()).toBe(false);
+  state.store.dispatch(state.appActions.setSidebarOpen(readDesktopSidebarOpen()));
+  await act(async () => root.render(<Provider store={state.store}><Sidebar /></Provider>));
+  for (const label of ["新建会话", "助手", "记忆", "远程", "文件", "任务", "分享", "技能", "配置"]) {
+    const item = container.querySelector(`button[aria-label="${label}"]`);
+    expect(item?.querySelector("svg + span")?.textContent).toBe(label);
+  }
+  const toggle = (label: string) => act(async () => {
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+  });
+  await toggle("展开侧栏");
+  expect(readDesktopSidebarOpen()).toBe(true);
+  Object.assign(window, { innerWidth: 390 });
+  expect(readDesktopSidebarOpen()).toBe(false);
+  await toggle("收起侧栏");
+  Object.assign(window, { innerWidth: 1024 });
+  expect(readDesktopSidebarOpen()).toBe(true);
+  await toggle("展开侧栏");
+  await toggle("收起侧栏");
+  expect(readDesktopSidebarOpen()).toBe(false);
 });
 
 test("assistant stays beside new chat outside the scroll area and does not duplicate in history", async () => {

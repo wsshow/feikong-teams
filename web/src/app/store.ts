@@ -8,6 +8,7 @@ import type { ScheduleTask } from "@/types/schedules";
 import type { SkillInfo } from "@/types/skills";
 import { chatSessionIDFromPath, panelFromPath } from "@/lib/navigation";
 import { assistantSessionID } from "@/lib/assistant";
+import { readDesktopSidebarOpen } from "@/lib/storage";
 import { rememberChatEvent } from "@/features/chat/eventBuffer";
 import { applyPresentationUpdate, type PresentationSnapshot } from "@/types/presentation";
 
@@ -378,7 +379,7 @@ const appSlice = createSlice({
     version: undefined as VersionInfo | undefined,
     agents: [] as AgentInfo[],
     activePanel: panelFromPath(location.pathname),
-    sidebarOpen: true,
+    sidebarOpen: readDesktopSidebarOpen(),
     authExpired: false,
     toast: undefined as string | undefined,
   },

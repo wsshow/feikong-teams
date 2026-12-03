@@ -30,6 +30,7 @@ import { cn } from "@/lib/cn";
 import { chatPath, panelPath, pushAppPath } from "@/lib/navigation";
 import { deleteSession, favoriteSession, renameSession } from "@/api/sessions";
 import { assistantDisplayName, assistantSessionID } from "@/lib/assistant";
+import { saveDesktopSidebarOpen } from "@/lib/storage";
 import { SessionShareDialog } from "./SessionShareDialog";
 import { useSidebarResize } from "./useSidebarResize";
 
@@ -233,7 +234,7 @@ export function Sidebar() {
       <div
         className={cn(
           "flex shrink-0 items-center",
-          sidebarOpen ? "h-14 gap-2.5 px-3" : "h-20 flex-col justify-center gap-1.5 px-0",
+          sidebarOpen ? "h-14 gap-2.5 px-3" : "h-24 flex-col justify-center gap-1 px-0",
         )}
       >
         <img className="h-8 w-8 shrink-0 drop-shadow-sm" src="/assets/fkteams-logo.svg" alt="" />
@@ -253,15 +254,20 @@ export function Sidebar() {
         <Button
           size="icon"
           variant="ghost"
-          className={cn(!sidebarOpen && "h-8 w-8")}
+          className={cn(!sidebarOpen && "h-11 w-12 flex-col gap-0.5")}
           aria-label={sidebarOpen ? "收起侧栏" : "展开侧栏"}
-          onClick={() => dispatch(appActions.setSidebarOpen(!sidebarOpen))}
+          aria-expanded={sidebarOpen}
+          onClick={() => {
+            saveDesktopSidebarOpen(!sidebarOpen);
+            dispatch(appActions.setSidebarOpen(!sidebarOpen));
+          }}
         >
           {sidebarOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
+          {!sidebarOpen && <span className="text-xs leading-tight">展开</span>}
         </Button>
       </div>
 
-      <div className="shrink-0 space-y-0.5 px-2 pb-0.5" data-sidebar-fixed-actions>
+      <div className={cn("shrink-0 space-y-0.5 pb-0.5", sidebarOpen ? "px-2" : "px-1")} data-sidebar-fixed-actions>
         <SidebarNavItem
           icon={Plus}
           label="新建会话"
@@ -277,7 +283,7 @@ export function Sidebar() {
         />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain" onScroll={closeSessionMenu}>
-      <nav className="space-y-0.5 px-2 pb-3">
+      <nav className={cn("space-y-0.5 pb-3", sidebarOpen ? "px-2" : "px-1")}>
         {panels.map((panel) => (
           <SidebarNavItem
             key={panel.key}
@@ -678,7 +684,7 @@ function SidebarNavItem({
       className={cn(
         "flex h-9 w-full items-center gap-3 rounded-lg px-2.5 text-sm transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
         active && "bg-accent text-accent-foreground",
-        !open && "justify-center px-0",
+        !open && "h-12 flex-col justify-center gap-1 px-0 text-xs leading-tight",
       )}
       onClick={onClick}
       aria-label={label}
@@ -686,7 +692,7 @@ function SidebarNavItem({
       title={label}
     >
       <Icon className="h-4 w-4 shrink-0" />
-      {open ? <span className="truncate">{label}</span> : null}
+      <span className="max-w-full truncate">{label}</span>
     </button>
   );
 }
