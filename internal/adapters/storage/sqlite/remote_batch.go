@@ -37,12 +37,8 @@ func (s *Database) AddBatch(ctx context.Context, owner, key, digest string, b d.
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	var active int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM remote_jobs WHERE owner=? AND state IN ('queued','running','cancelling')", owner).Scan(&active); err != nil {
+	if err := reserveJobQuota(ctx, tx, owner, len(b.Steps)); err != nil {
 		return "", err
-	}
-	if active+len(b.Steps) > 64 {
-		return "", port.ErrJobCapacity
 	}
 	id = rand.Text()
 	if _, err := tx.ExecContext(ctx, "INSERT INTO remote_batches VALUES(?,?,?,?,?)", id, owner, key, digest, b.StopOnFailure); err != nil {
@@ -92,7 +88,7 @@ func (s *Database) claimReadyJob(ctx context.Context) (d.Job, error) {
 	if err != nil {
 		return d.Job{}, err
 	}
-	j, err := scanJob(tx.QueryRowContext(ctx, "UPDATE remote_jobs SET state='running',updated=unixepoch() WHERE seq=(SELECT j.seq FROM remote_jobs j WHERE j.state='queued' AND NOT EXISTS(SELECT 1 FROM remote_job_deps a JOIN remote_jobs p ON p.id=a.requires WHERE a.job=j.id AND p.state!='succeeded') ORDER BY j.seq LIMIT 1) RETURNING "+jobColumns))
+	j, err := scanJob(tx.QueryRowContext(ctx, "UPDATE remote_jobs SET state='running',updated=unixepoch() WHERE seq=(SELECT j.seq FROM remote_jobs j WHERE j.state='queued' AND (SELECT count(*) FROM remote_jobs WHERE state IN ('running','cancelling')) < (SELECT parallel FROM remote_job_policy WHERE id=1) AND NOT EXISTS(SELECT 1 FROM remote_job_deps a JOIN remote_jobs p ON p.id=a.requires WHERE a.job=j.id AND p.state!='succeeded') ORDER BY j.seq LIMIT 1) RETURNING "+jobColumns))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}

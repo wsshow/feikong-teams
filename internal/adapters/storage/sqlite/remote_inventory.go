@@ -15,6 +15,10 @@ func (d *Database) OwnerInventory(ctx context.Context) (remote.OwnerInventory, e
 		return inventory, err
 	}
 	defer tx.Rollback()
+	policy := &inventory.JobPolicy
+	if err := tx.QueryRowContext(ctx, "SELECT parallel,quota,revision FROM remote_job_policy WHERE id=1").Scan(&policy.Parallel, &policy.Quota, &policy.Revision); err != nil {
+		return inventory, err
+	}
 	inventory.Editors, err = inventoryRows(ctx, tx, "SELECT workspace_id,principal FROM remote_edit_grants ORDER BY workspace_id,principal", func(rows *sql.Rows, g *remote.EditorGrant) error { return rows.Scan(&g.Workspace, &g.User) })
 	if err != nil {
 		return inventory, err

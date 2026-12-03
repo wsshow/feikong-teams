@@ -48,7 +48,7 @@ func (s *Jobs) Start(parent context.Context) error {
 	s.stop = cancel
 	s.done = make(chan struct{})
 	var wg sync.WaitGroup
-	for range 3 {
+	for range 8 {
 		wg.Add(1)
 		go func() { defer wg.Done(); s.worker(ctx) }()
 	}
@@ -243,4 +243,12 @@ func (s *Jobs) Acknowledge(ctx context.Context, p d.Principal, id string) error 
 		return port.ErrDenied
 	}
 	return s.store.AckJobEvent(ctx, p.ID, id)
+}
+
+// SetJobPolicy 以已查看版本修改队列配额，已派发任务继续收尾。
+func (s *Jobs) SetJobPolicy(ctx context.Context, p d.JobPolicy) error {
+	if p.Parallel < 1 || p.Parallel > 8 || p.Quota < 1 || p.Quota > 512 || p.Revision < 1 {
+		return ErrInvalidText
+	}
+	return s.store.SetJobPolicy(ctx, p)
 }

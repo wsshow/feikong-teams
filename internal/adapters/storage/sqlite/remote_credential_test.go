@@ -128,7 +128,7 @@ func TestUpgradeV6KeepsExistingDirectProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.db.Exec(`ALTER TABLE remote_read_profiles DROP COLUMN credential_id;
- DROP TRIGGER remote_job_finished; DROP TABLE remote_job_events; DROP TABLE remote_job_deps; DROP TABLE remote_jobs; DROP TABLE remote_batches; DROP TABLE remote_edit_grants; DROP TABLE remote_route_members; DROP TABLE remote_routes; DROP TABLE remote_probe_vault; DROP TABLE remote_agent_credentials; PRAGMA user_version=6;
+ DROP TABLE remote_job_policy; DROP TRIGGER remote_job_finished; DROP TABLE remote_job_events; DROP TABLE remote_job_deps; DROP TABLE remote_jobs; DROP TABLE remote_batches; DROP TABLE remote_edit_grants; DROP TABLE remote_route_members; DROP TABLE remote_routes; DROP TABLE remote_probe_vault; DROP TABLE remote_agent_credentials; PRAGMA user_version=6;
  INSERT INTO remote_hosts VALUES ('legacy','localhost:22');
  INSERT INTO remote_workspaces VALUES ('docs','legacy','/docs');
  INSERT INTO remote_read_grants VALUES('docs','user','operator');

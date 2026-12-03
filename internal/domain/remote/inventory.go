@@ -23,6 +23,7 @@ type AgentCredential struct {
 
 // OwnerInventory 是同一时刻的远程资源目录快照。
 type OwnerInventory struct {
+	JobPolicy     JobPolicy         `json:"job_policy"`
 	Editors       []EditorGrant     `json:"editors"`
 	Routes        []Route           `json:"routes"`
 	VaultProfiles []VaultProfile    `json:"vault_profiles"`

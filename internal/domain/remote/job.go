@@ -56,3 +56,10 @@ type JobEvent struct {
 	Workspace string   `json:"workspace"`
 	Path      string   `json:"path"`
 }
+
+// JobPolicy 是实例级的作业并行上限和单用户待处理配额。
+type JobPolicy struct {
+	Parallel int   `json:"parallel"`
+	Quota    int   `json:"quota"`
+	Revision int64 `json:"revision"`
+}

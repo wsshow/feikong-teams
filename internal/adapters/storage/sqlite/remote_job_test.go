@@ -273,3 +273,52 @@ func TestCompletionAtomicityRedeliveryAndAck(t *testing.T) {
 		t.Fatal("acknowledged event redelivered", got, err)
 	}
 }
+
+func TestJobPolicyAdmissionAndInFlightLimits(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := d.JobPolicy{Parallel: 1, Quota: 2, Revision: 1}
+	if err := db.SetJobPolicy(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetJobPolicy(ctx, p); !errors.Is(err, port.ErrJobConflict) {
+		t.Fatal("stale policy", err)
+	}
+	for _, key := range []string{"a", "b"} {
+		if _, err := db.AddJob(ctx, "first", key, key, d.CheckSpec{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.AddJob(ctx, "first", "c", "c", d.CheckSpec{}); !errors.Is(err, port.ErrJobCapacity) {
+		t.Fatal(err)
+	}
+	if _, err := db.AddBatch(ctx, "other", "batch", "digest", d.BatchSpec{Steps: make([]d.BatchStep, 3)}); !errors.Is(err, port.ErrJobCapacity) {
+		t.Fatal(err)
+	}
+	first, err := db.NextJob(ctx)
+	if err != nil || first.ID == "" {
+		t.Fatal(first, err)
+	}
+	if j, err := db.NextJob(ctx); err != nil || j.ID != "" {
+		t.Fatal("parallel limit exceeded", j, err)
+	}
+	p.Parallel = 2
+	p.Revision = 2
+	if err := db.SetJobPolicy(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := db.NextJob(ctx); err != nil || j.ID == "" {
+		t.Fatal("capacity increase ignored", j, err)
+	}
+	if err := db.SetJobPolicy(ctx, d.JobPolicy{Parallel: 1, Quota: 1, Revision: 3}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Jobs(ctx, "first")
+	if err != nil || rows[0].State != d.Running || rows[1].State != d.Running {
+		t.Fatal("changed running jobs", rows, err)
+	}
+}

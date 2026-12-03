@@ -51,12 +51,8 @@ func (s *Database) AddJob(ctx context.Context, owner, key, digest string, spec d
 	if !errors.Is(err, sql.ErrNoRows) {
 		return d.Job{}, err
 	}
-	var active int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM remote_jobs WHERE owner=? AND state IN ('queued','running','cancelling')", owner).Scan(&active); err != nil {
+	if err := reserveJobQuota(ctx, tx, owner, 1); err != nil {
 		return d.Job{}, err
-	}
-	if active >= 64 {
-		return d.Job{}, port.ErrJobCapacity
 	}
 	data, err := json.Marshal(spec)
 	if err != nil {

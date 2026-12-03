@@ -130,6 +130,12 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.PUT("/hosts/:id/profile", ownerMutation(func(ctx context.Context, id string, p remote.ReadProfile) error {
 		return rt.RemoteCatalog.SetReadProfile(ctx, id, p)
 	}))
+	routes.PUT("/job-policy", ownerMutation(func(ctx context.Context, _ string, p remote.JobPolicy) error {
+		if rt.WorkspaceJobs == nil {
+			return errors.New("workspace jobs unavailable")
+		}
+		return rt.WorkspaceJobs.SetJobPolicy(ctx, p)
+	}))
 	routes.POST("/workspaces", ownerMutation(func(ctx context.Context, _ string, w remote.Workspace) error {
 		return rt.RemoteCatalog.CreateWorkspace(ctx, w)
 	}))

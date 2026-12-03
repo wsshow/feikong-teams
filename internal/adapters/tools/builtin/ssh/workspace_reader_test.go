@@ -180,6 +180,13 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		if err := json.Unmarshal(w.request(t, "GET", endpoint+"?path=doc", nil, 200), &initial); err != nil || initial.CanEdit || initial.Version == "" {
 			t.Fatal(initial, err)
 		}
+		policy := domain.JobPolicy{Parallel: 2, Quota: 8, Revision: 1}
+		w.request(t, "PUT", admin+"job-policy", policy, 200)
+		w.request(t, "PUT", admin+"job-policy", policy, 409)
+		var inventory domain.OwnerInventory
+		if err := json.Unmarshal(w.request(t, "GET", admin+"catalog", nil, 200), &inventory); err != nil || inventory.JobPolicy.Parallel != 2 || inventory.JobPolicy.Revision != 2 {
+			t.Fatal("persisted job policy", err)
+		}
 		body := map[string]any{"key": "check", "workspace": "docs", "path": "doc", "version": initial.Version, "timeout": 5}
 		var job domain.Job
 		if err := json.Unmarshal(w.request(t, "POST", "remote/jobs", body, 200), &job); err != nil || job.ID == "" {

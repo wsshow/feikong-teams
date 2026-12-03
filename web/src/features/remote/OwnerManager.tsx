@@ -11,6 +11,7 @@ interface Subject { kind: string; id: string }
 interface Credential { id: string; fingerprint: string; version: number; revoked: boolean }
 interface Profile { credential_id?: string; username: string; host_key: string; identity: string }
 interface Inventory {
+  job_policy?: {parallel:number;quota:number;revision:number};
   routes?: StoredRoute[];
   credentials: Credential[];
   vault_profiles?: VaultProfile[];
@@ -21,7 +22,7 @@ interface Inventory {
   keys: { id: string; subject: Subject; expires: number }[];
 }
 interface Entry { sequence: number; at: string; action: string; resource: string; actors: Subject[]; subject?: Subject; outcome: string }
-const sections = ["主机", "SSH 凭证", "加密托管", "路线检查", "工作空间", "授权管理员", "只读凭据", "审计"] as const;
+const sections = ["主机", "SSH 凭证", "加密托管", "路线检查", "工作空间", "作业限制", "授权管理员", "只读凭据", "审计"] as const;
 const subjectNames: Record<string, string> = { user: "用户", client: "客户端", agent: "智能体", system: "系统" };
 function who(p: Subject) { return `${subjectNames[p.kind] || p.kind} · ${p.id}`; }
 function field(form: FormData, key: string) { return String(form.get(key) || ""); }
@@ -256,6 +257,11 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
           {remove("删除工作空间",`删除工作空间 ${w.id} 及其全部读取授权？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}`,"DELETE"))}</div>
         </details>)}
       </>}
+      {section === "作业限制" && inventory.job_policy && <Edit key={inventory.job_policy.revision} title="保存作业限制" submit={f =>
+        mutate("job-policy","PUT",{parallel:Number(f.get("parallel")),quota:Number(f.get("quota")),revision:inventory.job_policy!.revision})}>
+        <label className="grid gap-1 text-sm">实例并行作业数<Input type="number" name="parallel" min={1} max={8} defaultValue={inventory.job_policy.parallel} required/></label>
+        <label className="grid gap-1 text-sm">每用户待处理作业上限<Input type="number" name="quota" min={1} max={512} defaultValue={inventory.job_policy.quota} required/></label>
+      </Edit>}
       {section === "授权管理员" && <>
         <Edit title="添加授权管理员" submit={f => mutate("managers","POST",Object.fromEntries(f))}><Text name="username" label="Web 用户名"/></Edit>
         {inventory.managers.map(username => <div key={username} className="flex flex-wrap items-center justify-between gap-2">{username}
