@@ -3,11 +3,13 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fkteams/internal/adapters/model/providers/copilot"
 	channel "fkteams/internal/adapters/transport/channel"
 	httpserver "fkteams/internal/adapters/transport/http"
 	"fkteams/internal/adapters/transport/http/handler"
 	"fkteams/internal/app/appdata"
 	"fkteams/internal/app/config"
+	"fkteams/internal/app/integration"
 	"fkteams/internal/app/lifecycle"
 	"fkteams/internal/app/version"
 	bootstrapchannels "fkteams/internal/bootstrap/channels"
@@ -58,7 +60,9 @@ func (d *ExecutionDependencies) RunServer(ctx context.Context, mode httpserver.M
 	if err != nil {
 		return errors.Join(fmt.Errorf("initialize remote owner: %w", err), d.closeStorage())
 	}
+	weixinLogin := new(integration.LoginNotice)
 	runtime := handler.NewRuntime(handler.RuntimeOptions{
+		CopilotLogin: copilot.NewDeviceLogin(d.ExecutionGate), WeixinLogin: weixinLogin,
 		RemoteOwnerDigest: ownerDigest,
 		MigrationStatus:   d.MigrationStatus,
 		ExecutionGate:     d.ExecutionGate,
@@ -79,7 +83,7 @@ func (d *ExecutionDependencies) RunServer(ctx context.Context, mode httpserver.M
 		State:             state,
 		SchedulerProvider: schedulerProvider,
 		ExecutionGate:     d.ExecutionGate,
-		FactoryRegistry:   bootstrapchannels.RegisterDefaults(),
+		FactoryRegistry:   bootstrapchannels.RegisterWithLogin(weixinLogin),
 	}); err != nil {
 		return errors.Join(fmt.Errorf("setup channels: %w", err), d.closeStorage())
 	} else if svc != nil {

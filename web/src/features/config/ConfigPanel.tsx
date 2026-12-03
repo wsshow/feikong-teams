@@ -12,6 +12,7 @@ import { cn } from "@/lib/cn";
 import type { AppConfig } from "@/types/config";
 import { knownTopLevelConfigKeys, approvalStoreOptions, type EditorProps, setServer, setAuth, setQQ, setDiscord, setWeixin, normalizeConfig, normalizeConfigForSave, normalizeApprovalStores } from "./configModel";
 import { ModelsTab, AgentsTab, RoundtableTab, DeepTab } from "./AgentEditors";
+import { IntegrationLogin, ServiceControls } from "./IntegrationLogin";
 import { ToolsTab, JavaScriptTab } from "./IntegrationEditors";
 import { SectionTitle, TextField, NumberField, SelectField, ModeField, ToggleField, StringListField, MetricCard } from "./ConfigFields";
 
@@ -155,6 +156,9 @@ export function ConfigPanel() {
         {activeTab === "permissions" ? <PermissionsTab draft={draft} updateDraft={updateDraft} saving={saving} /> : null}
         {activeTab === "tools" ? <ToolsTab draft={draft} updateDraft={updateDraft} /> : null}
         {activeTab === "javascript" ? <JavaScriptTab draft={draft} updateDraft={updateDraft} /> : null}
+        {activeTab === "server" && <ServiceControls />}
+        {activeTab === "models" && <IntegrationLogin provider="copilot" />}
+        {activeTab === "channels" && <IntegrationLogin provider="weixin" />}
         {activeTab === "other" ? <OtherTab draft={draft} toolsCount={tools.length} /> : null}
       </div>
     </div>

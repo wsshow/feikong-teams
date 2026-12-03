@@ -243,3 +243,40 @@ test("custom SSH agents can select a host key database", async () => {
   await click("确认并保存", dialog());
   expect(writes[0].agents?.items?.[0].ssh?.known_hosts_file).toBe("/srv/trust/known_hosts");
 });
+
+test("Copilot device authorization opens the provider verification step", async () => {
+  const paths: string[] = [];
+  globalThis.fetch = (async (path: string, options: RequestInit) => {
+    paths.push(`${options.method} ${path}`);
+    return success(path.endsWith("/start") ? {state:"pending",user_code:"fixture"} : {state:"inactive"});
+  }) as typeof fetch;
+  await click("查看登录状态");
+  await click("开始设备授权");
+  expect(container.querySelector<HTMLAnchorElement>('a[href="https://github.com/login/device"]')).not.toBeNull();
+  expect(container.textContent).toContain("fixture");
+  expect(paths).toContain("POST /api/fkteams/integration-login/copilot/start");
+  await click("收起");
+  expect(container.textContent).not.toContain("fixture");
+});
+
+test("WeChat sign-in renders the QR issued by this instance", async () => {
+  await click("通道");
+  globalThis.fetch = (async (_path: string) => success({state:"pending",qr_image:"data:image/png;base64,AA=="})) as typeof fetch;
+  await click("查看登录状态");
+  expect(container.querySelector("img")?.alt).toContain("用微信扫描");
+  await click("收起");
+  expect(container.querySelector("img")).toBeNull();
+});
+
+test("service restart asks for confirmation and sends a single action", async () => {
+  await click("服务");
+  const calls: string[] = [];
+  globalThis.fetch = (async (path: string) => {calls.push(path);return success({});}) as typeof fetch;
+  dom.window.confirm=()=>false;
+  await click("重启服务");
+  expect(calls).toEqual([]);
+  dom.window.confirm=()=>true;
+  await click("重启服务");
+  expect(calls).toEqual(["/api/fkteams/restart"]);
+  expect(container.textContent).toContain("已请求重启");
+});

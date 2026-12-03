@@ -234,6 +234,7 @@ func registerAPIRoutesWithRuntime(r *gin.Engine, _ bool, state *appstate.State, 
 		}
 
 		// 模型提供者 API
+		runtime.IntegrationLoginRoutes(apiV1.Group("/integration-login", controlBody))
 		apiV1.GET("/providers", runtime.GetProvidersHandler())
 		apiV1.POST("/providers/models", smallJSONBody, runtime.GetProviderModelsHandler())
 

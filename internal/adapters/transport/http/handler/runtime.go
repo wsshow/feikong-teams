@@ -21,6 +21,7 @@ import (
 	"fkteams/internal/app/chat/taskstream"
 	"fkteams/internal/app/config"
 	"fkteams/internal/app/execution"
+	"fkteams/internal/app/integration"
 	"fkteams/internal/app/lifecycle"
 	appschedule "fkteams/internal/app/schedule"
 	appsession "fkteams/internal/app/session"
@@ -49,6 +50,8 @@ type Runtime struct {
 
 // RuntimeOptions 用于测试或嵌入式场景显式替换 HTTP runtime 依赖。
 type RuntimeOptions struct {
+	WeixinLogin       *integration.LoginNotice
+	CopilotLogin      *integration.DeviceLogin
 	RemoteOwnerDigest [32]byte
 	MigrationStatus   domainmigration.Status
 	execution.Dependencies

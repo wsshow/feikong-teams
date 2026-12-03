@@ -2,6 +2,8 @@ package weixin
 
 import (
 	"context"
+	"encoding/base64"
+	"fkteams/internal/app/integration"
 	"fmt"
 	"os"
 	"strings"
@@ -18,11 +20,19 @@ import (
 
 // Register 注册微信通道工厂。
 func Register(registry *channel.FactoryRegistry) {
-	registry.Register("weixin", NewChannel)
+	RegisterWithLogin(registry, nil)
+}
+
+// RegisterWithLogin 绑定可选的网页登录进度观察者。
+func RegisterWithLogin(registry *channel.FactoryRegistry, notice *integration.LoginNotice) {
+	registry.Register("weixin", func(cfg channel.ChannelConfig, handler channel.MessageHandler) (channel.Channel, error) {
+		return newChannel(cfg, handler, notice)
+	})
 }
 
 // Channel 微信机器人通道
 type Channel struct {
+	login     *integration.LoginNotice
 	baseURL   string
 	credPath  string
 	logLevel  string
@@ -56,7 +66,11 @@ type typingIndicator struct {
 
 // NewChannel 创建微信通道实例
 func NewChannel(cfg channel.ChannelConfig, handler channel.MessageHandler) (channel.Channel, error) {
-	c := &Channel{
+	return newChannel(cfg, handler, nil)
+}
+
+func newChannel(cfg channel.ChannelConfig, handler channel.MessageHandler, login *integration.LoginNotice) (channel.Channel, error) {
+	c := &Channel{login: login,
 		baseURL:       cfg.Extra["base_url"],
 		credPath:      cfg.Extra["cred_path"],
 		logLevel:      cfg.Extra["log_level"],
@@ -111,6 +125,12 @@ func (c *Channel) Start(ctx context.Context) error {
 		}
 	}()
 
+	publish := func(state, image string) {
+		if c.login != nil {
+			c.login.Publish(integration.LoginStatus{State: state, QRImage: image})
+		}
+	}
+	publish("starting", "")
 	opts := wechatbot.Options{
 		LogLevel: c.logLevel,
 		OnQRURL: func(qrURL string) {
@@ -120,12 +140,19 @@ func (c *Channel) Start(ctx context.Context) error {
 				log.Printf("[weixin] 生成二维码失败，请手动打开链接: %s", qrURL)
 				return
 			}
+			if c.login != nil {
+				if png, err := qr.PNG(240); err == nil {
+					publish("pending", "data:image/png;base64,"+base64.StdEncoding.EncodeToString(png))
+				}
+			}
 			fmt.Fprintln(os.Stderr, qr.ToSmallString(false))
 		},
 		OnScanned: func() {
+			publish("scanned", "")
 			fmt.Printf("[weixin] 二维码已扫描，等待确认...\n")
 		},
 		OnExpired: func() {
+			publish("expired", "")
 			fmt.Printf("[weixin] 二维码已过期\n")
 		},
 		OnError: func(err error) {
@@ -143,8 +170,10 @@ func (c *Channel) Start(ctx context.Context) error {
 
 	creds, err := bot.Login(runCtx, false)
 	if err != nil {
+		publish("failed", "")
 		return err
 	}
+	publish("connected", "")
 	log.Printf("[weixin] 登录成功 (user=%s)", creds.UserID)
 
 	bot.OnMessage(func(msg *wechatbot.IncomingMessage) {
