@@ -16,6 +16,8 @@ const (
 	ActionRemoteCreateCredential = "remote_create_credential"
 	ActionRemoteRotateCredential = "remote_rotate_credential"
 	ActionRemoteRevokeCredential = "remote_revoke_credential"
+	ActionRemoteSaveRoute        = "remote_save_route"
+	ActionRemoteDeleteRoute      = "remote_delete_route"
 	ActionRemoteSaveVault        = "remote_save_vault"
 	ActionRemoteDeleteVault      = "remote_delete_vault"
 	ActionRemoteProbeRoute       = "remote_probe_route"

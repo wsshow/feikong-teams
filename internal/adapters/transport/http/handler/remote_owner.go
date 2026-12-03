@@ -70,6 +70,15 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		OK(c, data)
 	})
+	routes.PUT("/routes/:id", ownerMutation(func(ctx context.Context, id string, r remote.Route) error {
+		r.ID = id
+		return rt.RemoteCatalog.SaveRoute(ctx, r)
+	}))
+	routes.POST("/routes/:id/remove", ownerMutation(func(ctx context.Context, id string, req struct {
+		Revision string `json:"revision"`
+	}) error {
+		return rt.RemoteCatalog.DeleteRoute(ctx, id, req.Revision)
+	}))
 	routes.POST("/route-probe", rt.probeRoute)
 	routes.POST("/route-review", func(c *gin.Context) {
 		var input struct {
@@ -212,12 +221,14 @@ func probeSessionScope(c *gin.Context) (string, bool) {
 
 func (rt *Runtime) probeRoute(c *gin.Context) {
 	var input struct {
-		Prefix  []string `json:"prefix"`
-		Targets []string `json:"targets"`
-		Limit   *int     `json:"max_jumps"`
-		Key     []byte   `json:"vault_key"`
+		Route    string   `json:"route"`
+		Revision string   `json:"revision"`
+		Prefix   []string `json:"prefix"`
+		Targets  []string `json:"targets"`
+		Limit    *int     `json:"max_jumps"`
+		Key      []byte   `json:"vault_key"`
 	}
-	if err := c.ShouldBindJSON(&input); err != nil || input.Limit == nil {
+	if err := c.ShouldBindJSON(&input); err != nil || (input.Route == "" && input.Limit == nil) || (input.Route != "" && (input.Limit != nil || input.Prefix != nil)) {
 		Fail(c, 400, "请输入跳板及目标")
 		return
 	}
@@ -243,7 +254,13 @@ func (rt *Runtime) probeRoute(c *gin.Context) {
 		Fail(c, 400, "无效的实连会话")
 		return
 	}
-	result, err := rt.ManualProbe.VerifySession(ctx, scope, input.Prefix, input.Targets, *input.Limit, input.Key)
+	var result remote.ProbeResult
+	var err error
+	if input.Route != "" {
+		result, err = rt.ManualProbe.VerifyRoute(ctx, scope, input.Route, input.Revision, input.Targets, input.Key)
+	} else {
+		result, err = rt.ManualProbe.VerifySession(ctx, scope, input.Prefix, input.Targets, *input.Limit, input.Key)
+	}
 	switch {
 	case errors.Is(err, appremote.ErrRouteInput):
 		Fail(c, 400, "请检查重复节点、跳数、主机指纹和登录身份")

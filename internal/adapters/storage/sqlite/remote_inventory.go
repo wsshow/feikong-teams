@@ -15,6 +15,10 @@ func (d *Database) OwnerInventory(ctx context.Context) (remote.OwnerInventory, e
 		return inventory, err
 	}
 	defer tx.Rollback()
+	inventory.Routes, err = storedRoutes(ctx, tx, "")
+	if err != nil {
+		return inventory, err
+	}
 	inventory.Workspaces, err = workspaceGrants(ctx, tx)
 	if err != nil {
 		return inventory, err

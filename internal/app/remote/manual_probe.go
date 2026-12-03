@@ -28,6 +28,7 @@ func NewManualProbe(c *Catalog, t port.HandshakeProbe, v port.ProbeVault) *Manua
 }
 
 type activeProbe struct {
+	route  string
 	scope  string
 	nodes  []domain.RouteNodeFacts
 	cancel context.CancelCauseFunc
@@ -54,16 +55,20 @@ func (p *ManualProbe) Verify(ctx context.Context, prefix, targets []string, limi
 
 // VerifySession 对每个请求重新读取目录、核验凭证，再使用该管理会话的租约。
 func (p *ManualProbe) VerifySession(ctx context.Context, scope string, prefix, targets []string, limit int, key []byte) (result domain.ProbeResult, err error) {
+	return p.verify(ctx, scope, "", "", prefix, targets, limit, key)
+}
+
+// VerifyRoute 在目录锁内核对保存的版本、跳点及目标绑定。
+func (p *ManualProbe) VerifyRoute(ctx context.Context, scope, id, rev string, targets []string, key []byte) (domain.ProbeResult, error) {
+	if !resourceID.MatchString(id) || rev == "" {
+		return domain.ProbeResult{}, ErrRouteInput
+	}
+	return p.verify(ctx, scope, id, rev, nil, targets, 0, key)
+}
+
+func (p *ManualProbe) verify(ctx context.Context, scope, route, rev string, prefix, targets []string, limit int, key []byte) (result domain.ProbeResult, err error) {
 	if len(targets) < 1 || len(targets) > 2 || limit < 0 || limit > 32 || len(prefix) > limit {
 		return result, ErrRouteInput
-	}
-	ids := append(slices.Clone(prefix), targets...)
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if !resourceID.MatchString(id) || seen[id] {
-			return result, ErrRouteInput
-		}
-		seen[id] = true
 	}
 	ctx, timeout := context.WithTimeout(ctx, 45*time.Second)
 	defer timeout()
@@ -74,6 +79,29 @@ func (p *ManualProbe) VerifySession(ctx context.Context, scope string, prefix, t
 	if len(c.probes) >= 8 || (scope == "" && len(c.probes) > 0) {
 		c.mu.Unlock()
 		return result, ErrReadCapacity
+	}
+	if route != "" {
+		r, err := c.store.Route(ctx, route)
+		if err != nil || r.Revision != rev {
+			c.mu.Unlock()
+			return result, port.ErrDenied
+		}
+		for _, id := range targets {
+			if !slices.Contains(r.Targets, id) {
+				c.mu.Unlock()
+				return result, port.ErrDenied
+			}
+		}
+		prefix = r.Prefix
+	}
+	ids := append(slices.Clone(prefix), targets...)
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if !resourceID.MatchString(id) || seen[id] {
+			c.mu.Unlock()
+			return result, ErrRouteInput
+		}
+		seen[id] = true
 	}
 	nodes, err := c.store.RouteNodeFacts(ctx, ids)
 	if err == nil {
@@ -100,7 +128,7 @@ func (p *ManualProbe) VerifySession(ctx context.Context, scope string, prefix, t
 			logins[n.ID] = login
 		}
 	}
-	active := &activeProbe{scope: scope, nodes: nodes, cancel: cancel}
+	active := &activeProbe{route: route, scope: scope, nodes: nodes, cancel: cancel}
 	c.probes[active] = struct{}{}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.probes, active); c.mu.Unlock() }()

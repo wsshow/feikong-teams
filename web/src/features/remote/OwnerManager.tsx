@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { APIError, request } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RouteReview, type ReviewResult, type ProbeResult } from "./RouteReview";
+import { RouteReview, type ReviewResult, type ProbeResult, type StoredRoute } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
 import { ProbeVault, VaultKey, encodeBytes, type VaultProfile } from "./ProbeVault";
@@ -11,6 +11,7 @@ interface Subject { kind: string; id: string }
 interface Credential { id: string; fingerprint: string; version: number; revoked: boolean }
 interface Profile { credential_id?: string; username: string; host_key: string; identity: string }
 interface Inventory {
+  routes?: StoredRoute[];
   credentials: Credential[];
   vault_profiles?: VaultProfile[];
   hosts: { id: string; address: string; profile?: Profile }[];
@@ -188,12 +189,16 @@ export function OwnerManager({ onChanged }: { onChanged: () => void }) {
         <input type="checkbox" checked={!!probeSession} onChange={e => setProbeSession(e.target.checked ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,"0")).join("") : "")}/>
         复用本次管理会话的跳板连接（空闲 30 秒后释放）
       </label>}
-      {section === "路线检查" && <RouteReview hosts={inventory.hosts} probe={async (prefix,targets,maxJumps) => {
+      {section === "路线检查" && <RouteReview hosts={inventory.hosts} routes={inventory.routes || []}
+        save={r=>mutate(`routes/${encodeURIComponent(r.id)}`,"PUT",r)}
+        remove={r=>mutate(`routes/${encodeURIComponent(r.id)}/remove`,"POST",{revision:r.revision})}
+        probe={async (prefix,targets,maxJumps,route) => {
         let result: ProbeResult | undefined;
         const ok = await run(async signal => {
           const needsKey = inventory.vault_profiles?.some(p => [...prefix,...targets].includes(p.host_id));
           if(needsKey && (!vaultKey || !window.isSecureContext)) throw new Error("请通过 HTTPS 或本机回环地址打开页面并选择解锁文件");
-          result = await call<ProbeResult>(owner,signal,"route-probe","POST",{prefix,targets,max_jumps:maxJumps,vault_key:needsKey && vaultKey ? encodeBytes(vaultKey) : undefined});
+          const path = route ? {route:route.id,revision:route.revision,targets} : {prefix,targets,max_jumps:maxJumps};
+          result = await call<ProbeResult>(owner,signal,"route-probe","POST",{...path,vault_key:needsKey && vaultKey ? encodeBytes(vaultKey) : undefined});
         });
         return ok ? result : undefined;
       }} review={async (nodes,maxJumps) => {

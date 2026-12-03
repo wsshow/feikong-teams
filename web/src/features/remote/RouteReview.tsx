@@ -25,9 +25,14 @@ const statusNames: Record<string, string> = {
   unconfirmed: "上游检查超时，当前状态待确认", invalidated: "上游断开，验证已失效", skipped: "未尝试",
 };
 
-export function RouteReview({ hosts, review, probe }: {
+export interface StoredRoute { id: string; revision: string; max_jumps: number; prefix: string[]; targets: string[] }
+
+export function RouteReview({ hosts, review, probe, routes, save, remove }: {
   hosts: { id: string }[];
-  probe: (prefix: string[], targets: string[], maxJumps: number) => Promise<ProbeResult | undefined>;
+  routes: StoredRoute[];
+  save: (r: StoredRoute) => Promise<boolean>;
+  remove: (r: StoredRoute) => Promise<boolean>;
+  probe: (prefix: string[], targets: string[], maxJumps: number, route?: StoredRoute) => Promise<ProbeResult | undefined>;
   review: (nodes: string[], maxJumps: number) => Promise<ReviewResult | undefined>;
 }) {
   const [nodes, setNodes] = useState([""]);
@@ -35,6 +40,18 @@ export function RouteReview({ hosts, review, probe }: {
   const [result, setResult] = useState<ReviewResult>();
   const [second, setSecond] = useState("");
   const [live, setLive] = useState<ProbeResult>();
+  const [loaded,setLoaded]=useState<StoredRoute>();
+  const [name,setName]=useState("");
+  const [bindings,setBindings]=useState<string[]>([]);
+  const prefix=nodes.slice(0,-1);
+  const targets=second ? [nodes[nodes.length-1],second] : nodes.slice(-1);
+  const bound=[...new Set([...targets,...bindings])].filter(Boolean);
+  const unsaved=loaded && (loaded.max_jumps!==Number(limit) || loaded.prefix.join("/")!==prefix.join("/") || targets.some(id=>!loaded.targets.includes(id)));
+  function loadRoute(r?:StoredRoute) {
+    setLoaded(r);setName(r?.id || "");setBindings(r?.targets || []);
+    setLimit(String(r?.max_jumps ?? 3));setSecond("");
+    update(r ? [...r.prefix,r.targets[0]] : [""]);
+  }
   function update(next: string[]) {
     setLive(undefined);
     if (next.includes(second)) setSecond("");
@@ -47,6 +64,10 @@ export function RouteReview({ hosts, review, probe }: {
     setLive(undefined);
     setResult(await review(nodes, Number(limit)));
   }}>
+    <label className="grid max-w-lg gap-1 text-sm">已保存路线<select className="min-h-11 rounded-md border bg-background px-2" value={loaded?.id || ""} onChange={e => loadRoute(routes.find(r=>r.id===e.target.value))}>
+      <option value="">临时路线或新建路线</option>
+      {routes.map(r=><option key={r.id} value={r.id}>{r.id}</option>)}
+    </select></label>
     <p className="text-sm text-muted-foreground">按连接顺序选择跳板和目标。配置检查读取目录；实连验证会校验每一跳的主机指纹并登录，目标连接在验证结束后关闭。</p>
     <label className="grid max-w-xs gap-1 text-sm">允许的中间跳板数
       <Input type="number" value={limit} min={0} max={32} required onChange={e => { setLive(undefined); setLimit(e.target.value); setResult(undefined); }}/>
@@ -70,11 +91,24 @@ export function RouteReview({ hosts, review, probe }: {
         {hosts.filter(h => !nodes.includes(h.id)).map(h => <option key={h.id}>{h.id}</option>)}
       </select>
     </label>
-    <Button type="button" disabled={nodes.some(id => !id) || new Set(nodes).size !== nodes.length || nodes.includes(second) || limit === "" || nodes.length-1 > Number(limit)}
+    <details className="space-y-2 rounded-md border p-3"><summary className="cursor-pointer">保存路线与目标绑定</summary>
+      <label className="grid gap-1 text-sm">路线 ID<Input value={name} disabled={!!loaded} onInput={e=>setName(e.currentTarget.value)} /></label>
+      <label className="grid gap-1 text-sm">其他可选目标<select multiple className="min-h-16 rounded-md border bg-background px-2" value={bindings.filter(id=>!targets.includes(id))} onChange={e=>setBindings([...e.target.selectedOptions].map(o=>o.value))}>
+        {hosts.filter(h=>!nodes.includes(h.id) && h.id!==second).map(h=><option key={h.id}>{h.id}</option>)}
+      </select></label>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" disabled={!name || nodes.some(id=>!id) || !bound.length} onClick={async()=>{
+          if(await save({id:name,revision:loaded?.revision || "",max_jumps:Number(limit),prefix,targets:bound.filter(id=>!prefix.includes(id))})) loadRoute();
+        }}>保存路线</Button>
+        {loaded && <Button type="button" variant="outline" onClick={async()=>{if(window.confirm(`删除路线 ${loaded.id} 及其目标绑定？`) && await remove(loaded)) loadRoute();}}>删除路线</Button>}
+      </div>
+    </details>
+    {unsaved && <p role="status" className="text-sm">请先保存已修改的路线，再载入新版本实连。</p>}
+    <Button type="button" disabled={!!unsaved || nodes.some(id => !id) || new Set(nodes).size !== nodes.length || nodes.includes(second) || limit === "" || nodes.length-1 > Number(limit)}
       onClick={async () => {
         setLive(undefined);
         setResult(undefined);
-        setLive(await probe(nodes.slice(0,-1), second ? [nodes[nodes.length-1],second] : nodes.slice(-1), Number(limit)));
+        setLive(await probe(prefix, targets, Number(limit), loaded));
       }}>实连验证</Button>
     {live && <div role="status"><h3 className="font-medium">本次实连结果</h3>
       <ul className="text-sm">{[...live.prefix,...live.targets].map((step,i) => <li key={step.id}>

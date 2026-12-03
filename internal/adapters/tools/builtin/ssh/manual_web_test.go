@@ -154,6 +154,20 @@ func TestWebVaultAndThreeHopPasswordLogin(t *testing.T) {
 	checkReuse(true, false)
 	w.request(t, "POST", admin+"probe-session/close", nil, 200)
 	checkReuse(false, false)
+	w.request(t, "PUT", admin+"routes/build", map[string]any{"max_jumps": 2, "prefix": []string{"entry", "middle"}, "targets": []string{"alpha", "beta"}}, 200)
+	if err := json.Unmarshal(w.request(t, "GET", admin+"catalog", nil, 200), &view); err != nil || len(view.Routes) != 1 {
+		t.Fatal("expected saved route")
+	}
+	route := view.Routes[0]
+	saved := map[string]any{"route": route.ID, "revision": route.Revision, "targets": []string{"beta"}, "vault_key": key}
+	if err := json.Unmarshal(w.request(t, "POST", admin+"route-probe", saved, 200), &status); err != nil || status.Targets[0].Status != "verified" || !status.Prefix[0].Reused {
+		t.Fatal("stored route did not verify")
+	}
+	saved["prefix"] = []string{"entry"}
+	w.request(t, "POST", admin+"route-probe", saved, 400)
+	delete(saved, "prefix")
+	w.request(t, "POST", admin+"routes/build/remove", map[string]string{"revision": route.Revision}, 200)
+	w.request(t, "POST", admin+"route-probe", saved, 409)
 	p := view.VaultProfiles[0]
 	w.request(t, "POST", admin+"vault/"+p.HostID+"/remove", map[string]string{"revision": p.Revision}, 200)
 	w.request(t, "POST", admin+"route-probe", req, 400)

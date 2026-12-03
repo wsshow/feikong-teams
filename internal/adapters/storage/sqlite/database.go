@@ -75,7 +75,7 @@ func Open(ctx context.Context, path string) (*Database, error) {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fail(err)
 	}
-	if version > 8 {
+	if version > 9 {
 		return fail(fmt.Errorf("unsupported database schema version %d", version))
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
@@ -103,7 +103,7 @@ func Open(ctx context.Context, path string) (*Database, error) {
 		_ = tx.Rollback()
 		return fail(err)
 	}
-	for i, schema := range []string{remoteSchema, readProfileSchema, remoteAuditSchema, remoteManagerSchema, remoteReadKeySchema, remoteCredentialSchema, probeVaultSchema} {
+	for i, schema := range []string{remoteSchema, readProfileSchema, remoteAuditSchema, remoteManagerSchema, remoteReadKeySchema, remoteCredentialSchema, probeVaultSchema, remoteRouteSchema} {
 		targetVersion := i + 2
 		if version >= targetVersion {
 			continue

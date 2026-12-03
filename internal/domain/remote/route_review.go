@@ -40,3 +40,12 @@ type ProbeResult struct {
 	Prefix  []ProbeStep `json:"prefix"`
 	Targets []ProbeStep `json:"targets"`
 }
+
+// Route 保存按顺序排列的中间跳板、目标绑定和可用于并发更新的修订号。
+type Route struct {
+	ID       string   `json:"id"`
+	Revision string   `json:"revision"`
+	MaxJumps int      `json:"max_jumps"`
+	Prefix   []string `json:"prefix"`
+	Targets  []string `json:"targets"`
+}

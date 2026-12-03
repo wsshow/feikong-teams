@@ -67,6 +67,8 @@ test("owner uses the credential picker, registers a host and locks the inventory
   const vaultKey = crypto.getRandomValues(new Uint8Array(32));
   const password = crypto.randomUUID();
   let vaultWrites=0;
+  let route: {id:string;revision:string;prefix:string[];targets:string[];max_jumps:number} | undefined;
+  let usedSavedRoute=false;
   let probeSession="";
   let releasedSession="";
   const vaultProfiles: {host_id:string;username:string;host_key:string;kind:string;revision:string}[] = [];
@@ -95,7 +97,9 @@ test("owner uses the credential picker, registers a host and locks the inventory
         if (path.endsWith("/probe-session/close")) releasedSession=new Headers(init.headers).get("X-Fkteams-Probe-Session") || "";
         if (path.endsWith("/route-probe")) {
           probeSession=new Headers(init.headers).get("X-Fkteams-Probe-Session") || "";
-          expect(JSON.parse(String(init.body))).toEqual({prefix:[],targets:["build"],max_jumps:3});
+          const args=JSON.parse(String(init.body));
+          if (args.route) {expect(args).toEqual({route:"direct",revision:route?.revision,targets:["build"]});usedSavedRoute=true;}
+          else expect(args).toEqual({prefix:[],targets:["build"],max_jumps:3});
           data={prefix:[],targets:[{id:"build",status:"verified"}]};
         }
         if (path.endsWith("/route-review")) {
@@ -113,7 +117,9 @@ test("owner uses the credential picker, registers a host and locks the inventory
           expect(JSON.parse(String(init.body)).revision===vaultProfiles[0].revision).toBe(true);
           vaultProfiles.splice(0,1);
         }
-        if (path.endsWith("/catalog")) data={hosts, credentials, vault_profiles:vaultProfiles,workspaces:[],keys:[],managers:[]};
+        if(path.endsWith("/routes/direct")) route={...JSON.parse(String(init.body)),revision:crypto.randomUUID()};
+        if(path.endsWith("/routes/direct/remove")) route=undefined;
+        if (path.endsWith("/catalog")) data={routes:route?[route]:[],hosts, credentials, vault_profiles:vaultProfiles,workspaces:[],keys:[],managers:[]};
       }
       return Response.json({code:0,data});
     },
@@ -179,6 +185,17 @@ test("owner uses the credential picker, registers a host and locks the inventory
     await press("实连验证");
     expect(probeSession).toMatch(/^[0-9a-f]{32}$/);
     expect(container.textContent).toContain("指纹和登录均已验证");
+    const routeID=container.querySelector<HTMLInputElement>("details input")!;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,"value")!.set!.call(routeID,"direct");
+      routeID.dispatchEvent(new dom.window.Event("input",{bubbles:true}));
+    });
+    await press("保存路线");
+    expect(route?.id).toBe("direct");
+    const load=container.querySelector<HTMLSelectElement>("select")!;
+    await act(async()=>{load.value="direct";load.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});
+    await press("实连验证");expect(usedSavedRoute).toBe(true);
+    await press("删除路线");expect(route).toBeUndefined();
     await press("加密托管");
     const hostPicker = container.querySelector("select")!;
     await act(async () => { hostPicker.value="build"; hostPicker.dispatchEvent(new dom.window.Event("change",{bubbles:true})); });

@@ -2,8 +2,11 @@ package remote
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	port "fkteams/internal/ports/remote"
 	"net"
+	"slices"
 	"strings"
 
 	domain "fkteams/internal/domain/remote"
@@ -72,4 +75,62 @@ func canonicalEndpoint(address string) string {
 		host = strings.ToLower(strings.TrimSuffix(host, "."))
 	}
 	return net.JoinHostPort(host, port)
+}
+
+// SaveRoute 核对节点和端点唯一性，并原子替换保存的跳板及目标。
+func (c *Catalog) SaveRoute(ctx context.Context, r domain.Route) error {
+	if !resourceID.MatchString(r.ID) || r.MaxJumps < 0 || r.MaxJumps > 32 || len(r.Prefix) > r.MaxJumps || len(r.Targets) == 0 {
+		return ErrRouteInput
+	}
+	ids := append(slices.Clone(r.Prefix), r.Targets...)
+	for _, id := range ids {
+		if !resourceID.MatchString(id) {
+			return ErrRouteInput
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	facts, err := c.store.RouteNodeFacts(ctx, ids)
+	if err != nil {
+		return err
+	}
+	if len(facts) != len(ids) {
+		return ErrRouteInput
+	}
+	seen := map[string]bool{}
+	for _, n := range facts {
+		addr := canonicalEndpoint(n.Address)
+		if addr == "" || seen[addr] {
+			return ErrRouteInput
+		}
+		seen[addr] = true
+	}
+	expected := r.Revision
+	r.Revision = rand.Text()
+	if err := c.store.SaveRoute(ctx, r, expected); err != nil {
+		return err
+	}
+	c.cancelRoute(r.ID)
+	return nil
+}
+
+// DeleteRoute 删除指定版本的保存路线并中止使用该版本的验证。
+func (c *Catalog) DeleteRoute(ctx context.Context, id, rev string) error {
+	if !resourceID.MatchString(id) || rev == "" {
+		return ErrRouteInput
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.store.DeleteRoute(ctx, id, rev); err != nil {
+		return err
+	}
+	c.cancelRoute(id)
+	return nil
+}
+func (c *Catalog) cancelRoute(id string) {
+	for active := range c.probes {
+		if active.route == id {
+			active.cancel(port.ErrDenied)
+		}
+	}
 }

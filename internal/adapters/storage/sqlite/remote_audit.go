@@ -68,7 +68,7 @@ func (d *Database) changeResourceAs(ctx context.Context, actor remote.Principal,
 		if action == event.ActionRemoteRotateCredential || action == event.ActionRemoteRevokeCredential || action == event.ActionRemoteBindProfile || action == event.ActionRemoteSaveVault || action == event.ActionRemoteDeleteVault {
 			return errors.New("credential unavailable or version changed")
 		}
-		if action == event.ActionRemoteDeleteHost || action == event.ActionRemoteDeleteWorkspace {
+		if action == event.ActionRemoteDeleteRoute || action == event.ActionRemoteDeleteHost || action == event.ActionRemoteDeleteWorkspace {
 			return errors.New("remote resource not found")
 		}
 		return tx.Commit()
