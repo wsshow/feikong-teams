@@ -5,6 +5,7 @@ import (
 	"errors"
 	filemigration "fkteams/internal/adapters/storage/migration"
 	sqlitestore "fkteams/internal/adapters/storage/sqlite"
+	sshtool "fkteams/internal/adapters/tools/builtin/ssh"
 	httpserver "fkteams/internal/adapters/transport/http"
 	"fkteams/internal/adapters/transport/http/upgrade"
 	"fkteams/internal/app/appdata"
@@ -109,7 +110,7 @@ func (d *ExecutionDependencies) prepareStorage(ctx context.Context, mode httpser
 		return ctx, err
 	}
 	d.Dependencies = fresh.Dependencies
-	d.RemoteCatalog = appremote.NewCatalog(database)
+	d.RemoteCatalog = appremote.NewCatalog(database, sshtool.WorkspaceReader{})
 	d.processBackendClose = fresh.processBackendClose
 	d.ExecutionGate = fresh.ExecutionGate
 	d.ModelProviderRegistry = fresh.ModelProviderRegistry

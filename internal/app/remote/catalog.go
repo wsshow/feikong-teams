@@ -9,16 +9,25 @@ import (
 	"net"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 )
 
 // Catalog 由应用实例持有，管理操作仅交给本地管理员入口。
-type Catalog struct{ store port.Catalog }
+type Catalog struct {
+	store  port.Catalog
+	reader port.FileReader
+	mu     sync.Mutex
+	active map[*fileRead]struct{}
+}
 
 // NewCatalog 绑定实例级目录存储。
-func NewCatalog(store port.Catalog) *Catalog { return &Catalog{store: store} }
+func NewCatalog(store port.Catalog, reader port.FileReader) *Catalog {
+	return &Catalog{store: store, reader: reader, active: make(map[*fileRead]struct{})}
+}
 
 var resourceID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 var hostnameLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -77,7 +86,17 @@ func (c *Catalog) CreateWorkspace(ctx context.Context, w domain.Workspace) error
 
 // DeleteWorkspace 原子删除工作空间及其授权。
 func (c *Catalog) DeleteWorkspace(ctx context.Context, id string) error {
-	return c.store.DeleteWorkspace(ctx, id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.store.DeleteWorkspace(ctx, id); err != nil {
+		return err
+	}
+	for r := range c.active {
+		if r.workspace == id {
+			r.cancel(port.ErrDenied)
+		}
+	}
+	return nil
 }
 
 func validPrincipal(p domain.Principal) bool {
@@ -89,7 +108,19 @@ func (c *Catalog) SetReadGrant(ctx context.Context, id string, p domain.Principa
 	if !resourceID.MatchString(id) || !validPrincipal(p) {
 		return errors.New("invalid workspace or principal")
 	}
-	return c.store.SetReadGrant(ctx, id, p, allow)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.store.SetReadGrant(ctx, id, p, allow); err != nil {
+		return err
+	}
+	if !allow {
+		for r := range c.active {
+			if r.workspace == id && slices.Contains(r.chain, p) {
+				r.cancel(port.ErrDenied)
+			}
+		}
+	}
+	return nil
 }
 
 // Inventory 返回本地管理员可见的全部工作空间。
@@ -99,13 +130,20 @@ func (c *Catalog) Inventory(ctx context.Context) ([]domain.Workspace, error) {
 
 // Visible 返回调用主体及所有受委派主体读取授权的交集。
 func (c *Catalog) Visible(ctx context.Context, chain []domain.Principal) ([]domain.Workspace, error) {
-	if len(chain) == 0 || len(chain) > 32 {
+	if !validChain(chain) {
 		return nil, port.ErrDenied
+	}
+	return c.store.Workspaces(ctx, chain)
+}
+
+func validChain(chain []domain.Principal) bool {
+	if len(chain) == 0 || len(chain) > 32 {
+		return false
 	}
 	for _, p := range chain {
 		if !validPrincipal(p) {
-			return nil, port.ErrDenied
+			return false
 		}
 	}
-	return c.store.Workspaces(ctx, chain)
+	return true
 }

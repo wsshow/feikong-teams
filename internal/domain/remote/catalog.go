@@ -19,3 +19,17 @@ type Principal struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
 }
+
+// ReadProfile 绑定经过管理员核对的主机指纹和本机 SSH Agent 签名身份。
+type ReadProfile struct {
+	Username string `json:"username"`
+	HostKey  string `json:"host_key"`
+	Identity string `json:"identity"`
+}
+
+// ReadTarget 是一次经授权的文件读取所需的固定目标。
+type ReadTarget struct {
+	Workspace Workspace
+	Address   string
+	Profile   ReadProfile
+}

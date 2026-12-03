@@ -27,7 +27,7 @@ func (s *visibleCatalog) Workspaces(_ context.Context, p []remote.Principal) ([]
 func TestRemoteInventoryRequiresVerifiedPrincipal(t *testing.T) {
 	store := &visibleCatalog{}
 	rt := Runtime{}
-	rt.RemoteCatalog = appremote.NewCatalog(store)
+	rt.RemoteCatalog = appremote.NewCatalog(store, nil)
 	router := gin.New()
 	router.GET("/inventory", rt.RemoteWorkspacesHandler())
 	run := func(token string, want int) {

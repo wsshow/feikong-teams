@@ -13,10 +13,17 @@ var ErrDenied = errors.New("remote workspace access denied")
 // Catalog 保存主机、工作空间和显式的读取授权。
 type Catalog interface {
 	CreateHost(context.Context, remote.Host) error
+	SetReadProfile(context.Context, string, remote.ReadProfile) error
+	ReadTarget(context.Context, string, []remote.Principal) (remote.ReadTarget, error)
 	Hosts(context.Context) ([]remote.Host, error)
 	DeleteHost(context.Context, string) error
 	CreateWorkspace(context.Context, remote.Workspace) error
 	DeleteWorkspace(context.Context, string) error
 	SetReadGrant(context.Context, string, remote.Principal, bool) error
 	Workspaces(context.Context, []remote.Principal) ([]remote.Workspace, error)
+}
+
+// FileReader 在指定目标的工作空间内读取单个普通文件。
+type FileReader interface {
+	ReadFile(context.Context, remote.ReadTarget, string) ([]byte, error)
 }

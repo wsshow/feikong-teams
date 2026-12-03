@@ -15,3 +15,13 @@ fkteams remote revoke-read docs user alice
 侧栏“远程资源”（/remote）展示当前账号的工作空间、主机和根目录，可刷新授权列表。Web 与 API 模式通过 `GET /api/fkteams/remote/workspaces` 查询当前登录用户获准读取的工作空间。使用现有登录 Cookie 或 Bearer 凭据，响应中每项包括 id、host_id 和 root。未授权任何工作空间时返回空列表。Web 登录关闭时此接口返回 HTTP 401。当前 Web 登录使用配置中的单个用户。
 
 目录操作本身不拨号，不导入旧 Agent SSH 配置。已有 ssh 工具继续使用原有配置，目录授权只作用于接入新目录的入口。
+
+## 通过 SFTP 下载已知路径的文件
+
+管理员从独立可信渠道核对目标 SSH 服务器的 SHA-256 主机密钥指纹，并选定应用进程的本机 SSH Agent 中用于登录的公钥指纹。两者均为公开指纹，SQLite 只保存指纹和登录用户名。运行服务的环境需要可访问的 Unix SSH Agent 套接字（SSH_AUTH_SOCK）。容器部署时应为服务提供专用身份；此方式尚未适配 Windows 原生 Agent 命名管道。
+
+```sh
+fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FINGERPRINT"
+```
+
+在“远程资源”页面选择工作空间，输入相对路径后下载。已获授权的 Web 用户也可通过 `GET /api/fkteams/remote/workspaces/docs/file?path=reports%2Fsummary.txt` 读取工作空间内的文件。响应为附件。每次读取单独验证主机密钥和用户授权，最长 30 秒，每文件最多 1 MiB。远端需要 SFTP 子系统和对文件的读取权限。使用服务器端受限的只读账号隔离工作空间，尤其是其他进程可同时修改目录树的场景。客户端拒绝路径穿越、非规范根、符号链接及特殊文件；服务端隔离承担并发替换路径时的访问边界。

@@ -51,6 +51,9 @@ func remoteCommand(opts Options) *ucli.Command {
 		sub("host-add", "登记主机", "HOST_ID HOST:PORT", 2, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.CreateHost(ctx, remote.Host{ID: a[0], Address: a[1]})
 		}),
+		sub("read-profile", "绑定主机与 SSH Agent 公钥指纹", "HOST_ID USER HOST_FINGERPRINT IDENTITY_FINGERPRINT", 4, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
+			return nil, c.SetReadProfile(ctx, a[0], remote.ReadProfile{Username: a[1], HostKey: a[2], Identity: a[3]})
+		}),
 		sub("host-list", "查看主机", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) { return c.Hosts(ctx) }),
 		sub("host-remove", "移除未使用的主机", "HOST_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.DeleteHost(ctx, a[0])

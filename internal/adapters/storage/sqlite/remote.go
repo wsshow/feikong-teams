@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
 )
 
 const remoteSchema = `
@@ -84,11 +85,7 @@ func (d *Database) SetReadGrant(ctx context.Context, id string, p remote.Princip
 func (d *Database) Workspaces(ctx context.Context, chain []remote.Principal) ([]remote.Workspace, error) {
 	var query strings.Builder
 	query.WriteString("SELECT w.id,w.host_id,w.root FROM remote_workspaces w WHERE 1=1")
-	args := make([]any, 0, len(chain)*2)
-	for _, p := range chain {
-		query.WriteString(" AND EXISTS (SELECT 1 FROM remote_read_grants g WHERE g.workspace_id=w.id AND g.kind=? AND g.principal=?)")
-		args = append(args, p.Kind, p.ID)
-	}
+	args := appendGrantFilter(&query, chain)
 	query.WriteString(" ORDER BY w.id")
 	rows, err := d.db.QueryContext(ctx, query.String(), args...)
 	if err != nil {
@@ -104,4 +101,44 @@ func (d *Database) Workspaces(ctx context.Context, chain []remote.Principal) ([]
 		out = append(out, w)
 	}
 	return out, rows.Err()
+}
+
+func appendGrantFilter(query *strings.Builder, chain []remote.Principal) []any {
+	args := make([]any, 0, len(chain)*2)
+	for _, p := range chain {
+		query.WriteString(" AND EXISTS (SELECT 1 FROM remote_read_grants g WHERE g.workspace_id=w.id AND g.kind=? AND g.principal=?)")
+		args = append(args, p.Kind, p.ID)
+	}
+	return args
+}
+
+const readProfileSchema = `
+CREATE TABLE remote_read_profiles (
+ host_id TEXT PRIMARY KEY NOT NULL REFERENCES remote_hosts(id) ON DELETE CASCADE,
+ username TEXT NOT NULL, host_key TEXT NOT NULL, identity TEXT NOT NULL
+);
+PRAGMA user_version=3;`
+
+// SetReadProfile 原子更新单台主机的只读连接身份。
+func (d *Database) SetReadProfile(ctx context.Context, id string, p remote.ReadProfile) error {
+	_, err := d.db.ExecContext(ctx, `INSERT INTO remote_read_profiles(host_id,username,host_key,identity) VALUES(?,?,?,?)
+ ON CONFLICT(host_id) DO UPDATE SET username=excluded.username, host_key=excluded.host_key, identity=excluded.identity`, id, p.Username, p.HostKey, p.Identity)
+	return err
+}
+
+// ReadTarget 在同一查询内检查授权并解析目标，隐藏不可见资源。
+func (d *Database) ReadTarget(ctx context.Context, id string, chain []remote.Principal) (remote.ReadTarget, error) {
+	var t remote.ReadTarget
+	if len(chain) == 0 {
+		return t, port.ErrDenied
+	}
+	var q strings.Builder
+	q.WriteString(`SELECT w.id,w.host_id,w.root,h.address,p.username,p.host_key,p.identity
+ FROM remote_workspaces w JOIN remote_hosts h ON h.id=w.host_id JOIN remote_read_profiles p ON p.host_id=h.id WHERE w.id=?`)
+	args := append([]any{id}, appendGrantFilter(&q, chain)...)
+	err := d.db.QueryRowContext(ctx, q.String(), args...).Scan(&t.Workspace.ID, &t.Workspace.HostID, &t.Workspace.Root, &t.Address, &t.Profile.Username, &t.Profile.HostKey, &t.Profile.Identity)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = port.ErrDenied
+	}
+	return t, err
 }

@@ -3,11 +3,13 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	modernsqlite "modernc.org/sqlite"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	appremote "fkteams/internal/app/remote"
 	domain "fkteams/internal/domain/remote"
@@ -27,7 +29,7 @@ func TestRemoteCatalogIsolationAndRestart(t *testing.T) {
 	}
 	db := open()
 	defer func() { _ = db.Close() }()
-	c := appremote.NewCatalog(db)
+	c := appremote.NewCatalog(db, nil)
 	host := domain.Host{ID: "dev", Address: "[::1]:22"}
 	ok := func(err error) {
 		t.Helper()
@@ -67,7 +69,7 @@ func TestRemoteCatalogIsolationAndRestart(t *testing.T) {
 	visible(nil, bob, agent)
 	ok(db.Close())
 	db = open()
-	c = appremote.NewCatalog(db)
+	c = appremote.NewCatalog(db, nil)
 	visible([]domain.Workspace{w}, alice, agent)
 	ok(c.SetReadGrant(ctx, w.ID, agent, false))
 	visible(nil, alice, agent)
@@ -80,7 +82,7 @@ func TestRemoteCatalogIsolationAndRestart(t *testing.T) {
 }
 
 func TestRemoteCatalogRejectsMalformedResources(t *testing.T) {
-	c := appremote.NewCatalog(nil)
+	c := appremote.NewCatalog(nil, nil)
 	ctx := context.Background()
 	for _, addr := range []string{"user:pass@host:22", "host:0", "::1:22", "host/path:22", "host:65536", "host\n:22"} {
 		if err := c.CreateHost(ctx, domain.Host{ID: "valid", Address: addr}); err == nil {
@@ -105,7 +107,7 @@ func TestRemoteCatalogUpgradeRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 制造 v1 表名冲突，验证整个 v2 迁移回滚。
-	_, err = db.db.Exec("DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
+	_, err = db.db.Exec("DROP TABLE remote_read_profiles; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,5 +138,70 @@ func TestRemoteCatalogUpgradeRollback(t *testing.T) {
 	var payload string
 	if err := db.db.QueryRow("SELECT payload FROM records WHERE namespace='test' AND key='old'").Scan(&payload); err != nil || payload != "preserved" {
 		t.Fatalf("legacy data: %q %v", payload, err)
+	}
+}
+
+type delayedReader struct{ started chan string }
+
+func (r delayedReader) ReadFile(ctx context.Context, t domain.ReadTarget, name string) ([]byte, error) {
+	r.started <- t.Workspace.ID
+	<-ctx.Done()
+	return []byte("stale data"), nil
+}
+
+func TestRevokingReadDiscardsInFlightBytes(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	reader := delayedReader{started: make(chan string, 1)}
+	c := appremote.NewCatalog(db, reader)
+	h := domain.Host{ID: "dev", Address: "localhost:22"}
+	w := domain.Workspace{ID: "docs", HostID: h.ID, Root: "/srv/docs"}
+	alice := domain.Principal{Kind: "user", ID: "alice"}
+	chain := []domain.Principal{alice}
+	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	for _, err := range []error{c.CreateHost(ctx, h), c.CreateWorkspace(ctx, w), c.SetReadProfile(ctx, h.ID, domain.ReadProfile{Username: "reader", Identity: fp, HostKey: fp}), c.SetReadGrant(ctx, w.ID, alice, true)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := domain.Principal{Kind: "user", ID: "other"}
+	if _, err = c.ReadFile(ctx, []domain.Principal{other}, w.ID, "one"); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"../one", "/a", "a/../one", "a\\one", "a:one", "a\x00one"} {
+		if _, err = c.ReadFile(ctx, chain, w.ID, path); !errors.Is(err, appremote.ErrInvalidPath) {
+			t.Fatalf("invalid path %q: %v", path, err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		data, err := c.ReadFile(ctx, chain, w.ID, "one")
+		if len(data) != 0 {
+			err = errors.New("returned data after revocation")
+		}
+		done <- err
+	}()
+	select {
+	case <-reader.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("read not started")
+	}
+	if err := c.SetReadGrant(ctx, w.ID, alice, false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, port.ErrDenied) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("revoked read blocked")
+	}
+	if _, err = c.ReadFile(ctx, chain, w.ID, "one"); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
 	}
 }

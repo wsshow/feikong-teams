@@ -1,0 +1,153 @@
+package ssh
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	domain "fkteams/internal/domain/remote"
+	"github.com/pkg/sftp"
+	gossh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+)
+
+func testReadIdentity(t *testing.T) (ed25519.PrivateKey, gossh.Signer) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := gossh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv, signer
+}
+
+func serveReadOnlySession(raw net.Conn, cfg *gossh.ServerConfig) {
+	defer raw.Close()
+	server, incoming, requests, err := gossh.NewServerConn(raw, cfg)
+	if err != nil {
+		return
+	}
+	defer server.Close()
+	go gossh.DiscardRequests(requests)
+	for ch := range incoming {
+		if ch.ChannelType() != "session" {
+			_ = ch.Reject(gossh.Prohibited, "unsupported")
+			continue
+		}
+		channel, reqs, err := ch.Accept()
+		if err != nil {
+			return
+		}
+		for req := range reqs {
+			var sub struct{ Name string }
+			if req.Type != "subsystem" || gossh.Unmarshal(req.Payload, &sub) != nil || sub.Name != "sftp" {
+				_ = req.Reply(false, nil)
+				continue
+			}
+			_ = req.Reply(true, nil)
+			s, err := sftp.NewServer(channel, sftp.ReadOnly())
+			if err == nil {
+				_ = s.Serve()
+				_ = s.Close()
+			}
+			break
+		}
+		_ = channel.Close()
+	}
+}
+
+func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a Unix SSH agent socket")
+	}
+	root := t.TempDir()
+	priv, identity := testReadIdentity(t)
+	_, host := testReadIdentity(t)
+	socket, err := os.MkdirTemp("", "fkagent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(socket)
+	unix, err := net.Listen("unix", filepath.Join(socket, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close()
+	t.Setenv("SSH_AUTH_SOCK", unix.Addr().String())
+	ring := agent.NewKeyring()
+	if err := ring.Add(agent.AddedKey{PrivateKey: priv}); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := unix.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer conn.Close(); _ = agent.ServeAgent(ring, conn) }()
+		}
+	}()
+	cfg := &gossh.ServerConfig{PublicKeyCallback: func(meta gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
+		if meta.User() != "reader" || !bytes.Equal(key.Marshal(), identity.PublicKey().Marshal()) {
+			return nil, os.ErrPermission
+		}
+		return nil, nil
+	}}
+	cfg.AddHostKey(host)
+	sshd, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sshd.Close()
+	go func() {
+		for {
+			conn, err := sshd.Accept()
+			if err != nil {
+				return
+			}
+			go serveReadOnlySession(conn, cfg)
+		}
+	}()
+	if err := os.WriteFile(filepath.Join(root, "doc"), []byte("published"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := domain.ReadTarget{Address: sshd.Addr().String(), Workspace: domain.Workspace{Root: root}, Profile: domain.ReadProfile{Username: "reader", HostKey: gossh.FingerprintSHA256(host.PublicKey()), Identity: gossh.FingerprintSHA256(identity.PublicKey())}}
+	reader := WorkspaceReader{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	data, err := reader.ReadFile(ctx, target, "doc")
+	if err != nil || string(data) != "published" {
+		t.Fatalf("read %q: %v", data, err)
+	}
+	for _, name := range []string{"../doc", "link/file"} {
+		if _, err := reader.ReadFile(ctx, target, name); err == nil {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+	target.Profile.HostKey = target.Profile.Identity
+	if _, err := reader.ReadFile(ctx, target, "doc"); err == nil {
+		t.Fatal("accepted changed host key")
+	}
+	target.Profile.HostKey = gossh.FingerprintSHA256(host.PublicKey())
+	target.Profile.Identity = target.Profile.HostKey
+	if _, err := reader.ReadFile(ctx, target, "doc"); err == nil {
+		t.Fatal("selected unconfigured SSH identity")
+	}
+}
