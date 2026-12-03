@@ -1,3 +1,4 @@
+import { BrandLogo } from "@/components/BrandLogo";
 import {
   Bot,
   CalendarClock,
@@ -237,7 +238,7 @@ export function Sidebar() {
           sidebarOpen ? "h-14 gap-2.5 px-3" : "h-24 flex-col justify-center gap-1 px-0",
         )}
       >
-        <img className="h-8 w-8 shrink-0 drop-shadow-sm" src="/assets/fkteams-logo.svg" alt="" />
+        <BrandLogo className="h-8 w-8 shrink-0 drop-shadow-sm" />
         {sidebarOpen ? (
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <div className="truncate text-lg font-semibold tracking-normal">非空小队</div>

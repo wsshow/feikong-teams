@@ -70,8 +70,8 @@ test("switching from a readable session to a failed one never shows the previous
   globalThis.fetch = (async () => new Promise<Response>(done => { resolve = done; })) as unknown as typeof fetch;
   await act(async () => {
     root.render(<Provider store={state.store}><ChatPage /></Provider>);
-    await new Promise(resolve => setTimeout(resolve, 50));
   });
+  await act(async () => { await import("./MessageList"); });
   expect(container.textContent).toContain(previousAnswer);
   await act(async () => state.store.dispatch(state.chatActions.setActiveSession("legacy")));
   expect(container.textContent).not.toContain(previousAnswer);
@@ -124,3 +124,37 @@ test("an unavailable session can leave for a clean new conversation", async () =
   expect(container.textContent).not.toContain("旧会话无法打开");
   expect(container.querySelector('[role="textbox"]')).not.toBeNull();
 });
+
+for (const scenario of ["existing", "new", "removed", "forbidden"] as const) {
+  test(`opening the assistant sends only the required requests when ${scenario}`, async () => {
+    const sessionID = "workspace-assistant";
+    const detailPath = "/api/fkteams/sessions/" + sessionID;
+    const openPath = "/api/fkteams/assistant";
+    const { loadSessionDetail } = await import("@/features/sessions/sessionThunks");
+    state.store.dispatch(state.sessionsActions.removeSession(sessionID));
+    if (scenario !== "new") {
+      state.store.dispatch(state.sessionsActions.upsertSession({ session_id: sessionID, title: "助手" }));
+    }
+    const requests: string[] = [];
+    globalThis.fetch = (async (url, init) => {
+      requests.push(`${init?.method || "GET"} ${url}`);
+      if (requests.length === 1 && (scenario === "removed" || scenario === "forbidden")) {
+        return Response.json({ message: "不可用" }, { status: scenario === "removed" ? 404 : 403 });
+      }
+      return Response.json({ code: 0, data: { session_id: sessionID, title: "小空", view: { items: [] } } });
+    }) as typeof fetch;
+
+    try {
+      const result = await state.store.dispatch(loadSessionDetail(sessionID));
+      const get = "GET " + detailPath;
+      const open = "POST " + openPath;
+      expect(requests).toEqual(scenario === "removed" ? [get, open, get] : scenario === "new" ? [open, get] : [get]);
+      expect(loadSessionDetail.fulfilled.match(result)).toBe(scenario !== "forbidden");
+      if (scenario !== "forbidden") {
+        expect(state.store.getState().sessions.items.find(session => session.session_id === sessionID)?.title).toBe("小空");
+      }
+    } finally {
+      state.store.dispatch(state.sessionsActions.removeSession(sessionID));
+    }
+  });
+}

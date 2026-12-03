@@ -1,5 +1,6 @@
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import { listSessions, getSession, openAssistant, getAssistant, clearAssistantContext, renameSession } from "@/api/sessions";
+import { APIError } from "@/api/client";
 import { assistantAgentID, assistantSessionID } from "@/lib/assistant";
 import { chatActions, sessionsActions, type RootState } from "@/app/store";
 
@@ -51,15 +52,29 @@ export const loadSessions = createAsyncThunk(
   { condition: () => sessionsRequest === undefined },
 );
 
-export const loadSessionDetail = createAsyncThunk("sessions/detail", async (sessionID: string, { dispatch }) => {
+export const loadSessionDetail = createAsyncThunk("sessions/detail", async (sessionID: string, { dispatch, getState }) => {
   const pending = sessionDetailRequests.get(sessionID);
   if (pending) return pending;
 
   const request = (async () => {
-    if (sessionID === assistantSessionID) {
-      const assistant = await openAssistant();
-      dispatch(sessionsActions.upsertSession(assistant));
+    if (sessionID !== assistantSessionID) return getSession(sessionID);
+
+    const known = (getState() as RootState).sessions.items.some(session => session.session_id === sessionID);
+    if (known) {
+      const version = assistantRequestVersion;
+      try {
+        const detail = await getSession(sessionID);
+        if (detail.title && version === assistantRequestVersion) {
+          dispatch(sessionsActions.renameSessionLocal({ sessionID, title: detail.title }));
+        }
+        return detail;
+      } catch (error) {
+        // 本地列表可能早于服务端的删除操作，仅在确认会话缺失时重建。
+        if (!(error instanceof APIError && error.status === 404)) throw error;
+      }
     }
+    const assistant = await openAssistant();
+    dispatch(sessionsActions.upsertSession(assistant));
     return getSession(sessionID);
   })();
   sessionDetailRequests.set(sessionID, request);

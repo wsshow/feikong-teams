@@ -1,3 +1,4 @@
+import "katex/dist/katex.min.css";
 import type { MouseEvent } from "react";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";

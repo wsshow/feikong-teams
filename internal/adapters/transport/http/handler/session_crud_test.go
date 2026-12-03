@@ -99,10 +99,14 @@ func TestClearAssistantContextHandlerRejectsActiveAndClearsPersistedState(t *tes
 	}
 	resp := performRequest(router, http.MethodGet, "/sessions/"+meta.ID, nil)
 	var detail struct {
-		Events []any `json:"events"`
-		Queue  []any `json:"queue"`
+		Title  string `json:"title"`
+		Events []any  `json:"events"`
+		Queue  []any  `json:"queue"`
 	}
 	decodeRawData(t, resp, &detail)
+	if detail.Title != "小空" {
+		t.Fatalf("assistant detail title = %q", detail.Title)
+	}
 	if resp.Code != http.StatusOK || len(detail.Events) != 0 || len(detail.Queue) != 0 {
 		t.Fatalf("old context restored: %s", resp.Body.String())
 	}

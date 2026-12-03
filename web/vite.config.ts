@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
@@ -7,6 +8,12 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   plugins: [react()],
+  // 标签页图标和页面内队徽共用内联资源，浏览器切换历史记录时无需重新取图。
+  define: {
+    "import.meta.env.VITE_LOGO_URL": JSON.stringify(
+      "data:image/svg+xml;base64," + readFileSync(path.join(dirname, "public/assets/fkteams-logo.svg")).toString("base64"),
+    ),
+  },
   resolve: {
     alias: {
       "@": path.resolve(dirname, "src"),

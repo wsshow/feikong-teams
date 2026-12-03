@@ -208,6 +208,7 @@ func (rt *Runtime) GetSessionHandler() gin.HandlerFunc {
 		}
 		OK(c, gin.H{
 			"session_id":    sessionID,
+			"title":         meta.Title,
 			"mode":          mode,
 			"current_agent": currentAgent,
 			"favorite":      favorite,

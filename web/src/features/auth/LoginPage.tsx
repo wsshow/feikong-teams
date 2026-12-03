@@ -1,3 +1,4 @@
+import { BrandLogo } from "@/components/BrandLogo";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { LoginForm } from "@/features/auth/LoginForm";
 import { restoreAuthentication } from "@/lib/auth-session";
@@ -14,7 +15,7 @@ export function LoginPage() {
       <Panel className="w-full max-w-md">
         <PanelHeader className="px-6 py-5 sm:px-7 sm:py-6">
           <div className="flex items-center gap-4">
-            <img className="h-12 w-12 shrink-0 drop-shadow-sm" src="/assets/fkteams-logo.svg" alt="" />
+            <BrandLogo className="h-12 w-12 shrink-0 drop-shadow-sm" />
             <div>
               <div className="text-2xl font-semibold">非空小队</div>
               <div className="mt-1 text-base text-muted-foreground">登录后继续使用</div>

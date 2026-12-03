@@ -17,7 +17,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { APIError } from "@/api/client";
 import { deleteFile, listFiles, readFileContent, saveFileContent, uploadFile } from "@/api/files";
@@ -25,13 +25,14 @@ import { filesActions, appActions } from "@/app/store";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MarkdownContent } from "@/components/markdown/MarkdownContent";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { formatBytes, formatTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import { highlightCode } from "@/lib/markdown";
 import type { FileContent, FileEntry } from "@/types/files";
 import { FileShareDialog } from "./FileShareDialog";
+
+const MarkdownContent = lazy(() => import("@/components/markdown/MarkdownContent").then(module => ({ default: module.MarkdownContent })));
+const HighlightedSource = lazy(() => import("./HighlightedSource"));
 
 type FileViewMode = "preview" | "source" | "edit";
 
@@ -248,7 +249,9 @@ export function FileManager() {
                   )}
                 </section>
               )}
-              <FileViewerContent viewer={viewer} mode={viewMode} draft={draft} onDraftChange={setDraft} />
+              <Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">正在加载文件预览</p>}>
+                <FileViewerContent viewer={viewer} mode={viewMode} draft={draft} onDraftChange={setDraft} />
+              </Suspense>
             </div>
           ) : (
             <div className="overflow-hidden rounded-md border">
@@ -431,19 +434,6 @@ function FileViewerContent({
     return <HighlightedSource content={viewer.content.content || ""} language={fileLanguage(viewer.entry)} />;
   }
   return <UnsupportedPreview message="当前文件类型暂不支持预览。你仍然可以下载后使用本地应用打开。" />;
-}
-
-function HighlightedSource({ content, language }: { content: string; language: string }) {
-  return (
-    <div className="prose message-prose min-h-0 max-w-none flex-1 overflow-auto rounded-lg border border-border/75 bg-background/60">
-      <div className="markdown-code-block m-0 rounded-none border-0">
-        <div className="markdown-code-header">
-          <span className="markdown-code-language">{language}</span>
-        </div>
-        <pre className="min-h-full"><code dangerouslySetInnerHTML={{ __html: highlightCode(content, language) }} /></pre>
-      </div>
-    </div>
-  );
 }
 
 function UnsupportedPreview({ message }: { message: string }) {

@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { BrandLogo } from "@/components/BrandLogo";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { shallowEqual } from "react-redux";
 import { ArrowDown, Bot, CalendarClock, FolderOpen, ListTree, Settings, Share2, Sparkles } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
@@ -10,11 +11,12 @@ import { loadSessionDetail } from "@/features/sessions/sessionThunks";
 import { cn } from "@/lib/cn";
 import { errorMessage } from "@/lib/errors";
 import { pushAppPath } from "@/lib/navigation";
-import { MessageList } from "./MessageList";
 import { chatMessageElementID } from "./dom";
 import { ChatInput } from "./ChatInput";
 import { decodeUIAction } from "./openui/protocol";
 import { useActiveQuestion } from "./useActiveQuestion";
+
+const MessageList = lazy(() => import("./MessageList").then(module => ({ default: module.MessageList })));
 
 export function ChatPage() {
   const dispatch = useAppDispatch();
@@ -100,8 +102,10 @@ export function ChatPage() {
 
   return (
     <div className="relative flex h-full flex-col">
-      <MessageList scrollRef={scrollRef} onJumpToBottomControlsChange={updateJumpControls} />
-      <QuestionNavigator scrollRef={scrollRef} hideMobile={referenceOpen} jumpControls={jumpControls} />
+      <Suspense fallback={<ChatSessionLoading />}>
+        <MessageList scrollRef={scrollRef} onJumpToBottomControlsChange={updateJumpControls} />
+        <QuestionNavigator scrollRef={scrollRef} hideMobile={referenceOpen} jumpControls={jumpControls} />
+      </Suspense>
       <ChatInput key={activeSessionID === assistantSessionID ? "assistant" : "chat"} onReferenceOpenChange={setReferenceOpen} />
     </div>
   );
@@ -358,7 +362,7 @@ function ChatHome() {
     <div className="flex h-full items-center justify-center px-3 pb-6 pt-8 sm:px-6 sm:pb-10 sm:pt-20">
       <div className="w-full max-w-4xl">
         <div className="mb-6 flex flex-col items-center justify-center gap-3 text-center sm:mb-9 sm:flex-row sm:gap-4">
-          <img className="h-10 w-10 shrink-0 drop-shadow-sm sm:h-12 sm:w-12 md:h-14 md:w-14" src="/assets/fkteams-logo.svg" alt="" />
+          <BrandLogo className="h-10 w-10 shrink-0 drop-shadow-sm sm:h-12 sm:w-12 md:h-14 md:w-14" />
           <h1 className="text-2xl font-semibold tracking-normal text-foreground sm:text-4xl md:text-5xl">
             {greeting()}，非空小队
           </h1>
