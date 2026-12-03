@@ -33,3 +33,14 @@ type ReadTarget struct {
 	Address   string
 	Profile   ReadProfile
 }
+
+// AuditEntry 描述远程资源操作的最小审计事实。
+type AuditEntry struct {
+	Sequence int64       `json:"sequence"`
+	At       string      `json:"at"`
+	Action   string      `json:"action"`
+	Resource string      `json:"resource"`
+	Actors   []Principal `json:"actors"`
+	Subject  *Principal  `json:"subject,omitempty"`
+	Outcome  string      `json:"outcome"`
+}

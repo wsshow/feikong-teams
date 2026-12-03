@@ -75,7 +75,7 @@ func Open(ctx context.Context, path string) (*Database, error) {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fail(err)
 	}
-	if version > 3 {
+	if version > 4 {
 		return fail(fmt.Errorf("unsupported database schema version %d", version))
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
@@ -103,16 +103,14 @@ func Open(ctx context.Context, path string) (*Database, error) {
 		_ = tx.Rollback()
 		return fail(err)
 	}
-	if version < 2 {
-		if _, err = tx.ExecContext(ctx, remoteSchema); err != nil {
-			_ = tx.Rollback()
-			return fail(fmt.Errorf("upgrade remote catalog to schema 2: %w", err))
+	for i, schema := range []string{remoteSchema, readProfileSchema, remoteAuditSchema} {
+		targetVersion := i + 2
+		if version >= targetVersion {
+			continue
 		}
-	}
-	if version < 3 {
-		if _, err = tx.ExecContext(ctx, readProfileSchema); err != nil {
+		if _, err = tx.ExecContext(ctx, schema); err != nil {
 			_ = tx.Rollback()
-			return fail(fmt.Errorf("upgrade remote read profiles to schema 3: %w", err))
+			return fail(fmt.Errorf("upgrade database to schema %d: %w", targetVersion, err))
 		}
 	}
 	if err = tx.Commit(); err != nil {

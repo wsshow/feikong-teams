@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fkteams/internal/domain/event"
 	modernsqlite "modernc.org/sqlite"
 	"path/filepath"
 	"slices"
@@ -107,7 +108,7 @@ func TestRemoteCatalogUpgradeRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 制造 v1 表名冲突，验证整个 v2 迁移回滚。
-	_, err = db.db.Exec("DROP TABLE remote_read_profiles; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
+	_, err = db.db.Exec("DROP TABLE remote_audit; DROP TABLE remote_read_profiles; DROP TABLE remote_read_grants; DROP TABLE remote_workspaces; DROP TABLE remote_hosts; CREATE TABLE remote_workspaces (legacy TEXT); INSERT INTO records VALUES('test','old','preserved'); PRAGMA user_version=1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,5 +204,43 @@ func TestRevokingReadDiscardsInFlightBytes(t *testing.T) {
 	}
 	if _, err = c.ReadFile(ctx, chain, w.ID, "one"); !errors.Is(err, port.ErrDenied) {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteAuditAtomicGrantsAndCursor(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := appremote.NewCatalog(db, nil)
+	p := domain.Principal{Kind: "user", ID: "a"}
+	if err := c.CreateHost(ctx, domain.Host{ID: "h", Address: "localhost:22"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateWorkspace(ctx, domain.Workspace{ID: "w", HostID: "h", Root: "/docs"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetReadGrant(ctx, "w", p, true); err != nil {
+		t.Fatal(err)
+	}
+	items, err := c.AuditBefore(ctx, 0)
+	if err != nil || len(items) != 3 || items[0].Subject == nil || *items[0].Subject != p || items[0].Action != event.ActionRemoteGrantRead {
+		t.Fatalf("audit %v %v", items, err)
+	}
+	prior, err := c.AuditBefore(ctx, items[0].Sequence)
+	if err != nil || len(prior) != 2 {
+		t.Fatalf("audit page %v %v", prior, err)
+	}
+	if _, err = db.db.Exec("DROP TABLE remote_audit"); err != nil {
+		t.Fatal(err)
+	}
+	if c.SetReadGrant(ctx, "w", p, false) == nil {
+		t.Fatal("reported grant change without audit")
+	}
+	visible, err := c.Visible(ctx, []domain.Principal{p})
+	if err != nil || len(visible) != 1 {
+		t.Fatalf("grant did not roll back: %v %v", visible, err)
 	}
 }

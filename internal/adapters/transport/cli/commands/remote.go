@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"fkteams/internal/app/execution"
 	appremote "fkteams/internal/app/remote"
@@ -64,6 +65,13 @@ func remoteCommand(opts Options) *ucli.Command {
 		sub("workspace-list", "查看工作空间", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) { return c.Inventory(ctx) }),
 		sub("workspace-remove", "移除工作空间及其授权", "WORKSPACE_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.DeleteWorkspace(ctx, a[0])
+		}),
+		sub("audit", "分页查询操作审计，0 表示最新一页", "BEFORE_SEQUENCE", 1, func(ctx context.Context, c *appremote.Catalog, args []string) (any, error) {
+			before, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			return c.AuditBefore(ctx, before)
 		}),
 		sub("grant-read", "授予读取权限", "WORKSPACE_ID user|agent|client SUBJECT", 3, access(true)),
 		sub("revoke-read", "撤销读取权限", "WORKSPACE_ID user|agent|client SUBJECT", 3, access(false)),

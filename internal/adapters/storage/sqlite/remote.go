@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fkteams/internal/domain/event"
 	"strings"
 
 	"fkteams/internal/domain/remote"
@@ -23,8 +24,7 @@ PRAGMA user_version=2;`
 
 // CreateHost 保存新主机。
 func (d *Database) CreateHost(ctx context.Context, h remote.Host) error {
-	_, err := d.db.ExecContext(ctx, "INSERT INTO remote_hosts(id,address) VALUES(?,?)", h.ID, h.Address)
-	return err
+	return d.changeResource(ctx, event.ActionRemoteCreateHost, h.ID, nil, "INSERT INTO remote_hosts(id,address) VALUES(?,?)", h.ID, h.Address)
 }
 
 // Hosts 按 ID 返回所有主机。
@@ -47,38 +47,28 @@ func (d *Database) Hosts(ctx context.Context) ([]remote.Host, error) {
 
 // DeleteHost 删除没有被工作空间引用的主机。
 func (d *Database) DeleteHost(ctx context.Context, id string) error {
-	return requireDeleted(d.db.ExecContext(ctx, "DELETE FROM remote_hosts WHERE id=?", id))
+	return d.changeResource(ctx, event.ActionRemoteDeleteHost, id, nil, "DELETE FROM remote_hosts WHERE id=?", id)
 }
 
 // CreateWorkspace 保存新工作空间。
 func (d *Database) CreateWorkspace(ctx context.Context, w remote.Workspace) error {
-	_, err := d.db.ExecContext(ctx, "INSERT INTO remote_workspaces(id,host_id,root) VALUES(?,?,?)", w.ID, w.HostID, w.Root)
-	return err
+	return d.changeResource(ctx, event.ActionRemoteCreateWorkspace, w.ID, nil, "INSERT INTO remote_workspaces(id,host_id,root) VALUES(?,?,?)", w.ID, w.HostID, w.Root)
 }
 
 // DeleteWorkspace 连同外键关联的授权一起删除工作空间。
 func (d *Database) DeleteWorkspace(ctx context.Context, id string) error {
-	return requireDeleted(d.db.ExecContext(ctx, "DELETE FROM remote_workspaces WHERE id=?", id))
-}
-func requireDeleted(r sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	n, err := r.RowsAffected()
-	if err == nil && n == 0 {
-		return errors.New("remote resource not found")
-	}
-	return err
+	return d.changeResource(ctx, event.ActionRemoteDeleteWorkspace, id, nil, "DELETE FROM remote_workspaces WHERE id=?", id)
 }
 
 // SetReadGrant 幂等修改指定主体的授权。
 func (d *Database) SetReadGrant(ctx context.Context, id string, p remote.Principal, allow bool) error {
+	action := event.ActionRemoteRevokeRead
 	query := "DELETE FROM remote_read_grants WHERE workspace_id=? AND kind=? AND principal=?"
 	if allow {
+		action = event.ActionRemoteGrantRead
 		query = "INSERT INTO remote_read_grants(workspace_id,kind,principal) VALUES(?,?,?) ON CONFLICT DO NOTHING"
 	}
-	_, err := d.db.ExecContext(ctx, query, id, p.Kind, p.ID)
-	return err
+	return d.changeResource(ctx, action, id, &p, query, id, p.Kind, p.ID)
 }
 
 // Workspaces 在同一数据库快照中过滤调用链的全部授权。
@@ -121,9 +111,8 @@ PRAGMA user_version=3;`
 
 // SetReadProfile 原子更新单台主机的只读连接身份。
 func (d *Database) SetReadProfile(ctx context.Context, id string, p remote.ReadProfile) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO remote_read_profiles(host_id,username,host_key,identity) VALUES(?,?,?,?)
+	return d.changeResource(ctx, event.ActionRemoteBindProfile, id, nil, `INSERT INTO remote_read_profiles(host_id,username,host_key,identity) VALUES(?,?,?,?)
  ON CONFLICT(host_id) DO UPDATE SET username=excluded.username, host_key=excluded.host_key, identity=excluded.identity`, id, p.Username, p.HostKey, p.Identity)
-	return err
 }
 
 // ReadTarget 在同一查询内检查授权并解析目标，隐藏不可见资源。

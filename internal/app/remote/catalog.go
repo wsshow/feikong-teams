@@ -147,3 +147,11 @@ func validChain(chain []domain.Principal) bool {
 	}
 	return true
 }
+
+// AuditBefore 向本地管理员返回指定游标之前的一页审计。
+func (c *Catalog) AuditBefore(ctx context.Context, before int64) ([]domain.AuditEntry, error) {
+	if before < 0 {
+		return nil, errors.New("invalid audit cursor")
+	}
+	return c.store.AuditBefore(ctx, before)
+}

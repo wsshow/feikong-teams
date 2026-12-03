@@ -1,0 +1,13 @@
+package event
+
+// 远程资源操作用于持久审计，不携带文件内容和认证材料。
+const (
+	ActionRemoteGrantRead       = "remote_grant_read"
+	ActionRemoteRevokeRead      = "remote_revoke_read"
+	ActionRemoteReadFile        = "remote_read_file"
+	ActionRemoteCreateHost      = "remote_create_host"
+	ActionRemoteDeleteHost      = "remote_delete_host"
+	ActionRemoteCreateWorkspace = "remote_create_workspace"
+	ActionRemoteDeleteWorkspace = "remote_delete_workspace"
+	ActionRemoteBindProfile     = "remote_bind_profile"
+)

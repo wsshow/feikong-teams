@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fkteams/internal/domain/event"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -52,20 +54,36 @@ func (c *Catalog) SetReadProfile(ctx context.Context, host string, p domain.Read
 }
 
 // ReadFile 在固定工作空间和已验证的主体链下读取有限大小的普通文件。
-func (c *Catalog) ReadFile(ctx context.Context, chain []domain.Principal, id, name string) ([]byte, error) {
+func (c *Catalog) ReadFile(ctx context.Context, chain []domain.Principal, id, name string) (data []byte, err error) {
 	if !validChain(chain) || !resourceID.MatchString(id) {
 		return nil, port.ErrDenied
 	}
+	ctx, timeout := context.WithTimeout(ctx, 30*time.Second)
+	defer timeout()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var active *fileRead
+	defer func() {
+		// 撤权、最终状态和结果释放在同一临界区判定。
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.active, active)
+		if cause := context.Cause(ctx); cause != nil {
+			data, err = nil, cause
+		}
+		auditCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer done()
+		record := domain.AuditEntry{Action: event.ActionRemoteReadFile, Resource: id, Actors: chain, Outcome: readOutcome(err)}
+		if auditErr := c.store.RecordAudit(auditCtx, record); auditErr != nil {
+			data, err = nil, errors.Join(err, fmt.Errorf("persist remote read audit: %w", auditErr))
+		}
+	}()
 	if !fs.ValidPath(name) || name == "." || len(name) > 4096 || strings.ContainsAny(name, "\\:") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return nil, ErrInvalidPath
 	}
 	if c.reader == nil {
 		return nil, errors.New("remote file reader unavailable")
 	}
-	ctx, timeout := context.WithTimeout(ctx, 30*time.Second)
-	defer timeout()
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
 	c.mu.Lock()
 	target, err := c.store.ReadTarget(ctx, id, chain)
 	if err != nil {
@@ -76,19 +94,27 @@ func (c *Catalog) ReadFile(ctx context.Context, chain []domain.Principal, id, na
 		c.mu.Unlock()
 		return nil, ErrReadCapacity
 	}
-	r := &fileRead{workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
-	c.active[r] = struct{}{}
+	active = &fileRead{workspace: id, host: target.Workspace.HostID, chain: slices.Clone(chain), cancel: cancel}
+	c.active[active] = struct{}{}
 	c.mu.Unlock()
-
-	data, err := c.reader.ReadFile(ctx, target, name)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.active, r)
-	if cause := context.Cause(ctx); cause != nil {
-		return nil, cause
-	}
+	data, err = c.reader.ReadFile(ctx, target, name)
 	if err != nil {
 		return nil, err
 	}
 	return data, nil
+}
+
+func readOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, port.ErrDenied):
+		return "denied"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return "failed"
+	}
 }
