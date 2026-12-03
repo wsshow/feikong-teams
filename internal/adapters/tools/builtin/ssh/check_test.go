@@ -1,6 +1,10 @@
 package ssh
 
 import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -41,5 +45,26 @@ func TestIsDangerous(t *testing.T) {
 	}
 	if isDangerous("echo hello") {
 		t.Fatal("isDangerous should allow safe echo")
+	}
+}
+
+func TestRejectedCommandLogOmitsArguments(t *testing.T) {
+	const marker = "unique-argument-should-not-be-logged"
+	if os.Getenv("FKTEAMS_SSH_LOG_FIXTURE") == "yes" {
+		isDangerous("rm " + marker)
+		return
+	}
+	dir := t.TempDir()
+	child := exec.Command(os.Args[0], "-test.run=^TestRejectedCommandLogOmitsArguments$")
+	child.Env = append(os.Environ(), "FKTEAMS_SSH_LOG_FIXTURE=yes", "FEIKONG_APP_DIR="+dir)
+	if err := child.Run(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "log", "fkteams.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(body, []byte("SSH command rejected")) || bytes.Contains(body, []byte(marker)) {
+		t.Fatal("invalid rejection log")
 	}
 }

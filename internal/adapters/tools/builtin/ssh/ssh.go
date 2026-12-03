@@ -271,16 +271,14 @@ func (c *SshClient) CopyLocalFileToRemote(ctx context.Context, localPath, remote
 	if err != nil {
 		return 0, fmt.Errorf("resolve local file: %w", err)
 	}
-	info, err := os.Stat(resolved.AbsPath)
+	root, err := os.OpenRoot(resolved.BaseAbs)
 	if err != nil {
-		return 0, fmt.Errorf("stat local file: %w", err)
+		return 0, fmt.Errorf("open workspace root: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxSSHTransferBytes {
-		return 0, fmt.Errorf("local file exceeds transfer limits")
-	}
-	source, err := os.Open(resolved.AbsPath)
+	defer root.Close()
+	source, info, err := openUploadSource(root, resolved.RelPath)
 	if err != nil {
-		return 0, fmt.Errorf("open local file error: %w", err)
+		return 0, err
 	}
 	defer source.Close()
 
@@ -323,6 +321,30 @@ func (c *SshClient) CopyLocalFileToRemote(ctx context.Context, localPath, remote
 	}
 	cleanup = false
 	return written, nil
+}
+
+func openUploadSource(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+	before, err := root.Stat(name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("stat local file: %w", err)
+	}
+	if !before.Mode().IsRegular() || before.Size() > maxSSHTransferBytes {
+		return nil, nil, errors.New("local file exceeds transfer limits")
+	}
+	source, err := root.OpenFile(name, os.O_RDONLY|uploadNonblock, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open local file: %w", err)
+	}
+	info, err := source.Stat()
+	if err != nil {
+		_ = source.Close()
+		return nil, nil, err
+	}
+	if !os.SameFile(info, before) || !info.Mode().IsRegular() || info.Size() > maxSSHTransferBytes {
+		_ = source.Close()
+		return nil, nil, errors.New("local upload source changed")
+	}
+	return source, info, nil
 }
 
 func (c *SshClient) resolveLocalTarget(localPath string) (pathguard.ResolvedPath, *os.Root, error) {

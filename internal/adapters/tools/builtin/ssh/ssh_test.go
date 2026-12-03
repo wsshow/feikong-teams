@@ -108,3 +108,36 @@ func TestCloseNilClients(t *testing.T) {
 		t.Fatalf("Close with nil clients returned error: %v", err)
 	}
 }
+
+func TestUploadSourceStaysInsideWorkspaceAfterValidation(t *testing.T) {
+	dir := t.TempDir()
+	name := "input"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("inside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "report")
+	if err := os.WriteFile(outside, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	f, _, err := openUploadSource(root, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	// 模拟在用户路径已解析、上传实际打开文件之前替换路径。
+	if err := os.Remove(filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, name)); err != nil {
+		t.Skip(err)
+	}
+	if f, _, err := openUploadSource(root, name); err == nil {
+		f.Close()
+		t.Fatal("accepted outside upload source")
+	}
+}

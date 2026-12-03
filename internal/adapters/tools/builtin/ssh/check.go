@@ -66,7 +66,7 @@ var checker = NewChecker()
 func isDangerous(cmd string) bool {
 	dangerous, reason := checker.IsDangerous(cmd)
 	if dangerous {
-		log.Printf("Detected dangerous command: %s, reason: %s", cmd, reason)
+		log.Printf("SSH command rejected: %s", reason)
 	}
 	return dangerous
 }
