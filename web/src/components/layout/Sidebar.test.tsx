@@ -83,7 +83,7 @@ test("only ordinary chats retain the header while mobile navigation remains avai
   await act(async () => { state.store.dispatch(state.chatActions.setActiveSession("ordinary")); });
   expect(container.querySelector("main > header")?.textContent).toContain("普通会话");
   expect(container.querySelector('main button[aria-label="分享会话"]')).not.toBeNull();
-  for (const panel of ["memory", "files", "schedules", "shares", "skills", "config"] as const) {
+  for (const panel of ["memory", "remote", "files", "schedules", "shares", "skills", "config"] as const) {
     await act(async () => { state.store.dispatch(state.appActions.setActivePanel(panel)); });
     expect(container.querySelector("main > header")).toBeNull();
     expect(container.querySelector('main button[aria-label="打开导航"]')).not.toBeNull();

@@ -284,6 +284,7 @@ func InitWithRuntime(state *appstate.State, runtime *handler.Runtime) (*gin.Engi
 	r.GET("/chat/:sessionID", serveIndex)
 	r.GET("/config", serveIndex)
 	r.GET("/files", serveIndex)
+	r.GET("/remote", serveIndex)
 	r.GET("/schedules", serveIndex)
 	r.GET("/skills", serveIndex)
 

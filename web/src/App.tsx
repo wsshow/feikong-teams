@@ -18,6 +18,7 @@ import type { AgentInfo, VersionInfo } from "@/types/api";
 const MemoryPanel = lazy(() => import("@/features/memory/MemoryPanel").then((module) => ({ default: module.MemoryPanel })));
 const ChatPage = lazy(() => import("@/features/chat/ChatPage").then((module) => ({ default: module.ChatPage })));
 const ConfigPanel = lazy(() => import("@/features/config/ConfigPanel").then((module) => ({ default: module.ConfigPanel })));
+const RemotePanel = lazy(() => import("@/features/remote/RemotePanel").then((module) => ({ default: module.RemotePanel })));
 const FileManager = lazy(() => import("@/features/files/FileManager").then((module) => ({ default: module.FileManager })));
 const LoginPage = lazy(() => import("@/features/auth/LoginPage").then((module) => ({ default: module.LoginPage })));
 const PreviewPage = lazy(() => import("@/features/preview/PreviewPage").then((module) => ({ default: module.PreviewPage })));
@@ -113,6 +114,8 @@ function Workspace() {
         return <MemoryPanel />;
       case "config":
         return <ConfigPanel />;
+      case "remote":
+        return <RemotePanel />;
       case "files":
         return <FileManager />;
       case "schedules":

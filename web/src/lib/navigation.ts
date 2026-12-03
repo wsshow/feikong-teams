@@ -4,6 +4,7 @@ import { assistantSessionID } from "./assistant";
 export function panelFromPath(path: string): AppPanel {
   if (path === "/memory") return "memory";
   if (path === "/config") return "config";
+  if (path === "/remote") return "remote";
   if (path === "/files") return "files";
   if (path === "/schedules") return "schedules";
   if (path === "/shares") return "shares";
@@ -33,6 +34,8 @@ export function panelPath(panel: AppPanel) {
       return "/memory";
     case "config":
       return "/config";
+    case "remote":
+      return "/remote";
     case "files":
       return "/files";
     case "schedules":

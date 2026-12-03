@@ -11,7 +11,7 @@ import { assistantSessionID } from "@/lib/assistant";
 import { rememberChatEvent } from "@/features/chat/eventBuffer";
 import { applyPresentationUpdate, type PresentationSnapshot } from "@/types/presentation";
 
-export type AppPanel = "chat" | "config" | "files" | "schedules" | "shares" | "skills" | "memory";
+export type AppPanel = "chat" | "config" | "files" | "remote" | "schedules" | "shares" | "skills" | "memory";
 
 const initialChatState: ChatState = {
   activeSessionID: chatSessionIDFromPath(location.pathname),
