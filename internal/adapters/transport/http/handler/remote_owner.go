@@ -68,6 +68,20 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		OK(c, nil)
 	})
+	routes.GET("/workspaces/:id/terminal", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		entries, err := rt.RemoteCatalog.BrowserCommandActivity(c.Request.Context(), browserScope(c), c.Param("id"))
+		switch {
+		case errors.Is(err, appremote.ErrConnectFirst):
+			Fail(c, http.StatusPreconditionRequired, "请在当前浏览器连接目标服务器")
+		case errors.Is(err, port.ErrDenied):
+			Fail(c, http.StatusForbidden, "当前浏览器没有该工作空间的终端访问权")
+		case err != nil:
+			Fail(c, http.StatusInternalServerError, "无法获取命令输出")
+		default:
+			OK(c, entries)
+		}
+	})
 	routes.GET("/catalog", func(c *gin.Context) {
 		data, err := rt.RemoteCatalog.OwnerInventory(c.Request.Context())
 		if err != nil {

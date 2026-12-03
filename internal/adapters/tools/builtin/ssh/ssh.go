@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,7 +60,7 @@ func resolveKnownHostsPath(path string) (string, error) {
 	return absPath, nil
 }
 
-func runCommand(ctx context.Context, client *ssh.Client, shell string, outputLimit int64) ([]byte, bool, error) {
+func runCommand(ctx context.Context, client *ssh.Client, shell string, outputLimit int64, monitor io.Writer) ([]byte, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -75,8 +76,9 @@ func runCommand(ctx context.Context, client *ssh.Client, shell string, outputLim
 	}
 	defer session.Close()
 	output := &limitedSSHOutput{remaining: outputLimit}
-	session.Stdout = output
-	session.Stderr = output
+	sink := io.MultiWriter(output, monitor)
+	session.Stdout = sink
+	session.Stderr = sink
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}

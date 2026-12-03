@@ -40,6 +40,7 @@ func (ManualProbe) ConnectFiles(ctx context.Context, n domain.RouteNodeFacts, pa
 }
 
 type browserFiles struct {
+	monitor commandMonitor
 	outputs outputCache
 	link    probeLink
 	files   *sftp.Client
@@ -125,12 +126,12 @@ func (s *browserFiles) HostInfo(ctx context.Context, target domain.ReadTarget, d
 	if stats, err := s.files.StatVFS(target.Workspace.Root); err == nil {
 		info.Disk = &domain.DiskSpace{TotalBytes: stats.TotalSpace(), AvailableBytes: stats.Frsize * stats.Bavail}
 	}
-	output, truncated, err := runCommand(ctx, s.link.client, "uptime", 1024)
+	output, truncated, err := s.observeCommand(ctx, target.Workspace, "uptime", 1024)
 	if err == nil && !truncated {
 		info.Uptime = strings.TrimSpace(string(output))
 	}
 	if command != "" && ctx.Err() == nil {
-		raw, cut, err := runCommand(ctx, s.link.client, command, outputCaptureBytes)
+		raw, cut, err := s.observeCommand(ctx, target.Workspace, command, outputCaptureBytes)
 		info.DetailUnavailable = err != nil
 		if err == nil {
 			page := s.outputs.capture(target.Workspace, raw, cut)
@@ -212,7 +213,7 @@ func (s *browserFiles) RunCommand(ctx context.Context, target domain.ReadTarget,
 	if err := checkWorkspaceRoot(s.files, target.Workspace.Root); err != nil {
 		return nil, err
 	}
-	raw, truncated, err := runCommand(ctx, s.link.client, line, outputCaptureBytes)
+	raw, truncated, err := s.observeCommand(ctx, target.Workspace, line, outputCaptureBytes)
 	var exited *gossh.ExitError
 	code := 0
 	if err != nil {

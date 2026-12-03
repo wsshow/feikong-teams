@@ -16,6 +16,7 @@ type Workspace struct {
 
 // FileCapabilities 报告服务器声明的文件扩展和用户当前的应用内编辑权。
 type FileCapabilities struct {
+	ServiceActions     []string `json:"service_actions,omitempty"`
 	DiagnosticCommands []string `json:"diagnostic_commands,omitempty"`
 	AtomicCreate       bool     `json:"atomic_create"`
 	AtomicReplace      bool     `json:"atomic_replace"`

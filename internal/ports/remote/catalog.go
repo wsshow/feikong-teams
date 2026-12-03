@@ -125,6 +125,7 @@ type TextWriter interface {
 
 // BrowserFiles 绑定已认证的临时 SFTP 连接，供当前浏览器操作工作空间文件。
 type BrowserFiles interface {
+	CommandActivity(remote.Workspace) []remote.CommandActivity
 	Stat(context.Context, remote.ReadTarget, string) (*remote.DirectoryEntry, error)
 	ReadOutput(remote.Workspace, remote.OutputCursor) (*remote.OutputPage, error)
 	RunCommand(context.Context, remote.ReadTarget, remote.ManagedCommand) (*remote.CommandResult, error)

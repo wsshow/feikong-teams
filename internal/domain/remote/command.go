@@ -23,9 +23,14 @@ func DiagnosticCommand(name string) (ManagedCommand, bool) {
 
 var serviceUnit = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_@.-]{0,119}\.service$`)
 
-// ServiceCommand 为单个 systemd 服务构造重载或条件重启请求。
+// ServiceActions 返回可对单个 systemd 单元执行的管理动作。
+func ServiceActions() []string {
+	return []string{"start", "stop", "restart", "reload", "try-restart"}
+}
+
+// ServiceCommand 为单个 systemd 服务构造受支持的管理请求。
 func ServiceCommand(action, unit string) (ManagedCommand, bool) {
-	if !serviceUnit.MatchString(unit) || (action != "reload" && action != "try-restart") {
+	if !serviceUnit.MatchString(unit) || !slices.Contains(ServiceActions(), action) {
 		return ManagedCommand{}, false
 	}
 	return ManagedCommand{line: "systemctl --no-ask-password --no-pager " + action + " -- " + unit}, true
@@ -40,4 +45,15 @@ type CommandResult struct {
 	ExitCode  int    `json:"exit_code"`
 	Output    string `json:"output"`
 	Truncated bool   `json:"truncated"`
+}
+
+// CommandActivity 是浏览器连接中一次命令的有限实时快照。
+type CommandActivity struct {
+	ID        uint64 `json:"id"`
+	Command   string `json:"command"`
+	StartedAt int64  `json:"started_at"`
+	Finished  bool   `json:"finished"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	Output    string `json:"output"`
+	Truncated bool   `json:"truncated,omitempty"`
 }

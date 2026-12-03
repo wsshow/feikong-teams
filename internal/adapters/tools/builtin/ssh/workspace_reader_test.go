@@ -75,6 +75,10 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 					}
 					_, _ = channel.Write([]byte(output))
 					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "exec" && sub.Name == "systemctl --no-ask-password --no-pager restart -- web.service":
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte("fixture restart"))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "exec" && sub.Name == "systemctl --no-ask-password --no-pager reload -- web.service":
 					_ = req.Reply(true, nil)
 					_, _ = channel.Write([]byte("fixture reload"))

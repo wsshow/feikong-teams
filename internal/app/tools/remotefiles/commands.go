@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+
+	"fkteams/internal/app/config"
+	"fkteams/internal/runtime/approval"
 
 	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/app/tools/ask"
@@ -37,7 +41,7 @@ type execResult struct {
 type serviceInput struct {
 	WorkspaceID string `json:"workspace_id" jsonschema:"required"`
 	Unit        string `json:"unit" jsonschema:"description=一个精确的 .service 单元名称,required"`
-	Action      string `json:"action" jsonschema:"enum=reload,enum=try-restart,required"`
+	Action      string `json:"action" jsonschema:"enum=start,enum=stop,enum=restart,enum=reload,enum=try-restart,required"`
 }
 
 func commandTools(agent string) []rt.ToolDefinition {
@@ -89,10 +93,14 @@ func commandTools(agent string) []rt.ToolDefinition {
 		}
 		cmd, ok := domain.ServiceCommand(req.Action, req.Unit)
 		if !ok {
-			return &commandEntry{ErrorMessage: "请选择 reload 或 try-restart，并指定单个 .service 名称"}, nil
+			return &commandEntry{ErrorMessage: "请选择受支持的服务动作，并指定单个 .service 名称"}, nil
 		}
 		result := &commandEntry{WorkspaceID: req.WorkspaceID, Command: cmd.Line()}
 		result.CommandResult, err = c.AgentServiceControl(ctx, agent, req.WorkspaceID, req.Action, req.Unit, func(ctx context.Context, host domain.Host) bool {
+			auto := config.Get().Tools.Approval.AutoApprove
+			if slices.Contains(auto, approval.StoreCommand) || slices.Contains(auto, "all") {
+				return true
+			}
 			return ask.ConfirmOnce(ctx, fmt.Sprintf("在服务器 %q（%s）、工作空间 %q 执行 %q？", host.ID, host.Address, req.WorkspaceID, cmd.Line()), "执行服务操作")
 		})
 		if err != nil {
@@ -116,7 +124,7 @@ func commandTools(agent string) []rt.ToolDefinition {
 			return &outputResult{OutputPage: page}, nil
 		}},
 		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。可指定多台主机，每台按顺序执行。", Handler: run},
-		{Name: event.ActionRemoteServiceControl, Description: "经当前用户确认，在一台已连接服务器上重载或条件重启一个 systemd 服务。try-restart 只重启已运行的服务。", Handler: control},
+		{Name: event.ActionRemoteServiceControl, Description: "根据命令审批设置，在指定服务器启动、停止、重启或重载一个 systemd 服务。try-restart 只重启已运行的服务。", Handler: control},
 	}
 }
 

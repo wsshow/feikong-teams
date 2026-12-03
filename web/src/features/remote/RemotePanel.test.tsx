@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { authExpiredEvent } from "@/lib/auth-session";
 import { installDialogStub } from "@/test/dialog";
+import { RemoteTerminal } from "./RemoteTerminal";
 import { RemotePanel } from "./RemotePanel";
 
 test("expired authentication clears workspaces and discards pending responses", async () => {
@@ -389,6 +390,41 @@ test("a directory becomes a visible workspace and files can be opened without ty
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, globals);
+    dom.window.close();
+  }
+});
+
+test("terminal displays live text and drops it when permission expires", async () => {
+  const dom = new JSDOM("<main></main>", { url: "http://localhost/remote" });
+  const originals = Object.fromEntries(["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Reflect.get(globalThis, key)]));
+  const requests: string[] = [];
+  let poll: (() => void) | undefined;
+  dom.window.setTimeout = ((callback: () => void) => { poll = callback; return 1; }) as typeof dom.window.setTimeout;
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (url: string) => {
+      requests.push(url);
+      if (requests.length === 3) return Response.json({message:"授权已撤销"}, {status:403});
+      return Response.json({code:0, data:[{id:1, command:"uptime", started_at:1000,
+        finished: requests.length === 2, exit_code:requests.length === 2 ? 0 : undefined, output:"<b>远端内容</b>"}]});
+    },
+  });
+  const main = dom.window.document.querySelector("main")!;
+  const root = createRoot(main);
+  try {
+    await act(async () => root.render(<RemoteTerminal workspace={{id:"docs",host_id:"build",root:"/srv/docs"}}/>));
+    expect(requests[0]).toBe("/api/fkteams/remote/admin/workspaces/docs/terminal");
+    expect(main.textContent).toContain("执行中");
+    expect(main.querySelector("pre")?.textContent).toBe("<b>远端内容</b>");
+    expect(main.querySelector("b")).toBeNull();
+    await act(async () => { poll?.(); });
+    expect(main.textContent).toContain("退出码 0");
+    await act(async () => { poll?.(); });
+    expect(main.textContent).not.toContain("远端内容");
+    expect(main.querySelector("[role=alert]")?.textContent).toBe("授权已撤销");
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, originals);
     dom.window.close();
   }
 });

@@ -180,6 +180,9 @@ func (c *Catalog) AgentCapabilities(ctx context.Context, agent, id string) (*dom
 		}
 		caps := files.FileCapabilities()
 		canEdit, err := c.store.CanEdit(ctx, t.Workspace.ID, chain[0].ID)
+		if ctx.Value(callerKey{}).(callerAccess).editOwner {
+			caps.ServiceActions = domain.ServiceActions()
+		}
 		caps.TextEditGranted = canEdit
 		return &caps, err
 	})

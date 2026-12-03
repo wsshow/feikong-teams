@@ -834,6 +834,40 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if sent != 1 {
 			t.Fatalf("expected one confirmed dispatch, found %d", sent)
 		}
+		t.Run("configured command approval and terminal isolation", func(t *testing.T) {
+			before := config.Snapshot()
+			t.Cleanup(func() {
+				if err := config.Save(before); err != nil {
+					t.Error(err)
+				}
+			})
+			policy := config.Snapshot()
+			policy.Tools.Approval.AutoApprove = []string{"command"}
+			if err := config.Save(policy); err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Replace(serviceArgs, "reload", "restart", 1)
+			if out := chatTool(w, "remote_service_control", args); !strings.Contains(out, "fixture restart") {
+				t.Fatal(out)
+			}
+			select {
+			case <-prompts:
+				t.Fatal("unexpected approval prompt")
+			default:
+			}
+			if out := chatTool(&other, "remote_service_control", args); !strings.Contains(out, "error_message") {
+				t.Fatal("auto approval crossed login boundary")
+			}
+			const url = "remote/admin/workspaces/docs/terminal"
+			replay := w.request(t, "GET", url, nil, 200)
+			if !bytes.Contains(replay, []byte("fixture restart")) || !bytes.Contains(replay, []byte(`"exit_code":7`)) {
+				t.Fatal("missing command output")
+			}
+			other.request(t, "GET", url, nil, 428)
+			if replay := w.request(t, "GET", "remote/admin/workspaces/second-docs/terminal", nil, 200); bytes.Contains(replay, []byte("fixture restart")) {
+				t.Fatal("cross-workspace replay")
+			}
+		})
 		syncArgs := map[string]any{"source_workspace": "docs", "source_path": "another.txt", "target_workspace": "second-docs", "target_path": "copy.txt"}
 		syncFile := func() string {
 			t.Helper()
