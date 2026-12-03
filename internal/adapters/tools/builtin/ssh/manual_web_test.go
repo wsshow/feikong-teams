@@ -532,6 +532,53 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if authentications.Load() != 1 {
 		t.Fatal("file operations repeated SSH authentication")
 	}
+	t.Run("connected hosts keep independent sessions", func(t *testing.T) {
+		second, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer second.Close()
+		go func() {
+			for {
+				conn, err := second.Accept()
+				if err != nil {
+					return
+				}
+				go serveFixtureSession(conn, cfg)
+			}
+		}()
+		w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "second", Address: second.Addr().String()}, 200)
+		w.request(t, "POST", "remote/admin/workspaces", domain.Workspace{ID: "second-docs", HostID: "second", Root: root}, 200)
+		w.request(t, "POST", "remote/admin/hosts/second/password-login", map[string]any{"username": "reader", "password": []byte(password), "host_key": pin, "connect_files": true}, 200)
+		visible := chatTool(w, "remote_workspaces", "{}")
+		if !strings.Contains(visible, `"id":"docs"`) || !strings.Contains(visible, `"id":"second-docs"`) {
+			t.Fatal("both workspaces must be accessible to the same turn")
+		}
+		status := func(id, host string) {
+			t.Helper()
+			var info domain.HostInfo
+			output := chatTool(w, "remote_info", `{"workspace_id":"`+id+`"}`)
+			if err := json.Unmarshal([]byte(output), &info); err != nil || info.Workspace.HostID != host || info.User != "reader" || info.Uptime != "up 2 days" {
+				t.Fatalf("incorrect status for %s: %s", id, output)
+			}
+			if runtime.GOOS != "windows" && (info.Disk == nil || info.Disk.TotalBytes == 0) {
+				t.Fatal("missing disk statistics")
+			}
+		}
+		status("docs", "server")
+		status("second-docs", "second")
+		if output := chatTool(&other, "remote_info", `{"workspace_id":"docs"}`); !strings.Contains(output, "error_message") {
+			t.Fatal("another browser obtained host status")
+		}
+		w.request(t, "POST", "remote/admin/hosts/second/disconnect", nil, 200)
+		if output := chatTool(w, "remote_info", `{"workspace_id":"second-docs"}`); !strings.Contains(output, "error_message") {
+			t.Fatal("disconnected host returned status")
+		}
+		status("docs", "server")
+		if authentications.Load() != 2 {
+			t.Fatalf("expected one login per host, got %d", authentications.Load())
+		}
+	})
 	subject := domain.Principal{Kind: "user", ID: "operator"}
 	for _, allow := range []bool{false, true} {
 		w.request(t, "PUT", "remote/admin/workspaces/docs/grants", map[string]any{"subject": subject, "allow": allow}, 200)

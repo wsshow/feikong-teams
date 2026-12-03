@@ -104,6 +104,21 @@ func (c *Catalog) readFile(ctx context.Context, chain []domain.Principal, id, na
 	})
 }
 
+// AgentHostInfo 查询本回合已连接工作空间的主机状态。
+func (c *Catalog) AgentHostInfo(ctx context.Context, agent, id string) (*domain.HostInfo, error) {
+	catalog, chain, err := DirectAccess(ctx, agent)
+	if err != nil || c != catalog {
+		return nil, port.ErrDenied
+	}
+	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteHostInfo, true, true, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.HostInfo, error) {
+		files, ok := source.(port.BrowserFiles)
+		if !ok {
+			return nil, ErrConnectFirst
+		}
+		return files.HostInfo(ctx, t)
+	})
+}
+
 // ListBrowserDirectory 以当前用户的读取授权列举目录，空路径表示工作空间根目录。
 func (c *Catalog) ListBrowserDirectory(ctx context.Context, user domain.Principal, id, name, after string) (*domain.DirectoryPage, error) {
 	if user.Kind != "user" {
@@ -217,6 +232,9 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	}
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, browser)
+	if err == nil && action == event.ActionRemoteHostInfo && lease == nil {
+		err = ErrConnectFirst
+	}
 	if err != nil {
 		c.mu.Unlock()
 		return zero, err

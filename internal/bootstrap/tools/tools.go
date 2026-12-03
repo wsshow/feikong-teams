@@ -79,7 +79,7 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 
 	taskService := apptask.NewService(taskstore.NewStore(documents, filepath.Join(appdata.Dir(), "assistant", "tasks.json")))
 	registrations := []apptools.ToolGroupRegistration{
-		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "浏览和读取远程文件，个人助手可在已连接的工作空间新建文本。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_read", "remote_list_dir", "remote_create_text"}},
+		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "浏览和读取远程文件，个人助手可在已连接的工作空间新建文本。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_info", "remote_read", "remote_list_dir", "remote_create_text"}},
 			Factory: func(ctx apptools.ToolResolveContext) ([]runtimeport.Tool, error) {
 				return remotefiles.GetTools(ctx.AgentID)
 			}},

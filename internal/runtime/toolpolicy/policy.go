@@ -47,6 +47,7 @@ var toolPolicies = map[string]ToolPolicy{
 
 	// 远程工作空间与 SSH 工具
 	"remote_workspaces":  readOnlyPolicy("", false),
+	"remote_info":        readOnlyPolicy("", false),
 	"remote_create_text": destructivePolicy(approval.StoreFile, false),
 	"remote_list_dir":    readOnlyPolicy("", false),
 	"remote_read":        readOnlyPolicy("", false),

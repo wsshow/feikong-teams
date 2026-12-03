@@ -14,6 +14,20 @@ type Workspace struct {
 	Root   string `json:"root"`
 }
 
+// HostInfo 描述当前连接的账号、工作空间磁盘和可用的运行时间信息。
+type HostInfo struct {
+	Workspace Workspace  `json:"workspace"`
+	User      string     `json:"user"`
+	Uptime    string     `json:"uptime,omitempty"`
+	Disk      *DiskSpace `json:"disk,omitempty"`
+}
+
+// DiskSpace 是工作空间所在文件系统的容量与普通用户可用字节数。
+type DiskSpace struct {
+	TotalBytes     uint64 `json:"total_bytes"`
+	AvailableBytes uint64 `json:"available_bytes"`
+}
+
 // Principal 标识由传输入口认证的调用者或受委派智能体。
 type Principal struct {
 	Kind string `json:"kind"`

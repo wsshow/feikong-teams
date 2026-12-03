@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	domain "fkteams/internal/domain/remote"
@@ -74,4 +75,23 @@ func (s *browserFiles) ReplaceText(ctx context.Context, t domain.ReadTarget, nam
 	stop := s.interruptOn(ctx)
 	defer stop()
 	return replaceWorkspaceText(s.files, t.Workspace.Root, name, version, data, authorize)
+}
+
+// HostInfo 复用已认证的 SSH 连接。远端仅支持 SFTP 时仍返回账号及可获取的磁盘容量。
+func (s *browserFiles) HostInfo(ctx context.Context, target domain.ReadTarget) (*domain.HostInfo, error) {
+	stop := s.interruptOn(ctx)
+	defer stop()
+	if err := checkWorkspaceRoot(s.files, target.Workspace.Root); err != nil {
+		return nil, err
+	}
+	info := &domain.HostInfo{Workspace: target.Workspace, User: s.link.client.User()}
+	if stats, err := s.files.StatVFS(target.Workspace.Root); err == nil {
+		info.Disk = &domain.DiskSpace{TotalBytes: stats.TotalSpace(), AvailableBytes: stats.Frsize * stats.Bavail}
+	}
+	client := SshClient{sshClient: s.link.client}
+	output, truncated, err := client.RunContext(ctx, "uptime", 1024)
+	if err == nil && !truncated {
+		info.Uptime = strings.TrimSpace(string(output))
+	}
+	return info, ctx.Err()
 }

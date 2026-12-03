@@ -57,21 +57,33 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 		if err != nil {
 			return
 		}
-		for req := range reqs {
-			var sub struct{ Name string }
-			if req.Type != "subsystem" || gossh.Unmarshal(req.Payload, &sub) != nil || sub.Name != "sftp" {
-				_ = req.Reply(false, nil)
-				continue
+		go func() {
+			defer channel.Close()
+			for req := range reqs {
+				var sub struct{ Name string }
+				if gossh.Unmarshal(req.Payload, &sub) != nil {
+					_ = req.Reply(false, nil)
+					continue
+				}
+				switch {
+				case req.Type == "exec" && sub.Name == "uptime":
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte("up 2 days\n"))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "subsystem" && sub.Name == "sftp":
+					_ = req.Reply(true, nil)
+					s, err := sftp.NewServer(channel, options...)
+					if err == nil {
+						_ = s.Serve()
+						_ = s.Close()
+					}
+				default:
+					_ = req.Reply(false, nil)
+					continue
+				}
+				return
 			}
-			_ = req.Reply(true, nil)
-			s, err := sftp.NewServer(channel, options...)
-			if err == nil {
-				_ = s.Serve()
-				_ = s.Close()
-			}
-			break
-		}
-		_ = channel.Close()
+		}()
 	}
 }
 
