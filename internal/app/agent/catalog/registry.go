@@ -298,9 +298,7 @@ func builtinAgentSpecs() []builtinAgentSpec {
 			displayName: "远程运维",
 			aliases:     []string{"小访", "visitor"},
 			teamMember:  true,
-			definition: func() common.Definition {
-				return visitor.DefaultDefinition("", "")
-			},
+			definition:  visitor.DefaultDefinition,
 		},
 		{
 			id:          "generalist",

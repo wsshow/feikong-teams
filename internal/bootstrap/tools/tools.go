@@ -30,6 +30,7 @@ import (
 	assistanttools "fkteams/internal/app/tools/assistant"
 	"fkteams/internal/app/tools/conversations"
 	memorytools "fkteams/internal/app/tools/memory"
+	"fkteams/internal/app/tools/remotefiles"
 	tasktools "fkteams/internal/app/tools/tasks"
 	runtimeport "fkteams/internal/ports/runtime"
 	storageport "fkteams/internal/ports/storage"
@@ -78,6 +79,10 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 
 	taskService := apptask.NewService(taskstore.NewStore(documents, filepath.Join(appdata.Dir(), "assistant", "tasks.json")))
 	registrations := []apptools.ToolGroupRegistration{
+		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程工作空间", Description: "读取用户与智能体共同获授权的远程文件。", Category: "文件", Builtin: true, IncludedTools: []string{"remote_workspaces", "remote_read"}},
+			Factory: func(ctx apptools.ToolResolveContext) ([]runtimeport.Tool, error) {
+				return remotefiles.GetTools(ctx.AgentID)
+			}},
 		{
 			Info:    apptools.ToolGroupInfo{Name: "tasks", DisplayName: "持续任务", Description: "保存用户目标、进展、下一步和交付结果，支持跨回合续办。", Category: "协作", Builtin: true, IncludedTools: []string{"task_list", "task_save"}},
 			Factory: func(apptools.ToolResolveContext) ([]runtimeport.Tool, error) { return tasktools.GetTools(taskService) },

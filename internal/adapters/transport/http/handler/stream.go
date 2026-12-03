@@ -93,7 +93,7 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 		}
 
 		// 创建任务并交给当前 HTTP runtime 的 stream hub 管理。
-		taskCtx, taskCancel := rt.newTaskContext(ctx)
+		taskCtx, taskCancel := rt.newTaskContext(rt.withRemoteCaller(ctx, RequestAuthToken(c), req.AgentName))
 		stream, created, queueErr := rt.Queues.RegisterIfIdle(taskstream.StreamConfig{
 			SessionID:  sessionID,
 			Cancel:     taskCancel,

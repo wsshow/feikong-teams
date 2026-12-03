@@ -126,7 +126,7 @@ func (rt *Runtime) WebSocketHandlerWithState(state *appstate.State) gin.HandlerF
 					_ = writeJSON(errorEventPayload("", "session_id is required"))
 					continue
 				}
-				if !rt.Go(func() { rt.handleChatMessage(sm, wsMsg, writeJSON, state) }) {
+				if !rt.Go(func() { rt.handleChatMessage(sm, wsMsg, writeJSON, state, wsToken) }) {
 					_ = writeJSON(errorEventPayload(wsMsg.SessionID, "HTTP runtime is shutting down"))
 				}
 
@@ -208,7 +208,7 @@ func (rt *Runtime) WebSocketHandlerWithState(state *appstate.State) gin.HandlerF
 // --- WebSocket 聊天处理 ---
 
 // handleChatMessage 处理 WebSocket 聊天消息
-func (rt *Runtime) handleChatMessage(sm *sessionManager, wsMsg WSMessage, writeJSON func(any) error, state *appstate.State) {
+func (rt *Runtime) handleChatMessage(sm *sessionManager, wsMsg WSMessage, writeJSON func(any) error, state *appstate.State, wsToken string) {
 	sessionID := wsMsg.SessionID
 	mode := wsMsg.Mode
 	if mode == "" {
@@ -280,6 +280,7 @@ func (rt *Runtime) handleChatMessage(sm *sessionManager, wsMsg WSMessage, writeJ
 		return
 	}
 
+	taskCtx = rt.withRemoteCaller(taskCtx, wsToken, wsMsg.AgentName)
 	// 构建输入消息
 	recorder, releaseRecorder := rt.acquireRecorder(sessionID)
 	defer releaseRecorder()

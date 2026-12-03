@@ -107,3 +107,16 @@ func (rt *Runtime) RemoteGrantHandler() gin.HandlerFunc {
 		}
 	}
 }
+
+// 在 Runner 解析完成后绑定用户，避免缓存声明捕获会话身份。
+func (rt *Runtime) withRemoteCaller(ctx context.Context, token, agent string) context.Context {
+	auth := config.Get().Server.Auth
+	if agent == "" || rt.RemoteCatalog == nil || !auth.Enabled || auth.Validate() != nil || !validateAuthToken(token, auth) {
+		return ctx
+	}
+	user := auth.Username
+	return appremote.WithDirectAccess(ctx, rt.RemoteCatalog, user, agent, func() bool {
+		current := config.Get().Server.Auth
+		return current.Enabled && current.Username == user && current.Validate() == nil && validateAuthToken(token, current)
+	})
+}

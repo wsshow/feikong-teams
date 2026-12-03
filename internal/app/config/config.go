@@ -946,16 +946,10 @@ func GenerateExample() error {
 				{
 					ID:          "remote",
 					Name:        "远程运维",
-					Description: "远程运维专家，负责通过 SSH 管理服务器、执行命令和传输文件。",
+					Description: "读取已授权的远程工作空间资料。",
 					Prompt:      "",
-					Tools:       []string{"ssh"},
-					SSH: &AgentSSH{
-						Host:           "ip:port",
-						Username:       "your_ssh_user",
-						Password:       "your_ssh_password",
-						KnownHostsFile: "~/.ssh/known_hosts",
-					},
-					Enabled: false,
+					Tools:       []string{"remote"},
+					Enabled:     false,
 				},
 				{
 					ID:          "generalist",

@@ -113,7 +113,8 @@ func resolveTools(ctx context.Context, def Definition, cleaner *resources.Cleane
 		toolList = append(toolList, builtinTools...)
 	}
 
-	namedTools, err := resolveNamedToolGroups(ctx, def.ToolNames, cleaner)
+	namedCtx := tools.WithResolveContextPatch(ctx, tools.ToolResolveContext{AgentID: def.Name})
+	namedTools, err := resolveNamedToolGroups(namedCtx, def.ToolNames, cleaner)
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ fkteams remote revoke-read docs user alice
 
 侧栏“远程资源”（/remote）展示当前账号的工作空间、主机和根目录，可刷新授权列表。Web 与 API 模式通过 `GET /api/fkteams/remote/workspaces` 查询当前登录用户获准读取的工作空间。使用现有登录 Cookie 或 Bearer 凭据，响应中每项包括 id、host_id 和 root。未授权任何工作空间时返回空列表。Web 登录关闭时此接口返回 HTTP 401。当前 Web 登录使用配置中的单个用户。
 
-目录操作本身不拨号，不导入旧 Agent SSH 配置。已有 ssh 工具继续使用原有配置，目录授权只作用于接入新目录的入口。
+目录操作本身不拨号，不导入旧 Agent SSH 配置。自定义角色的旧 ssh 工具继续使用原有配置。内置 @remote 使用下文的只读工作空间工具。
 
 ## 通过 SFTP 下载已知路径的文件
 
@@ -33,3 +33,9 @@ fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FING
 ## 运行中授权与撤权
 
 本机管理员可在启动服务前执行 `fkteams remote manager-add alice` 授予指定 Web 用户管理工作空间读取授权的权限。登录后调用 `PUT /api/fkteams/remote/workspaces/docs/read-grants`，请求体示例为 `{"subject":{"kind":"user","id":"alice"},"allow":false}`。allow 为 true 时授予权限，为 false 时撤销。管理权限和文件读取权限分别检查。已认证但未获管理权限的用户收到 HTTP 403。变更与操作人审计同时提交，撤权也会中止相关的在途文件读取。使用 `manager-remove` 可移除该用户的管理权限。
+
+## 在对话中读取文件
+
+在智能体配置中启用“远程运维”。将同一工作空间的读取权限分别授予当前登录用户和 agent 类型的 remote 主体。在 Web 对话中直接选中该智能体，指定工作空间 ID 和文件相对路径。remote_workspaces 返回两份授权的交集，remote_read 返回至多 16 KiB 的 UTF-8 文本并标记截断。工具调用不接受自报用户或 Agent 身份。
+
+此入口支持已登录 Web 用户明确选择的直接智能体请求（HTTP、SSE、WebSocket）。Runner 可以复用，用户身份每次执行时绑定。自动委派、调度、消息通道和未提供该身份的 CLI 调用会拒绝读取。新生成的配置示例使用 remote 工具组，不含 SSH 密码字段。若需沿用旧工具，请核对自定义角色的 ssh 配置及其独立权限范围。

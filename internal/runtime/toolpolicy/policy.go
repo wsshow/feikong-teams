@@ -45,11 +45,13 @@ var toolPolicies = map[string]ToolPolicy{
 	"process_stop":   destructivePolicy(approval.StoreCommand, false),
 	"dispatch_tasks": destructivePolicy(approval.StoreDispatch, false),
 
-	// SSH 工具
-	"ssh_list_dir": readOnlyPolicy("", false),
-	"ssh_download": destructivePolicy("", false),
-	"ssh_execute":  destructivePolicy("", false),
-	"ssh_upload":   destructivePolicy("", false),
+	// 远程工作空间与 SSH 工具
+	"remote_workspaces": readOnlyPolicy("", false),
+	"remote_read":       readOnlyPolicy("", false),
+	"ssh_list_dir":      readOnlyPolicy("", false),
+	"ssh_download":      destructivePolicy("", false),
+	"ssh_execute":       destructivePolicy("", false),
+	"ssh_upload":        destructivePolicy("", false),
 
 	// Bun 脚本
 	"bun_init_env":        destructivePolicy("", false),

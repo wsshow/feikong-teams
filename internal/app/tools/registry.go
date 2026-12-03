@@ -13,6 +13,7 @@ import (
 )
 
 type ToolResolveContext struct {
+	AgentID       string
 	WorkspaceDir  string
 	SessionsDir   string
 	RuntimeDir    string
@@ -177,6 +178,9 @@ func (r *ToolGroupRegistry) ResolveContextFor(ctx context.Context, cleaner *reso
 }
 
 func mergeResolveContext(base, patch ToolResolveContext) ToolResolveContext {
+	if patch.AgentID != "" {
+		base.AgentID = patch.AgentID
+	}
 	if patch.WorkspaceDir != "" {
 		base.WorkspaceDir = patch.WorkspaceDir
 	}

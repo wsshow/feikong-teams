@@ -5,6 +5,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
+	"fkteams/internal/adapters/storage/sqlite"
+	appremote "fkteams/internal/app/remote"
+	"fkteams/internal/app/tools/remotefiles"
+	rt "fkteams/internal/ports/runtime"
 	"net"
 	"os"
 	"path/filepath"
@@ -136,6 +141,65 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 	if err != nil || string(data) != "published" {
 		t.Fatalf("read %q: %v", data, err)
 	}
+	t.Run("authorized agent reads through real SFTP", func(t *testing.T) {
+		db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		catalog := appremote.NewCatalog(db, reader)
+		if err := catalog.CreateHost(ctx, domain.Host{ID: "target", Address: target.Address}); err != nil {
+			t.Fatal(err)
+		}
+		if err := catalog.CreateWorkspace(ctx, domain.Workspace{ID: "docs", HostID: "target", Root: root}); err != nil {
+			t.Fatal(err)
+		}
+		if err := catalog.SetReadProfile(ctx, "target", target.Profile); err != nil {
+			t.Fatal(err)
+		}
+		user := domain.Principal{Kind: "user", ID: "operator"}
+		if err := catalog.SetReadGrant(ctx, "docs", user, true); err != nil {
+			t.Fatal(err)
+		}
+		enabled := true
+		runCtx := appremote.WithDirectAccess(ctx, catalog, user.ID, "remote", func() bool { return enabled })
+		tools, err := remotefiles.GetTools("remote")
+		if err != nil {
+			t.Fatal(err)
+		}
+		invoke := func(callCtx context.Context, want bool) {
+			t.Helper()
+			result, err := tools[1].Invoke(callCtx, rt.ToolInvocation{Name: "remote_read", Arguments: `{"workspace_id":"docs","path":"doc"}`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out struct {
+				Text         string
+				ErrorMessage string `json:"error_message"`
+			}
+			if err := json.Unmarshal([]byte(result.Content), &out); err != nil {
+				t.Fatal(err)
+			}
+			if want && (out.Text != "published" || out.ErrorMessage != "") || !want && (out.Text != "" || out.ErrorMessage == "") {
+				t.Fatal("unexpected tool permission result")
+			}
+		}
+		invoke(runCtx, false)
+		agent := domain.Principal{Kind: "agent", ID: "remote"}
+		if err := catalog.SetReadGrant(ctx, "docs", agent, true); err != nil {
+			t.Fatal(err)
+		}
+		invoke(runCtx, true)
+		invoke(ctx, false)
+		invoke(appremote.WithDirectAccess(ctx, catalog, user.ID, "coder", func() bool { return true }), false)
+		enabled = false
+		invoke(runCtx, false)
+		enabled = true
+		if err := catalog.SetReadGrant(ctx, "docs", agent, false); err != nil {
+			t.Fatal(err)
+		}
+		invoke(runCtx, false)
+	})
 	for _, name := range []string{"../doc", "link/file"} {
 		if _, err := reader.ReadFile(ctx, target, name); err == nil {
 			t.Fatalf("accepted %q", name)

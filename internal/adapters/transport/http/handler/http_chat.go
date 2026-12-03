@@ -87,7 +87,7 @@ func (rt *Runtime) ChatHandlerWithState(state *appstate.State) gin.HandlerFunc {
 		}
 
 		unlock := rt.lockSessionOperation(sessionID)
-		taskCtx, cancel := context.WithCancel(ctx)
+		taskCtx, cancel := context.WithCancel(rt.withRemoteCaller(ctx, RequestAuthToken(c), req.AgentName))
 		defer cancel()
 		stream, admitted, queueErr := rt.Queues.RegisterIfIdle(taskstream.StreamConfig{SessionID: sessionID, Cancel: cancel, Mode: mode, AgentName: req.AgentName, CleanupTTL: 5 * time.Minute, QueueDisabled: true})
 		if queueErr != nil {
