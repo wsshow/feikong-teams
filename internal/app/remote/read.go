@@ -180,8 +180,40 @@ func (c *Catalog) AgentCapabilities(ctx context.Context, agent, id string) (*dom
 		}
 		caps := files.FileCapabilities()
 		canEdit, err := c.store.CanEdit(ctx, t.Workspace.ID, chain[0].ID)
+		if err != nil {
+			return nil, err
+		}
+		caps.TerminalMode = "observe"
+		caps.SSHExec = "unconfirmed"
+		probe, _ := domain.DiagnosticCommand("uptime")
+		if result, e := files.RunCommand(ctx, t, probe); e == nil && result != nil {
+			caps.SSHExec = "available"
+		}
 		if ctx.Value(callerKey{}).(callerAccess).editOwner {
 			caps.ServiceActions = domain.ServiceActions()
+			caps.BuildProbe = "unconfirmed"
+			if ctx.Value(callerKey{}).(callerAccess).jobs != nil {
+				cmd, _ := domain.BuildCommand(event.ActionRemoteBuildProfiles, "", "", "")
+				if result, e := files.RunCommand(ctx, t, cmd); e == nil && result != nil && result.ExitCode == 0 {
+					caps.SSHExec = "available"
+					caps.BuildProbe = "available"
+					if result.Truncated {
+						caps.BuildProbe = "partial"
+					}
+					for line := range strings.SplitSeq(result.Output, "\n") {
+						fields := strings.Fields(line)
+						if len(fields) == 0 {
+							continue
+						}
+						profile, ok := strings.CutPrefix(fields[0], "fkteams-build-")
+						if ok {
+							if name, ok := strings.CutSuffix(profile, "@.service"); ok && domain.ValidBuildProfile(name) {
+								caps.BuildProfiles = append(caps.BuildProfiles, name)
+							}
+						}
+					}
+				}
+			}
 		}
 		caps.TextEditGranted = canEdit
 		return &caps, err
@@ -326,6 +358,9 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 		if result, ok := any(data).(*domain.CommandResult); ok && result != nil && err == nil {
 			outcome = fmt.Sprintf("exit_%d", result.ExitCode)
 		}
+		if result, ok := any(data).(*BuildResult); ok && result != nil && result.CommandResult != nil && err == nil {
+			outcome = fmt.Sprintf("exit_%d", result.ExitCode)
+		}
 		if result, ok := any(data).(*TreeSyncResult); ok && result != nil && result.Failed != nil && err == nil {
 			outcome = "partial"
 		}
@@ -343,7 +378,7 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 	c.mu.Lock()
 	target, lease, err := c.fileTarget(ctx, id, chain, browser)
 	isWrite := action == event.ActionRemoteSyncApply || action == event.ActionRemoteUploadPrepare || action == event.ActionRemoteUploadPart || action == event.ActionRemoteUploadPublish || action == event.ActionRemoteUploadCleanup
-	if err == nil && (isWrite || action == event.ActionRemoteSyncTree || action == event.ActionRemoteStat || action == event.ActionRemoteOutputRead || action == event.ActionRemoteExec || action == event.ActionRemoteServiceControl || action == event.ActionRemoteHostInfo || action == event.ActionRemoteFind || action == event.ActionRemoteCapabilities || action == event.ActionRemoteSync || action == event.ActionRemoteDownloadBlock) && lease == nil {
+	if err == nil && (isWrite || needsBrowserLease(action)) && lease == nil {
 		err = ErrConnectFirst
 	}
 	if err != nil {
@@ -422,4 +457,29 @@ func (c *Catalog) AgentOutputPage(ctx context.Context, agent string, cursor doma
 		}
 		return files.ReadOutput(t.Workspace, cursor)
 	})
+}
+
+// 这些操作只能使用本回合绑定的浏览器连接，不能回退到后台读取身份。
+func needsBrowserLease(action string) bool {
+	switch action {
+	case event.ActionRemoteSyncTree,
+		event.ActionRemoteStat,
+		event.ActionRemoteOutputRead,
+		event.ActionRemoteExec,
+		event.ActionRemoteServiceControl,
+		event.ActionRemoteHostInfo,
+		event.ActionRemoteFind,
+		event.ActionRemoteCapabilities,
+		event.ActionRemoteSync,
+		event.ActionRemoteDownloadBlock,
+		event.ActionRemoteBuildProfiles,
+		event.ActionRemoteBuildList,
+		event.ActionRemoteBuildStart,
+		event.ActionRemoteBuildGet,
+		event.ActionRemoteBuildOutput,
+		event.ActionRemoteBuildCancel:
+		return true
+	default:
+		return false
+	}
 }

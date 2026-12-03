@@ -16,6 +16,13 @@ type Workspace struct {
 
 // FileCapabilities 报告服务器声明的文件扩展和用户当前的应用内编辑权。
 type FileCapabilities struct {
+	SSHExec            string   `json:"ssh_exec"`
+	BuildProfiles      []string `json:"build_profiles,omitempty"`
+	BuildProbe         string   `json:"build_probe,omitempty"`
+	TerminalMode       string   `json:"terminal_mode"`
+	GeneralShell       bool     `json:"general_shell"`
+	InteractivePTY     bool     `json:"interactive_pty"`
+	PortForwarding     bool     `json:"port_forwarding"`
 	ServiceActions     []string `json:"service_actions,omitempty"`
 	DiagnosticCommands []string `json:"diagnostic_commands,omitempty"`
 	AtomicCreate       bool     `json:"atomic_create"`

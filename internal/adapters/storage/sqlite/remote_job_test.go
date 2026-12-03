@@ -373,3 +373,57 @@ func TestJobHistoryCursorAndOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBuildJobReopenKeepsRequestBoundToOriginalIdentity(t *testing.T) {
+	ctx := context.Background()
+	name := filepath.Join(t.TempDir(), "builds.db")
+	db, err := Open(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if db != nil {
+			db.Close()
+		}
+	}()
+	c := app.NewCatalog(db, nil)
+	if err := c.CreateHost(ctx, d.Host{ID: "build", Address: "localhost:22"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateWorkspace(ctx, d.Workspace{ID: "repo", HostID: "build", Root: "/srv/repo"}); err != nil {
+		t.Fatal(err)
+	}
+	job := d.BuildJob{ID: "sample", Workspace: "repo", Profile: "release", Created: 15, Dispatch: "unconfirmed"}
+	if err := db.ReserveBuild(ctx, "owner", "key", "identity", job); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = app.NewCatalog(db, nil)
+	got, pin, err := db.BuildByKey(ctx, "owner", "repo", "key")
+	if err != nil || got != job || pin != "identity" {
+		t.Fatal(got, pin, err)
+	}
+	if err := db.ReserveBuild(ctx, "owner", "key", "identity", job); err == nil {
+		t.Fatal("duplicated durable intent")
+	}
+	for _, denied := range []struct{ owner, pin string }{{"other", "identity"}, {"owner", "other"}} {
+		if _, err := db.BuildByID(ctx, denied.owner, "repo", denied.pin, job.ID); err == nil {
+			t.Fatal("read foreign job")
+		}
+		if rows, err := db.BuildList(ctx, denied.owner, "repo", denied.pin); err != nil || len(rows) != 0 {
+			t.Fatal(rows, err)
+		}
+	}
+	if err := c.DeleteWorkspace(ctx, "repo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.BuildByID(ctx, "owner", "repo", "identity", job.ID); err == nil {
+		t.Fatal("retained removed workspace binding")
+	}
+}

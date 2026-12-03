@@ -104,7 +104,7 @@ func hostTools(agent string) []rt.ToolDefinition {
 	return []rt.ToolDefinition{
 		{Name: "remote_info", Description: "查询指定工作空间的 SSH 登录账号、运行时间和磁盘容量，可选操作系统、结构化负载和内存指标、进程或服务列表。缺少的字段表示远端未提供。", Handler: info},
 		{Name: "remote_hosts", Description: "按服务器列出本回合可访问的工作空间和目标标识。", Handler: hosts},
-		{Name: "remote_capabilities", Description: "查看指定连接实际声明的文件扩展及当前用户的应用内编辑权限。", Handler: capabilities},
+		{Name: "remote_capabilities", Description: "探测 SSH 执行和已部署的构建模板，列出文件扩展、编辑权限、终端和转发能力。", Handler: capabilities},
 		{Name: "remote_info_many", Description: "并发查询多个工作空间对应服务器的账号、磁盘及运行时间；按请求顺序分别返回结果和错误。", Handler: infoMany},
 	}
 }

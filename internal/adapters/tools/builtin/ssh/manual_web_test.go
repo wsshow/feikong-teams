@@ -635,7 +635,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if got := call("remote_find", map[string]string{"workspace_id": "docs", "path": "../escape"}); !strings.Contains(got, "error_message") {
 			t.Fatal("escaped root")
 		}
-		if got := call("remote_capabilities", input); !strings.Contains(got, `"text_edit_granted":true`) {
+		if got := call("remote_capabilities", input); !strings.Contains(got, `"text_edit_granted":true`) || !strings.Contains(got, `"build_profiles":["release"]`) || !strings.Contains(got, `"interactive_pty":false`) {
 			t.Fatal(got)
 		}
 		transfer := map[string]string{"workspace_id": "docs", "remote_path": "another.txt", "local_path": "copy.txt"}
@@ -886,6 +886,66 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			if out := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"web.service","signal":"HUP"}`); !strings.Contains(out, "fixture signal") {
 				t.Fatal(out)
 			}
+			t.Run("persistent build dispatch", func(t *testing.T) {
+				call := func(browser *probeWeb, name string, args map[string]string) string {
+					t.Helper()
+					raw, err := json.Marshal(args)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return runTool(browser, "remote", name, string(raw))
+				}
+				args := map[string]string{"workspace_id": "docs", "request_key": "weekly", "profile": "release"}
+				if got := call(w, "remote_build_profiles", args); !strings.Contains(got, "fkteams-build-release@.service") {
+					t.Fatal(got)
+				}
+				var submitted struct{ Job domain.BuildJob }
+				res := call(w, "remote_build_start", args)
+				if err := json.Unmarshal([]byte(res), &submitted); err != nil || submitted.Job.ID == "" || submitted.Job.Dispatch != "accepted" {
+					t.Fatal(res)
+				}
+				args["job_id"] = submitted.Job.ID
+				if got := call(w, "remote_build_start", args); !strings.Contains(got, submitted.Job.ID) || strings.Contains(got, "exit_code") {
+					t.Fatal("retried dispatch", got)
+				}
+				if got := call(w, "remote_build_list", args); !strings.Contains(got, submitted.Job.ID) {
+					t.Fatal(got)
+				}
+				if got := call(w, "remote_build_get", args); !strings.Contains(got, "ActiveState=active") {
+					t.Fatal(got)
+				}
+				if got := call(w, "remote_build_output", args); !strings.Contains(got, "build output") {
+					t.Fatal(got)
+				}
+				args["after"] = "s=ab;i=10"
+				if got := call(w, "remote_build_output", args); !strings.Contains(got, "build output") {
+					t.Fatal(got)
+				}
+				args["after"] = "invalid'cursor"
+				if got := call(w, "remote_build_output", args); !strings.Contains(got, "error_message") {
+					t.Fatal("invalid journal cursor accepted", got)
+				}
+				delete(args, "after")
+				if got := call(&other, "remote_build_output", args); !strings.Contains(got, "error_message") {
+					t.Fatal("cross-login read", got)
+				}
+				args["workspace_id"] = "second-docs"
+				if got := call(w, "remote_build_cancel", args); !strings.Contains(got, "error_message") {
+					t.Fatal("cross-workspace cancel", got)
+				}
+				args["workspace_id"] = "docs"
+				if got := call(w, "remote_build_cancel", args); !strings.Contains(got, "stop_requested") {
+					t.Fatal(got)
+				}
+				args["profile"] = "release; whoami"
+				if got := call(w, "remote_build_start", args); !strings.Contains(got, "error_message") {
+					t.Fatal("rebound key", got)
+				}
+				args["request_key"] = "second-submit"
+				if got := call(w, "remote_build_start", args); !strings.Contains(got, "error_message") {
+					t.Fatal("accepted invalid template", got)
+				}
+			})
 			const url = "remote/admin/workspaces/docs/terminal"
 			replay := w.request(t, "GET", url, nil, 200)
 			if !bytes.Contains(replay, []byte("fixture restart")) || !bytes.Contains(replay, []byte(`"exit_code":7`)) {

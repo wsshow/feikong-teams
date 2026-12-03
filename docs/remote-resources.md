@@ -30,7 +30,7 @@ fkteams remote revoke-read docs user alice
 
 | 操作 | 对话工具及行为 |
 | --- | --- |
-| 发现与状态 | `remote_hosts` 按主机列出可见工作空间，`remote_workspaces` 列出工作空间。用 `remote_capabilities` 查看 SFTP 扩展及应用编辑权限。`remote_info` 查询单个目标，`remote_info_many` 一次接收 1–16 个工作空间、至多 4 个并发，各自报告结果或错误。`detail=metrics` 返回可用的 1、5、15 分钟负载均值和总内存、可用内存字节数（Linux）。可选操作系统、进程名与 PID、systemd 服务列表，具体字段取决于远端环境。 |
+| 发现与状态 | `remote_hosts` 按主机列出可见工作空间，`remote_workspaces` 列出工作空间。用 `remote_capabilities` 查看 SSH exec 探测结果、已部署的构建模板、SFTP 扩展和编辑权限。`build_probe=partial` 表示模板列表预览被截断，可用 `remote_build_profiles` 分页读取。`remote_info` 查询单个目标，`remote_info_many` 一次接收 1–16 个工作空间、至多 4 个并发，各自报告结果或错误。`detail=metrics` 返回可用的 1、5、15 分钟负载均值和总内存、可用内存字节数（Linux）。可选操作系统、进程名与 PID、systemd 服务列表，具体字段取决于远端环境。 |
 | 远程命令 | `remote_exec` 接收工作空间 ID 列表和诊断命令列表，例如在 cc 和 staging 执行 `uptime`、`df -Pk`。可选命令见 `remote_capabilities`。每次至多 16 项，至多 4 个目标并发，按目标及命令分别返回退出码和合并输出，每页最多 8 KiB。服务器须允许 SSH exec。 |
 | 服务管理 | `remote_service_control` 可由实例所有者对明确的一台服务器和一个 systemd 服务执行 `start`、`stop`、`restart`、`reload` 或 `try-restart`。在配置的审批设置中开启“命令执行”自动批准后，服务操作沿用此设置；默认逐次确认。`try-restart` 只重启正在运行的服务，远程账号须已有对应权限。断线后可查询服务状态。`remote_process_signal` 可按精确的 unit 向该服务当前主进程发送 HUP、TERM、USR1 或 USR2，沿用相同的主机校验与审批。 |
 | 文件 | `remote_list_dir` 分页列目录，`remote_find` 搜索目录树、文件名通配符或 UTF-8 原文，返回属性与每文件最多 32 个匹配行号，并标记截断或跳过的项目。`remote_stat` 可直接查询文件或目录的属性。`remote_read` 与 `remote_read_many`（1–8 个路径）读取文本，每个文件每页最多 16 KiB。超过 1 MiB、至多 256 MiB 的普通文件可用 remote_download_start 下载。把 next_page 原样传给 remote_read 可续读同一版本，文件变化时需从头读取。完整读取会返回可用于 `remote_edit` 的内容版本。新文本用 `remote_create_text` 创建。 |
@@ -39,6 +39,12 @@ fkteams remote revoke-read docs user alice
 | 可恢复上传 | `remote_upload_start` 生成至多 16 MiB 的上传清单，绑定当前用户、主机指纹、SSH 账号和目标路径。实例所有者需有目标工作空间编辑权。可用 `remote_transfer_status/pause/resume/cancel` 管理。每个分块按初始内容哈希核对，恢复时复用已发送的块；最终核验并发布至新路径。服务重启后可在同一账号重新连接后续传。 |
 | 可恢复下载 | `remote_download_start` 确认远程源文件和本地目标，返回传输标识。`remote_transfer_resume` 按 1 MiB 分块接收并核验，`remote_transfer_status` 分别报告已接收和已核验的字节数，`remote_transfer_pause` 与 `remote_transfer_cancel` 可暂停或取消。每个用户最多有 8 项未完成下载，单文件最多 256 MiB。服务重启后，重新连接同一账号和主机，可凭工作空间及传输标识继续。完成核验后才创建目标，同名文件会保留。 |
 | 作业 | `remote_task_submit` 按稳定请求键提交后台文件版本核验，`remote_task_list`、`remote_task_get`、`remote_task_output`、`remote_task_cancel` 查询状态、读取状态变化和取消。后台工作进程使用工作空间的独立读取身份。 |
+
+## 在服务器后台运行构建
+
+构建服务器管理员可以将已有构建流程登记为 systemd 服务模板，例如 `fkteams-build-release@.service`。模板中的 `ExecStart` 选择部署好的构建入口，`WorkingDirectory` 指定项目目录，运行账号和资源限制由服务单元配置。助手通过 `remote_build_profiles` 查看该服务器已部署的模板，使用 `remote_build_start` 指定工作空间、模板名（例如 `release`）和本次构建的稳定请求键。构建提交遵循“命令执行”审批设置。
+
+受理后返回 `job_id`。SSH 断开或 fkteams 重启不影响已由 systemd 接管的构建。重新连接原主机和账号后，用 `remote_build_list` 找回记录，`remote_build_get` 查询单元状态及退出信息，`remote_build_output` 读取该实例的 journal，`remote_build_cancel` 请求停止。日志每批最多 40 条，末尾的 journal 游标可用于续读。作业可见的历史取决于远端日志保留策略。SQLite 仅记录作业归属、目标身份摘要和派发状态。`accepted` 表示 systemd 已受理，执行结果以单元状态和日志为准；派发结果未确认时，用原请求键重试不会启动第二个实例。服务受理和日志分页语义见 [systemctl](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html) 和 [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)。
 
 ## 在助手终端查看命令
 
@@ -121,7 +127,7 @@ SQLite 保存 AES-256-GCM 密文、公开的主机绑定及修订号。实例中
 | 管理员手动实连 | 两台跳板、两个目标分别完成认证，跳板各接受一次连接。断开第二台跳板时已连接目标失效；替换跳板指纹会阻止后续登录 | [隔离 SSH 服务实测](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
 | 密码与私钥托管 | Web 创建、轮换、移除，私钥口令校验，错误解锁文件在拨号前拒绝，存储重启后可重新解锁 | [真实 HTTP 与 SSH 验证](../internal/adapters/tools/builtin/ssh/manual_web_test.go)、[私钥及存储重启](../internal/adapters/tools/builtin/ssh/manual_probe_test.go) |
 | 跨请求跳板复用 | 管理会话隔离、并发建连合并、凭证轮换、上游失效、最后一个租约释放后的回收及服务关闭 | [租约测试](../internal/adapters/tools/builtin/ssh/probe_prefix_test.go)、[Web 实连测试](../internal/adapters/tools/builtin/ssh/manual_web_test.go) |
-| 后续阶段 | 持久命令作业、PTY、按 PID 管理任意进程、隧道及外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |
+| 后续阶段 | 通用 Shell 作业、PTY、按 PID 管理任意进程、隧道及外部 MCP Server 尚未交付 | 见[完整目标架构](remote-infrastructure-design.md) |
 
 ## Web 文本编辑
 

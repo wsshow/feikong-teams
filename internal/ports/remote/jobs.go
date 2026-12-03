@@ -8,6 +8,11 @@ import (
 
 // JobStore 保存按用户隔离的核验作业和恢复所需状态。
 type JobStore interface {
+	BuildByKey(context.Context, string, string, string) (remote.BuildJob, string, error)
+	ReserveBuild(context.Context, string, string, string, remote.BuildJob) error
+	BuildByID(context.Context, string, string, string, string) (remote.BuildJob, error)
+	BuildList(context.Context, string, string, string) ([]remote.BuildJob, error)
+	SetBuildDispatch(context.Context, string, string) error
 	WorkspaceJobs(context.Context, string, string) ([]remote.Job, error)
 	WorkspaceJob(context.Context, string, string, string) (remote.Job, error)
 	SetJobPolicy(context.Context, remote.JobPolicy) error

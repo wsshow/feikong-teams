@@ -47,6 +47,12 @@ var toolPolicies = map[string]ToolPolicy{
 
 	// 远程工作空间与 SSH 工具
 	"remote_workspaces":      readOnlyPolicy("", false),
+	"remote_build_profiles":  readOnlyPolicy("", false),
+	"remote_build_list":      readOnlyPolicy("", false),
+	"remote_build_get":       readOnlyPolicy("", false),
+	"remote_build_output":    readOnlyPolicy("", false),
+	"remote_build_start":     destructivePolicy(approval.StoreCommand, false),
+	"remote_build_cancel":    destructivePolicy(approval.StoreCommand, false),
 	"remote_task_submit":     destructivePolicy("", false),
 	"remote_task_list":       readOnlyPolicy("", false),
 	"remote_task_get":        readOnlyPolicy("", false),

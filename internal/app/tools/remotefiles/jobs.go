@@ -63,5 +63,31 @@ func jobTools(agent string) []rt.ToolDefinition {
 		}})
 	}
 
+	for _, spec := range []struct{ name, description string }{
+		{event.ActionRemoteBuildProfiles, "列出指定服务器为构建作业部署的 fkteams-build-<profile>@.service 模板。"},
+		{event.ActionRemoteBuildStart, "在指定主机后台启动构建。必填 workspace_id、profile、request_key。复用原始请求键可找回提交结果。"},
+		{event.ActionRemoteBuildList, "获取指定工作空间当前服务器及账号最近提交的构建实例。"},
+		{event.ActionRemoteBuildGet, "按 workspace_id 和 job_id 查询远端构建单元的运行状态、退出状态及时间。"},
+		{event.ActionRemoteBuildOutput, "按 workspace_id 和 job_id 查询构建日志，每次最多 40 条。文本快照可用 next_page 续读，末尾 -- cursor 的值传入 after 可取下一批。"},
+		{event.ActionRemoteBuildCancel, "按 workspace_id 和 job_id 请求 systemd 停止该构建实例，随后查询最终状态。"},
+	} {
+		definitions = append(definitions, rt.ToolDefinition{Name: spec.name, Description: spec.description, Handler: func(ctx context.Context, req *appremote.BuildRequest) (*buildResult, error) {
+			if req == nil {
+				return &buildResult{ErrorMessage: "请输入目标工作空间和构建参数"}, nil
+			}
+			result, err := appremote.AgentBuild(ctx, agent, spec.name, *req, func(ctx context.Context, host domain.Host, cmd domain.ManagedCommand) bool {
+				return confirmServiceCommand(req.WorkspaceID, cmd)(ctx, host)
+			})
+			if err != nil {
+				return &buildResult{ErrorMessage: "无法操作构建作业，请核对当前连接、作业标识、模板及命令审批；提交结果未确认时请使用原请求键查询"}, nil
+			}
+			return &buildResult{BuildResult: result}, nil
+		}})
+	}
 	return definitions
+}
+
+type buildResult struct {
+	*appremote.BuildResult
+	ErrorMessage string `json:"error_message,omitempty"`
 }

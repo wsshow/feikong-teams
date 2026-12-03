@@ -67,6 +67,23 @@ func serveFixtureSession(raw net.Conn, cfg *gossh.ServerConfig, options ...sftp.
 					continue
 				}
 				switch {
+				case req.Type == "exec" && strings.Contains(sub.Name, "fkteams-build-"):
+					var output string
+					switch {
+					case strings.Contains(sub.Name, "list-unit-files"):
+						output = "fkteams-build-release@.service static\n"
+					case strings.Contains(sub.Name, "--no-block start -- fkteams-build-release@"), strings.Contains(sub.Name, "--no-block stop -- fkteams-build-release@"):
+					case strings.Contains(sub.Name, "show --property="):
+						output = "ActiveState=active\nSubState=running\nInvocationID=fixture\n"
+					case strings.HasPrefix(sub.Name, "journalctl ") && strings.Contains(sub.Name, "_SYSTEMD_UNIT=fkteams-build-release@"):
+						output = "build output\n-- cursor: s=ab;i=10\n"
+					default:
+						_ = req.Reply(false, nil)
+						return
+					}
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte(output))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "exec" && (sub.Name == "uptime" || sub.Name == "uname -srm"):
 					_ = req.Reply(true, nil)
 					output := "up 2 days\n"

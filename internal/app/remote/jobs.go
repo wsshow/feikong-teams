@@ -12,18 +12,20 @@ import (
 	d "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
 	"fkteams/internal/runtime/log"
+	"fkteams/internal/runtime/resources"
 )
 
 // Jobs 执行用户显式提交的有界工作空间核验，作业的事实来源是持久存储。
 type Jobs struct {
-	catalog *Catalog
-	store   port.JobStore
-	mu      sync.Mutex
-	active  map[string]context.CancelFunc
-	stop    context.CancelFunc
-	stopErr error
-	done    chan struct{}
-	wake    chan struct{}
+	buildLocks resources.KeyedLocks
+	catalog    *Catalog
+	store      port.JobStore
+	mu         sync.Mutex
+	active     map[string]context.CancelFunc
+	stop       context.CancelFunc
+	stopErr    error
+	done       chan struct{}
+	wake       chan struct{}
 }
 
 // NewJobs 绑定实例级运行队列。
