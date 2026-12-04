@@ -156,7 +156,15 @@ export interface MCPServerConfig {
   transport?: string;
 }
 
+export interface RemoteServiceRule {
+  host: string;
+  unit: string;
+  action: string;
+  decision: "confirm" | "manual";
+}
+
 export interface ToolApprovalConfig {
+  remote_service_rules?: RemoteServiceRule[];
   auto_approve?: string[];
 }
 

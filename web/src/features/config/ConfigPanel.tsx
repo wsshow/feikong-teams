@@ -17,6 +17,7 @@ import { IntegrationLogin, ServiceControls } from "./IntegrationLogin";
 import { ToolsTab, JavaScriptTab } from "./IntegrationEditors";
 import { SectionTitle, TextField, NumberField, SelectField, ModeField, ToggleField, StringListField, MetricCard } from "./ConfigFields";
 
+import { RemoteServiceRules } from "./RemoteServiceRules";
 import { ConfigEditingProvider, ConfigEditCard } from "./ConfigEditor";
 
 export type ConfigTab = "models" | "server" | "agents" | "roundtable" | "deep" | "memory" | "channels" | "permissions" | "tools" | "javascript" | "other";
@@ -348,7 +349,7 @@ export function PermissionsTab({ draft, updateDraft, saving }: EditorProps) {
           <ToggleField label={saving ? "弹出审批框（保存中）" : "弹出审批框"} checked={popupEnabled} disabled={saving} onChange={setPopupEnabled} />
           {!popupEnabled ? (
             <div className="rounded-lg border border-destructive/35 bg-destructive/5 px-3 py-2 text-sm leading-6 text-destructive">
-              审批框已关闭，危险命令、外部文件访问、Git 写操作和任务分发会自动允许。
+              通用工具审批已关闭。远程服务操作仍按「远程服务规则」处理。
             </div>
           ) : null}
           <div className="grid gap-3 md:grid-cols-2">
@@ -368,9 +369,10 @@ export function PermissionsTab({ draft, updateDraft, saving }: EditorProps) {
           <Button variant="outline" onClick={() => setDisableApprovalConfirmOpen(false)}>取消</Button>
           <Button variant="destructive" onClick={() => { setAutoApprove(["all"]); setDisableApprovalConfirmOpen(false); }}>确认关闭</Button>
         </div>}>
-        <p className="text-sm leading-6 text-muted-foreground">关闭后，危险命令、外部文件访问、Git 写操作和任务分发将自动允许，不再等待人工确认。请仅在可信环境中使用。</p>
+        <p className="text-sm leading-6 text-muted-foreground">关闭后，通用命令、外部文件访问、Git 写操作和任务分发会自动允许。远程服务操作仍按「远程服务规则」处理。</p>
       </Dialog>
       </ConfigEditCard>
+      <RemoteServiceRules draft={draft} updateDraft={updateDraft} saving={saving}/>
     </div>
   );
 }

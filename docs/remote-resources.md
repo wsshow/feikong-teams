@@ -31,8 +31,8 @@ fkteams remote revoke-read docs user alice
 | 操作 | 对话工具及行为 |
 | --- | --- |
 | 发现与状态 | `remote_hosts` 列出当前对话已连接的服务器和可见工作空间，`remote_workspaces` 列出工作空间。用 `remote_capabilities` 查看 SSH exec 探测结果、已部署的构建模板、SFTP 扩展和编辑权限。`build_probe=partial` 表示模板列表预览被截断，可用 `remote_build_profiles` 分页读取。`remote_info` 查询单个目标，`remote_info_many` 一次接收 1–16 个主机或共享工作空间、至多 4 个并发，各自报告结果或错误。`detail=metrics` 返回可用的 1、5、15 分钟负载均值和总内存、可用内存字节数（Linux）。可选操作系统、进程名与 PID、systemd 服务列表，具体字段取决于远端环境。 |
-| 远程命令 | `remote_exec` 接收主机或工作空间 ID 列表及诊断命令列表，例如在 cc 和 staging 执行 `uptime`、`df -Pk`。可选命令见 `remote_capabilities`。每次至多 16 项，至多 4 个目标并发，按目标及命令分别返回退出码和合并输出，每页最多 8 KiB。服务器须允许 SSH exec。 |
-| 服务管理 | `remote_service_control` 可由实例所有者对明确的一台服务器和一个 systemd 服务执行 `start`、`stop`、`restart`、`reload` 或 `try-restart`。在配置的审批设置中开启“命令执行”自动批准后，服务操作沿用此设置；默认逐次确认。`try-restart` 只重启正在运行的服务，远程账号须已有对应权限。断线后可查询服务状态。`remote_process_signal` 可按精确的 unit 向该服务当前主进程发送 HUP、TERM、USR1 或 USR2，沿用相同的主机校验与审批。 |
+| 远程命令 | `remote_exec` 接收主机或工作空间 ID 列表及诊断命令列表，例如在 cc 和 staging 执行 `uptime`、`df -Pk`。可选命令见 `remote_capabilities`。还可按服务名查询，例如 `systemctl is-active nginx.service`、`systemctl is-enabled nginx.service`。每次至多 16 项，至多 4 个目标并发，按目标及命令分别返回退出码和合并输出，每页最多 8 KiB。服务器须允许 SSH exec。 |
+| 服务管理 | `remote_service_control` 和 `remote_process_signal` 接收一台服务器的 `host_id` 或共享目录的 `workspace_id`。可启动、停止、重启、重载单个服务，或向主进程发送 HUP、TERM、USR1、USR2。助手使用当前所有者的 SSH 连接，执行前解析 systemd 规范单元名，规则匹配和审批均绑定实际主机和服务。 |
 | 文件 | `remote_list_dir` 分页列目录，`remote_find` 搜索目录树、文件名通配符或 UTF-8 原文，返回属性与每文件最多 32 个匹配行号，并标记截断或跳过的项目。`remote_stat` 可直接查询文件或目录的属性。`remote_read` 与 `remote_read_many`（1–8 个路径）读取文本，每个文件每页最多 16 KiB。超过 1 MiB、至多 256 MiB 的普通文件可用 remote_download_start 下载。把 next_page 原样传给 remote_read 可续读同一版本，文件变化时需从头读取。完整读取会返回可用于 `remote_edit` 的内容版本。新文本用 `remote_create_text` 创建。 |
 | 单文件传输和同步 | `remote_upload` 将本地工作空间的普通文件上传至新路径，二进制文件由已启用编辑权限的实例所有者确认，`remote_download` 将远程普通文件下载至新的本地路径。单文件上限 1 MiB，写入前确认。`remote_sync` 比较两个工作空间的单个文本，默认只返回差异类型、字节数和双方版本。提交时重新核验版本，确认后写入目标。 |
 | 目录同步 | 用 `remote_sync_tree` 指定源与目标工作空间和目录。留空 `apply_version` 可预览，传回 `version` 并确认后创建目录、发布新文件或按版本更新已有文件。保留目标独有文件，普通文件支持二进制；排除链接及内部暂存项。每次最多 128 项、单文件 1 MiB、源数据合计 16 MiB。中途冲突可按失败路径重新预览。 |
@@ -40,9 +40,21 @@ fkteams remote revoke-read docs user alice
 | 可恢复下载 | `remote_download_start` 确认远程源文件和本地目标，返回传输标识。`remote_transfer_resume` 按 1 MiB 分块接收并核验，`remote_transfer_status` 分别报告已接收和已核验的字节数，`remote_transfer_pause` 与 `remote_transfer_cancel` 可暂停或取消。每个用户最多有 8 项未完成下载，单文件最多 256 MiB。服务重启后，重新连接同一账号和主机，可凭工作空间及传输标识继续。完成核验后才创建目标，同名文件会保留。 |
 | 作业 | `remote_task_submit` 按稳定请求键提交后台文件版本核验，`remote_task_list`、`remote_task_get`、`remote_task_output`、`remote_task_cancel` 查询状态、读取状态变化和取消。后台工作进程使用工作空间的独立读取身份。 |
 
+## 远程服务操作规则
+
+在 **配置 → 权限 → 远程服务规则** 查看内置规则，添加、编辑或移除自定义规则后点击 **确认并保存**。
+
+| 内置处理方式 | 适用操作 |
+| --- | --- |
+| 直接执行 | 日常只读诊断、普通应用服务的启动与重载 |
+| 管理员当次确认 | 停止、重启、仅重启运行中的服务、发送服务进程信号，以及内置 SSH、网络与防火墙服务的变更 |
+| 管理员亲自执行 | 整机关机与重启、内置系统电源和睡眠单元 |
+
+自定义规则针对服务变更，按服务器连接 ID、服务名与操作匹配。例如为 `production` 的 `api-*.service` 添加「重载 → 管理员确认」，测试机上的普通重载仍直接执行。主机填 `*` 表示全部主机，服务名支持 `*` 通配，建议填写规范单元名。规则既匹配调用时使用的名字，也匹配 systemd 返回的规范名称。「仅管理员手动」优先于「管理员确认」。关闭通用工具审批框后，远程服务规则仍生效。服务器上自定义服务及构建模板的实际行为由其部署配置决定。
+
 ## 在服务器后台运行构建
 
-构建服务器管理员可以将已有构建流程登记为 systemd 服务模板，例如 `fkteams-build-release@.service`。模板中的 `ExecStart` 选择部署好的构建入口，`WorkingDirectory` 指定项目目录，运行账号和资源限制由服务单元配置。助手通过 `remote_build_profiles` 查看该服务器已部署的模板，使用 `remote_build_start` 指定工作空间、模板名（例如 `release`）和本次构建的稳定请求键。构建提交遵循“命令执行”审批设置。
+构建服务器管理员可以将已有构建流程登记为 systemd 服务模板，例如 `fkteams-build-release@.service`。模板中的 `ExecStart` 选择部署好的构建入口，`WorkingDirectory` 指定项目目录，运行账号和资源限制由服务单元配置。助手通过 `remote_build_profiles` 查看该服务器已部署的模板，使用 `remote_build_start` 指定工作空间、模板名（例如 `release`）和本次构建的稳定请求键。启动与取消构建同时检查对应服务实例的启动或停止规则。构建提交另沿用“命令执行”审批设置，取消构建需要管理员当次确认。
 
 受理后返回 `job_id`。SSH 断开或 fkteams 重启不影响已由 systemd 接管的构建。重新连接原主机和账号后，用 `remote_build_list` 找回记录，`remote_build_get` 查询单元状态及退出信息，`remote_build_output` 读取该实例的 journal，`remote_build_cancel` 请求停止。日志每批最多 40 条，末尾的 journal 游标可用于续读。作业可见的历史取决于远端日志保留策略。SQLite 仅记录作业归属、目标身份摘要和派发状态。`accepted` 表示 systemd 已受理，执行结果以单元状态和日志为准；派发结果未确认时，用原请求键重试不会启动第二个实例。服务受理和日志分页语义见 [systemctl](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html) 和 [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)。
 

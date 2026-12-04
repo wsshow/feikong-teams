@@ -76,6 +76,17 @@ func serveFixtureWithGate(raw net.Conn, cfg *gossh.ServerConfig, gate <-chan str
 					_, _ = channel.Write([]byte("live-host-output"))
 					<-gate
 					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "exec" && strings.HasPrefix(sub.Name, "systemctl --no-pager show --property=Id --value -- "):
+					name := strings.TrimPrefix(sub.Name, "systemctl --no-pager show --property=Id --value -- ")
+					switch name {
+					case "maintenance.service":
+						name = "systemd-poweroff.service"
+					case "site.service":
+						name = "web.service"
+					}
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte(name + "\n"))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "exec" && strings.Contains(sub.Name, "fkteams-build-"):
 					var output string
 					switch {
@@ -100,6 +111,10 @@ func serveFixtureWithGate(raw net.Conn, cfg *gossh.ServerConfig, gate <-chan str
 						output = "fixture system\n"
 					}
 					_, _ = channel.Write([]byte(output))
+					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
+				case req.Type == "exec" && sub.Name == "systemctl --no-pager is-active -- web.service":
+					_ = req.Reply(true, nil)
+					_, _ = channel.Write([]byte("active\n"))
 					_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Code uint32 }{0}))
 				case req.Type == "exec" && sub.Name == "systemctl --no-ask-password --no-pager kill --kill-who=main --signal=HUP -- web.service":
 					_ = req.Reply(true, nil)

@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	domainremote "fkteams/internal/domain/remote"
 	"net/url"
 	"strconv"
 
@@ -71,5 +72,5 @@ func (c *Config) ValidateRuntime() error {
 	if r.SummaryTokens != nil && (*r.SummaryTokens < 1 || *r.SummaryTokens > 1<<31-1) {
 		return errors.New("invalid summary token threshold")
 	}
-	return nil
+	return domainremote.ValidateServiceRules(c.Tools.Approval.RemoteServiceRules)
 }

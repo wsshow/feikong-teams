@@ -1,6 +1,7 @@
 package config
 
 import (
+	domainremote "fkteams/internal/domain/remote"
 	"os"
 	"path/filepath"
 	"strings"
@@ -330,5 +331,36 @@ func TestGenerateExample(t *testing.T) {
 	}
 	if generated.Models[0].SupportsVision == nil || !*generated.Models[0].SupportsVision || generated.Models[1].SupportsVision == nil || *generated.Models[1].SupportsVision {
 		t.Fatal("generated vision settings were not preserved")
+	}
+}
+
+func TestRemoteServiceRulesSaveReloadAndValidation(t *testing.T) {
+	resetConfigForTest(t)
+	cfg := Snapshot()
+	rule := domainremote.ServiceRule{Host: "prod", Unit: "app-*.service", Action: "reload", Decision: domainremote.ServiceConfirm}
+	cfg.Tools.Approval.RemoteServiceRules = []domainremote.ServiceRule{rule}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := Reload(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := Snapshot()
+	if len(snapshot.Tools.Approval.RemoteServiceRules) != 1 || snapshot.Tools.Approval.RemoteServiceRules[0] != rule {
+		t.Fatal("rule lost during reload")
+	}
+	for _, bad := range []domainremote.ServiceRule{
+		{Host: "prod*", Unit: rule.Unit, Action: rule.Action, Decision: rule.Decision},
+		{Host: "prod", Unit: "bad/name", Action: rule.Action, Decision: rule.Decision},
+		{Host: "prod", Unit: rule.Unit, Action: "shell", Decision: rule.Decision},
+		{Host: "prod", Unit: rule.Unit, Action: rule.Action, Decision: "unrecognized"},
+	} {
+		snapshot.Tools.Approval.RemoteServiceRules[0] = bad
+		if err := Save(snapshot); err == nil {
+			t.Fatal("invalid rule was saved")
+		}
+		if Get().Tools.Approval.RemoteServiceRules[0] != rule {
+			t.Fatal("invalid rule modified active config")
+		}
 	}
 }

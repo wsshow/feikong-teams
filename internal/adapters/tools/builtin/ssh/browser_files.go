@@ -164,7 +164,7 @@ func (s *browserFiles) FileCapabilities() domain.FileCapabilities {
 	_, create := s.files.HasExtension("hardlink@openssh.com")
 	_, replace := s.files.HasExtension("posix-rename@openssh.com")
 	_, stats := s.files.HasExtension("statvfs@openssh.com")
-	return domain.FileCapabilities{DiagnosticCommands: domain.DiagnosticCommands(), AtomicCreate: create, AtomicReplace: replace, DiskStats: stats}
+	return domain.FileCapabilities{ServiceQueries: domain.ServiceQueries(), DiagnosticCommands: domain.DiagnosticCommands(), AtomicCreate: create, AtomicReplace: replace, DiskStats: stats}
 }
 
 // ReadBlock 在固定工作空间内读取已存在的普通文件，并核对读取前后的属性。

@@ -208,8 +208,10 @@ func (c *Catalog) agentCapabilities(ctx context.Context, agent, id string, byHos
 		if result, e := files.RunCommand(ctx, t, probe); e == nil && result != nil {
 			caps.SSHExec = "available"
 		}
-		if !byHost && ctx.Value(callerKey{}).(callerAccess).editOwner {
+		if ctx.Value(callerKey{}).(callerAccess).editOwner {
 			caps.ServiceActions = domain.ServiceActions()
+		}
+		if !byHost && ctx.Value(callerKey{}).(callerAccess).editOwner {
 			caps.BuildProbe = "unconfirmed"
 			if ctx.Value(callerKey{}).(callerAccess).jobs != nil {
 				cmd, _ := domain.BuildCommand(event.ActionRemoteBuildProfiles, "", "", "")
@@ -524,7 +526,7 @@ func needsBrowserLease(action string) bool {
 		event.ActionRemoteStat,
 		event.ActionRemoteOutputRead,
 		event.ActionRemoteExec,
-		event.ActionRemoteServiceControl,
+		event.ActionRemoteServiceIdentity, event.ActionRemoteServiceControl,
 		event.ActionRemoteHostInfo,
 		event.ActionRemoteFind,
 		event.ActionRemoteCapabilities,

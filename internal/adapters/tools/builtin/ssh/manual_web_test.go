@@ -900,7 +900,26 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if got := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"web.service","signal":"KILL"}`); !strings.Contains(got, "error_message") {
 			t.Fatal("accepted unlisted signal")
 		}
-		const serviceArgs = `{"workspace_id":"docs","action":"reload","unit":"web.service"}`
+		const serviceArgs = `{"workspace_id":"docs","action":"restart","unit":"web.service"}`
+		t.Run("normal changes and protected host power", func(t *testing.T) {
+			if got := chatTool(w, "remote_exec", `{"host_ids":["server"],"commands":["systemctl is-active web.service"]}`); !strings.Contains(got, "active") {
+				t.Fatal(got)
+			}
+			if got := chatTool(w, "remote_service_control", `{"host_id":"server","unit":"site.service","action":"reload"}`); !strings.Contains(got, "fixture reload") || !strings.Contains(got, "-- web.service") {
+				t.Fatal(got)
+			}
+			for _, unit := range []string{"systemd-poweroff.service", "maintenance.service"} {
+				if got := chatTool(w, "remote_service_control", `{"host_id":"server","unit":"`+unit+`","action":"start"}`); !strings.Contains(got, "管理员亲自") {
+					t.Fatal(got)
+				}
+			}
+			select {
+			case <-prompts:
+				t.Fatal("unexpected prompt for direct or manual-only operation")
+			default:
+			}
+		})
+
 		if got := chatTool(&other, "remote_service_control", serviceArgs); !strings.Contains(got, "error_message") {
 			t.Fatal("foreign session controlled service")
 		}
@@ -917,7 +936,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal("missing confirmation")
 		}
 		allow.Store(true)
-		if got := runTool(w, "remote", "remote_service_control", serviceArgs); !strings.Contains(got, "fixture reload") {
+		if got := runTool(w, "remote", "remote_service_control", serviceArgs); !strings.Contains(got, "fixture restart") {
 			t.Fatal(got)
 		}
 		select {
@@ -931,7 +950,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		}
 		sent := 0
 		for _, entry := range audited {
-			if entry.Action == event.ActionRemoteServiceDispatch && entry.Resource == "docs/reload/web.service" {
+			if entry.Action == event.ActionRemoteServiceDispatch && entry.Resource == "docs/restart/web.service" {
 				sent++
 			}
 		}
@@ -950,14 +969,14 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			if err := config.Save(policy); err != nil {
 				t.Fatal(err)
 			}
-			args := strings.Replace(serviceArgs, "reload", "restart", 1)
+			args := serviceArgs
 			if out := chatTool(w, "remote_service_control", args); !strings.Contains(out, "fixture restart") {
 				t.Fatal(out)
 			}
 			select {
 			case <-prompts:
-				t.Fatal("unexpected approval prompt")
 			default:
+				t.Fatal("missing approval for service restart")
 			}
 			if out := chatTool(&other, "remote_service_control", args); !strings.Contains(out, "error_message") {
 				t.Fatal("auto approval crossed login boundary")
@@ -965,6 +984,40 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			if out := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"web.service","signal":"HUP"}`); !strings.Contains(out, "fixture signal") {
 				t.Fatal(out)
 			}
+			select {
+			case <-prompts:
+			default:
+				t.Fatal("missing signal approval")
+			}
+			t.Run("custom rules match canonical name and host", func(t *testing.T) {
+				policy.Tools.Approval.RemoteServiceRules = []domain.ServiceRule{{Host: "server", Unit: "web.service", Action: "reload", Decision: domain.ServiceConfirm}}
+				if err := config.Save(policy); err != nil {
+					t.Fatal(err)
+				}
+				allow.Store(false)
+				args := `{"host_id":"server","unit":"site.service","action":"reload"}`
+				if got := chatTool(w, "remote_service_control", args); !strings.Contains(got, "未确认") {
+					t.Fatal(got)
+				}
+				select {
+				case <-prompts:
+				default:
+					t.Fatal("missing custom approval")
+				}
+				allow.Store(true)
+				policy.Tools.Approval.RemoteServiceRules[0].Decision = domain.ServiceManual
+				if err := config.Save(policy); err != nil {
+					t.Fatal(err)
+				}
+				if got := chatTool(w, "remote_service_control", args); !strings.Contains(got, "亲自执行") {
+					t.Fatal(got)
+				}
+				select {
+				case <-prompts:
+					t.Fatal("manual service rule unexpectedly offered approval")
+				default:
+				}
+			})
 			t.Run("persistent build dispatch", func(t *testing.T) {
 				call := func(browser *probeWeb, name string, args map[string]string) string {
 					t.Helper()
@@ -1016,6 +1069,20 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 				if got := call(w, "remote_build_cancel", args); !strings.Contains(got, "stop_requested") {
 					t.Fatal(got)
 				}
+				select {
+				case <-prompts:
+				default:
+					t.Fatal("build stop bypassed approval")
+				}
+				policy.Tools.Approval.RemoteServiceRules = []domain.ServiceRule{{Host: "server", Unit: "fkteams-build-*", Action: "start", Decision: domain.ServiceManual}}
+				if err := config.Save(policy); err != nil {
+					t.Fatal(err)
+				}
+				args["request_key"] = "manual-template"
+				if got := call(w, "remote_build_start", args); !strings.Contains(got, "error_message") {
+					t.Fatal("build start bypassed service rule", got)
+				}
+				args["request_key"] = "weekly"
 				args["profile"] = "release; whoami"
 				if got := call(w, "remote_build_start", args); !strings.Contains(got, "error_message") {
 					t.Fatal("rebound key", got)
@@ -1136,7 +1203,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal("another browser obtained host status")
 		}
 		disconnectOnConfirm.Store(true)
-		if got := chatTool(w, "remote_service_control", strings.Replace(serviceArgs, "docs", "second-docs", 1)); !strings.Contains(got, "error_message") || strings.Contains(got, "fixture reload") {
+		if got := chatTool(w, "remote_service_control", strings.Replace(serviceArgs, "docs", "second-docs", 1)); !strings.Contains(got, "error_message") || strings.Contains(got, "fixture restart") {
 			t.Fatal("disconnected lease dispatched", got)
 		}
 		select {

@@ -75,9 +75,7 @@ func jobTools(agent string) []rt.ToolDefinition {
 			if req == nil {
 				return &buildResult{ErrorMessage: "请输入目标工作空间和构建参数"}, nil
 			}
-			result, err := appremote.AgentBuild(ctx, agent, spec.name, *req, func(ctx context.Context, host domain.Host, cmd domain.ManagedCommand) bool {
-				return confirmServiceCommand(req.WorkspaceID, cmd)(ctx, host)
-			})
+			result, err := appremote.AgentBuild(ctx, agent, spec.name, *req, confirmServiceChange)
 			if err != nil {
 				return &buildResult{ErrorMessage: "无法操作构建作业，请核对当前连接、作业标识、模板及命令审批；提交结果未确认时请使用原请求键查询"}, nil
 			}

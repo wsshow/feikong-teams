@@ -5,7 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fkteams/internal/app/config"
+	"fkteams/internal/runtime/approval"
 	"io/fs"
+	"slices"
 	"time"
 
 	"fkteams/internal/app/workspace"
@@ -101,7 +104,37 @@ func AgentBuild(ctx context.Context, agent, action string, req BuildRequest, con
 		result.Job = &job
 		if write {
 			host := d.Host{ID: t.Workspace.HostID, Address: t.Address}
-			if confirm == nil || !confirm(ctx, host, command) {
+			unit := d.BuildUnit(job.Profile, job.ID)
+			canonical, err := resolveService(ctx, t, reader, unit)
+			if err != nil {
+				return nil, err
+			}
+			if canonical.unit != unit {
+				return nil, port.ErrDenied
+			}
+			operation := "start"
+			if action == event.ActionRemoteBuildCancel {
+				operation = "stop"
+			}
+			decision := serviceDecision(host.ID, unit, canonical.unit, operation)
+			// 构建另外沿用通用命令审批偏好，自动批准不能放宽服务规则。
+			auto := config.Get().Tools.Approval.AutoApprove
+			if decision == d.ServiceDirect && !slices.Contains(auto, approval.StoreCommand) && !slices.Contains(auto, "all") {
+				decision = d.ServiceConfirm
+			}
+			if err := authorizeService(ctx, decision, host, command, confirm); err != nil {
+				return nil, err
+			}
+			if decision == d.ServiceConfirm {
+				verified, err := resolveService(ctx, t, reader, unit)
+				if err != nil {
+					return nil, err
+				}
+				if verified.unit != unit {
+					return nil, port.ErrDenied
+				}
+			}
+			if current := serviceDecision(host.ID, unit, unit, operation); current == d.ServiceManual || current == d.ServiceConfirm && decision != d.ServiceConfirm {
 				return nil, port.ErrDenied
 			}
 			if _, _, err := DirectAccess(ctx, agent); err != nil {

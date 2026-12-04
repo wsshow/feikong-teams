@@ -21,6 +21,9 @@ var journalCursor = regexp.MustCompile(`^[A-Za-z0-9=;:._+-]+$`)
 // ValidBuildProfile 校验构建模板名的可配置部分。
 func ValidBuildProfile(name string) bool { return buildProfile.MatchString(name) }
 
+// BuildUnit 返回构建作业对应的 systemd 模板实例名称。
+func BuildUnit(profile, id string) string { return "fkteams-build-" + profile + "@" + id + ".service" }
+
 // BuildCommand 仅构造管理员部署的构建模板实例命令和当前作业的日志查询。
 func BuildCommand(action, profile, id, cursor string) (ManagedCommand, bool) {
 	const ctl = "systemctl --no-pager --no-ask-password "
@@ -30,7 +33,7 @@ func BuildCommand(action, profile, id, cursor string) (ManagedCommand, bool) {
 	if !ValidBuildProfile(profile) || !buildID.MatchString(id) {
 		return ManagedCommand{}, false
 	}
-	unit := "fkteams-build-" + profile + "@" + id + ".service"
+	unit := BuildUnit(profile, id)
 	var line string
 	switch action {
 	case event.ActionRemoteBuildStart:

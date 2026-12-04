@@ -24,6 +24,7 @@ type FileCapabilities struct {
 	InteractivePTY     bool     `json:"interactive_pty"`
 	PortForwarding     bool     `json:"port_forwarding"`
 	ServiceActions     []string `json:"service_actions,omitempty"`
+	ServiceQueries     []string `json:"service_queries,omitempty"`
 	DiagnosticCommands []string `json:"diagnostic_commands,omitempty"`
 	AtomicCreate       bool     `json:"atomic_create"`
 	AtomicReplace      bool     `json:"atomic_replace"`

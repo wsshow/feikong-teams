@@ -173,6 +173,16 @@ export function normalizeConfig(config: AppConfig): AppConfig {
 
 export function normalizeConfigForSave(config: AppConfig): AppConfig {
   const next = normalizeConfig(config);
+  for (const [index, rule] of (next.tools?.approval?.remote_service_rules || []).entries()) {
+    rule.host = rule.host.trim();
+    rule.unit = rule.unit.trim();
+    if (rule.host !== "*" && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(rule.host)) {
+      throw new Error(`规则 ${index + 1} 的服务器请填写连接 ID 或 *`);
+    }
+    if (!/^[A-Za-z0-9*@_.-]{1,128}$/.test(rule.unit) || (!rule.unit.includes("*") && !/^[A-Za-z0-9][A-Za-z0-9_@.-]{0,119}\.service$/.test(rule.unit))) {
+      throw new Error(`规则 ${index + 1} 请填写完整服务名或包含 * 的服务名模式`);
+    }
+  }
   next.agents = {
     ...(next.agents || {}),
     items: (next.agents?.items || []).flatMap((agent) => {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fkteams/internal/app/appdata"
+	domainremote "fkteams/internal/domain/remote"
 	hookport "fkteams/internal/ports/hooks"
 	"fkteams/internal/runtime/atomicfile"
 
@@ -388,7 +389,8 @@ type ToolSettings struct {
 
 // ToolApprovalSettings 工具审批配置。
 type ToolApprovalSettings struct {
-	AutoApprove []string `toml:"auto_approve" json:"auto_approve"`
+	RemoteServiceRules []domainremote.ServiceRule `toml:"remote_service_rules" json:"remote_service_rules"`
+	AutoApprove        []string                   `toml:"auto_approve" json:"auto_approve"`
 }
 
 // JavaScriptTool 描述一个由 goja 执行的自定义工具。
@@ -769,6 +771,7 @@ func cloneConfig(cfg *Config) *Config {
 			}
 		}
 	}
+	cloned.Tools.Approval.RemoteServiceRules = append([]domainremote.ServiceRule(nil), cfg.Tools.Approval.RemoteServiceRules...)
 	cloned.Tools.Approval.AutoApprove = append([]string(nil), cfg.Tools.Approval.AutoApprove...)
 	cloned.JavaScript.Tools = append([]JavaScriptTool(nil), cfg.JavaScript.Tools...)
 	for i := range cloned.JavaScript.Tools {
@@ -1028,7 +1031,8 @@ func GenerateExample() error {
 		Deep: DefaultDeep(),
 		Tools: ToolSettings{
 			Approval: ToolApprovalSettings{
-				AutoApprove: []string{},
+				AutoApprove:        []string{},
+				RemoteServiceRules: []domainremote.ServiceRule{},
 			},
 			MCPServers: []MCPServer{
 				{

@@ -190,6 +190,27 @@ test.each([
   expect(container.querySelector("input, textarea")).toBeNull();
 });
 
+test("remote service rules support adding, editing, cancelling and removing a saved rule", async () => {
+  await click("权限");
+  await click("编辑远程服务规则");
+  await click("添加规则", dialog());
+  await click("确认并保存", dialog());
+  expect(writes).toHaveLength(0);
+  expect(dialog().textContent).toContain("完整服务名");
+  await change("服务器", "production");
+  await change("服务名", "api-*.service");
+  await click("确认并保存", dialog());
+  expect(writes[0].tools?.approval?.remote_service_rules).toEqual([{host:"production",unit:"api-*.service",action:"reload",decision:"confirm"}]);
+  await click("编辑远程服务规则");
+  await change("服务名", "other.service");
+  await click("取消", dialog());
+  await click("编辑远程服务规则");
+  expect(dialog().querySelector<HTMLInputElement>('[aria-label="服务名"]')?.value).toBe("api-*.service");
+  await click("删除规则 1", dialog());
+  await click("确认并保存", dialog());
+  expect(writes[1].tools?.approval?.remote_service_rules).toEqual([]);
+});
+
 test("permission edits retain the confirmation boundary and cancel without writing", async () => {
   await click("权限");
   await click("编辑权限审批");

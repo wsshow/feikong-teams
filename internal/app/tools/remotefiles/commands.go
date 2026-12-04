@@ -4,11 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
-
-	"fkteams/internal/app/config"
-	"fkteams/internal/runtime/approval"
 
 	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/app/tools/ask"
@@ -41,29 +37,33 @@ type execResult struct {
 	ErrorMessage string         `json:"error_message,omitempty"`
 }
 type serviceInput struct {
-	WorkspaceID string `json:"workspace_id" jsonschema:"required"`
-	Unit        string `json:"unit" jsonschema:"description=一个精确的 .service 单元名称,required"`
-	Action      string `json:"action" jsonschema:"enum=start,enum=stop,enum=restart,enum=reload,enum=try-restart,required"`
+	appremote.ServiceTarget
+	Unit   string `json:"unit" jsonschema:"description=一个精确的 .service 单元名称,required"`
+	Action string `json:"action" jsonschema:"enum=start,enum=stop,enum=restart,enum=reload,enum=try-restart,required"`
 }
 
 type signalInput struct {
-	WorkspaceID string `json:"workspace_id" jsonschema:"required"`
-	Unit        string `json:"unit" jsonschema:"description=主进程所属的精确 systemd 服务名,required"`
-	Signal      string `json:"signal" jsonschema:"enum=HUP,enum=TERM,enum=USR1,enum=USR2,required"`
+	appremote.ServiceTarget
+	Unit   string `json:"unit" jsonschema:"description=主进程所属的精确 systemd 服务名,required"`
+	Signal string `json:"signal" jsonschema:"enum=HUP,enum=TERM,enum=USR1,enum=USR2,required"`
 }
 
-func confirmServiceCommand(workspaceID string, cmd domain.ManagedCommand) func(context.Context, domain.Host) bool {
-	return func(ctx context.Context, host domain.Host) bool {
-		auto := config.Get().Tools.Approval.AutoApprove
-		if slices.Contains(auto, approval.StoreCommand) || slices.Contains(auto, "all") {
-			return true
-		}
-		return ask.ConfirmOnce(ctx, fmt.Sprintf("在服务器 %q（%s）、工作空间 %q 执行 %q？", host.ID, host.Address, workspaceID, cmd.Line()), "执行服务操作")
+func confirmServiceChange(ctx context.Context, host domain.Host, cmd domain.ManagedCommand) bool {
+	return ask.ConfirmOnce(ctx, fmt.Sprintf("在服务器 %q（%s）执行 %q？", host.ID, host.Address, cmd.Line()), "执行服务操作")
+}
+func serviceEntry(target appremote.ServiceTarget, result *appremote.ServiceResult, err error) *commandEntry {
+	entry := &commandEntry{HostID: target.HostID, WorkspaceID: target.WorkspaceID}
+	if err != nil {
+		entry.ErrorMessage = commandError(err)
+		return entry
 	}
+	entry.Command = result.Command
+	entry.CommandResult = result.CommandResult
+	return entry
 }
 
 func commandTools(agent string) []rt.ToolDefinition {
-	commands := strings.Join(domain.DiagnosticCommands(), "、")
+	commands := strings.Join(domain.DiagnosticCommands(), "、") + "，以及 systemctl is-active/is-enabled/is-failed <服务名>"
 	run := func(ctx context.Context, req *execInput) (*execResult, error) {
 		if req == nil || (len(req.HostIDs) == 0) == (len(req.WorkspaceIDs) == 0) {
 			return &execResult{ErrorMessage: "请选择服务器列表或共享工作空间列表"}, nil
@@ -122,16 +122,8 @@ func commandTools(agent string) []rt.ToolDefinition {
 		if err != nil || req == nil {
 			return &commandEntry{ErrorMessage: "需要当前网页登录和已连接的工作空间"}, nil
 		}
-		cmd, ok := domain.ServiceCommand(req.Action, req.Unit)
-		if !ok {
-			return &commandEntry{ErrorMessage: "请选择受支持的服务动作，并指定单个 .service 名称"}, nil
-		}
-		result := &commandEntry{WorkspaceID: req.WorkspaceID, Command: cmd.Line()}
-		result.CommandResult, err = c.AgentServiceControl(ctx, agent, req.WorkspaceID, req.Action, req.Unit, confirmServiceCommand(req.WorkspaceID, cmd))
-		if err != nil {
-			result.ErrorMessage = commandError(err)
-		}
-		return result, nil
+		result, err := c.AgentServiceControl(ctx, agent, req.ServiceTarget, req.Action, req.Unit, confirmServiceChange)
+		return serviceEntry(req.ServiceTarget, result, err), nil
 	}
 	return []rt.ToolDefinition{
 		{Name: event.ActionRemoteProcessSignal, Description: "经命令审批向指定 systemd 服务当前的主进程发送信号。", Handler: func(ctx context.Context, req *signalInput) (*commandEntry, error) {
@@ -139,16 +131,8 @@ func commandTools(agent string) []rt.ToolDefinition {
 			if err != nil || req == nil {
 				return &commandEntry{ErrorMessage: "需要当前网页登录和已连接的工作空间"}, nil
 			}
-			cmd, ok := domain.ServiceSignal(req.Unit, req.Signal)
-			if !ok {
-				return &commandEntry{ErrorMessage: "请指定单个 .service 和允许的信号"}, nil
-			}
-			result := &commandEntry{WorkspaceID: req.WorkspaceID, Command: cmd.Line()}
-			result.CommandResult, err = c.AgentServiceSignal(ctx, agent, req.WorkspaceID, req.Unit, req.Signal, confirmServiceCommand(req.WorkspaceID, cmd))
-			if err != nil {
-				result.ErrorMessage = commandError(err)
-			}
-			return result, nil
+			result, err := c.AgentServiceSignal(ctx, agent, req.ServiceTarget, req.Unit, req.Signal, confirmServiceChange)
+			return serviceEntry(req.ServiceTarget, result, err), nil
 		}},
 		{Name: event.ActionRemoteOutputRead, Description: "把上一页返回的 next_page 原样传入，续读同一次采集。使用相同的工作空间连接；快照过期或断开后需重新查询。", Handler: func(ctx context.Context, req *domain.OutputCursor) (*outputResult, error) {
 			c, _, err := appremote.DirectAccess(ctx, agent)
@@ -162,12 +146,16 @@ func commandTools(agent string) []rt.ToolDefinition {
 			return &outputResult{OutputPage: page}, nil
 		}},
 		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。可指定多台主机，每台按顺序执行。", Handler: run},
-		{Name: event.ActionRemoteServiceControl, Description: "根据命令审批设置，在指定服务器启动、停止、重启或重载一个 systemd 服务。try-restart 只重启已运行的服务。", Handler: control},
+		{Name: event.ActionRemoteServiceControl, Description: "按远程服务规则，在指定服务器启动、停止、重启或重载单个 systemd 服务。选择 host_id 或 workspace_id。整机关机及重启由管理员亲自操作。try-restart 只重启已运行的服务。", Handler: control},
 	}
 }
 
 func commandError(err error) string {
 	switch {
+	case errors.Is(err, appremote.ErrOperatorPower):
+		return "整机关机、重启及电源操作由管理员亲自执行"
+	case errors.Is(err, appremote.ErrServiceManual):
+		return "远程服务规则要求管理员亲自执行此操作"
 	case errors.Is(err, appremote.ErrServiceUnconfirmed):
 		return "服务操作已尝试派发，结果未确认。请先查询服务状态，再决定是否重试"
 	case errors.Is(err, port.ErrDenied):
