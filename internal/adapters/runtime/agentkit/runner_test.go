@@ -52,7 +52,7 @@ func TestRunnerKeepsConcurrentSessionsIsolated(t *testing.T) {
 		t.Fatalf("model calls = %d", len(calls))
 	}
 	for _, call := range calls {
-		if len(call.Input) != 2 || call.Input[0].Role != domainmessage.RoleSystem || call.Input[0].Content != `当前智能体名称为 "shared"。` || call.Input[1].Role != domainmessage.RoleUser {
+		if len(call.Input) != 2 || call.Input[0].Role != domainmessage.RoleSystem || call.Input[0].Content != `你是 shared，现在正在执行任务。` || call.Input[1].Role != domainmessage.RoleUser {
 			t.Fatalf("unexpected shared history: %#v", call.Input)
 		}
 	}

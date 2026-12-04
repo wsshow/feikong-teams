@@ -92,7 +92,7 @@ func (r *Runner) execute(ctx context.Context, definition *agent, history []*sche
 		return history, err
 	}
 	cfg := definition.config
-	cfg.SystemPrompt = strings.TrimSpace(cfg.SystemPrompt + fmt.Sprintf("\n当前智能体名称为 %q。", cfg.Name))
+	cfg.SystemPrompt = strings.TrimSpace(cfg.SystemPrompt + fmt.Sprintf("\n你是 %s，现在正在执行任务。", cfg.Name))
 	cfg.History = history
 	cfg.CheckPointStore = r.store
 	observation := c.observeModel(cfg.Model, cfg.Name, r.streaming)
