@@ -85,6 +85,7 @@ func TestReadKeysAreIsolatedAndCannotEnterOtherRoutes(t *testing.T) {
 			t.Fatalf("workspace isolation for %s", user)
 		}
 		request("PUT", list+"/alice/read-grants", key, 403)
+		request("POST", "/api/fkteams/remote/admin/hosts/server/terminals", key, 403)
 		request("GET", "/api/fkteams/config", key, 403)
 		request("POST", "/api/fkteams/stream/start", key, 403)
 	}

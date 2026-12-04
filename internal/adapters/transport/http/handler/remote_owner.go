@@ -52,6 +52,7 @@ func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
 // RegisterRemoteOwnerRoutes 接入实例所有者可用的目录用例。
 func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.Use(rt.RequireRemoteOwner)
+	rt.registerTerminalRoutes(routes)
 	routes.GET("/connected-hosts", func(c *gin.Context) { OK(c, rt.RemoteCatalog.ConnectedHosts(browserScope(c))) })
 	routes.GET("/hosts/:id/host-key", func(c *gin.Context) {
 		if rt.ManualProbe == nil {

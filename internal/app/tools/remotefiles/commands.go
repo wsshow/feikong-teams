@@ -84,8 +84,12 @@ func commandTools(agent string) []rt.ToolDefinition {
 			}
 			seen[id] = true
 		}
+		validate := domain.DiagnosticCommand
+		if len(req.HostIDs) > 0 && appremote.TerminalTask(ctx) {
+			validate = domain.SharedShellCommand
+		}
 		for _, cmd := range req.Commands {
-			if _, ok := domain.DiagnosticCommand(cmd); !ok {
+			if _, ok := validate(cmd); !ok {
 				return &execResult{ErrorMessage: "支持的完整诊断命令为 " + commands}, nil
 			}
 		}
@@ -145,13 +149,15 @@ func commandTools(agent string) []rt.ToolDefinition {
 			}
 			return &outputResult{OutputPage: page}, nil
 		}},
-		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。可指定多台主机，每台按顺序执行。", Handler: run},
+		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。与管理员共用终端时还支持 pwd、ls、ls -la 和 cd 路径。可指定多台主机，每台按顺序执行。", Handler: run},
 		{Name: event.ActionRemoteServiceControl, Description: "按远程服务规则，在指定服务器启动、停止、重启或重载单个 systemd 服务。选择 host_id 或 workspace_id。整机关机及重启由管理员亲自操作。try-restart 只重启已运行的服务。", Handler: control},
 	}
 }
 
 func commandError(err error) string {
 	switch {
+	case errors.Is(err, port.ErrTerminalBusy):
+		return "请让管理员回到当前 Shell 的空提示符后再接管"
 	case errors.Is(err, appremote.ErrOperatorPower):
 		return "整机关机、重启及电源操作由管理员亲自执行"
 	case errors.Is(err, appremote.ErrServiceManual):

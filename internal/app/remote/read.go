@@ -202,6 +202,13 @@ func (c *Catalog) agentCapabilities(ctx context.Context, agent, id string, byHos
 			}
 			caps.TextEditGranted = canEdit
 		}
+		if TerminalTask(ctx) {
+			caps.TerminalMode = "shared_pty"
+			caps.DiagnosticCommands = append(caps.DiagnosticCommands, "pwd", "ls", "ls -la", "cd <路径>")
+			caps.SSHExec = "available"
+			caps.ServiceActions = domain.ServiceActions()
+			return &caps, nil
+		}
 		caps.TerminalMode = "observe"
 		caps.SSHExec = "unconfirmed"
 		probe, _ := domain.DiagnosticCommand("uptime")

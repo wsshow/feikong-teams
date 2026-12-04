@@ -20,6 +20,7 @@ import (
 	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/app/tools/ask"
 	domainmessage "fkteams/internal/domain/message"
+	remoteport "fkteams/internal/ports/remote"
 	runtimeport "fkteams/internal/ports/runtime"
 	"fkteams/internal/runtime/events"
 
@@ -28,7 +29,13 @@ import (
 )
 
 // StreamStartRequest 启动流式任务请求
-type StreamStartRequest = ChatRequest
+type StreamStartRequest struct {
+	ChatRequest
+	Terminal *struct {
+		Host string `json:"host"`
+		ID   string `json:"id"`
+	} `json:"terminal,omitempty"`
+}
 
 // StreamStartHandler 启动流式任务（任务在后台执行，前端通过 SSE 订阅事件流）
 
@@ -48,6 +55,14 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 			return
 		}
 
+		if req.Terminal != nil {
+			if req.SessionID != "" || req.Terminal.Host == "" || req.Terminal.ID == "" || rt.RemoteCatalog == nil {
+				Fail(c, 400, "终端任务需要独立会话和已连接的主机")
+				return
+			}
+			req.AgentName = "remote"
+			req.Mode = "team"
+		}
 		sessionID := req.SessionID
 		if sessionID == "" {
 			sessionID = uuid.New().String()
@@ -95,6 +110,24 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 
 		// 创建任务并交给当前 HTTP runtime 的 stream hub 管理。
 		taskCtx, taskCancel := rt.newTaskContext(rt.withBrowserRemoteCaller(ctx, c, req.AgentName))
+		var releaseTerminal func()
+		if req.Terminal != nil {
+			taskCtx, releaseTerminal, err = rt.RemoteCatalog.BindTerminalTask(taskCtx, req.Terminal.Host, req.Terminal.ID, sessionID, taskCancel)
+			if err != nil {
+				taskCancel()
+				if errors.Is(err, remoteport.ErrTerminalBusy) {
+					Fail(c, 409, "请先回到当前 Bash 的空提示符")
+					return
+				}
+				Fail(c, 409, "终端已结束或已有助手任务")
+				return
+			}
+			defer func() {
+				if !executionTransferred {
+					releaseTerminal()
+				}
+			}()
+		}
 		stream, created, queueErr := rt.Queues.RegisterIfIdle(taskstream.StreamConfig{
 			SessionID:  sessionID,
 			Cancel:     taskCancel,
@@ -156,6 +189,10 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 		// 后台执行任务
 		if !rt.Go(func() {
 			defer releaseExecution()
+			if releaseTerminal != nil {
+				defer releaseTerminal()
+				defer taskCancel()
+			}
 			defer releaseRecorder()
 			rt.runStreamTask(taskCtx, stream, sessionID, r, recorder, turnInput, userDisplayText, manager, initialRunID)
 		}) {

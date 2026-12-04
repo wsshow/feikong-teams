@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ClipboardList, Download, FileText, FolderOpen, RefreshCcw, Server, Terminal } from "lucide-react";
 import { DirectoryBrowser } from "./DirectoryBrowser";
 import { Choice, Disclosure } from "./RemoteControls";
+import { TerminalDesk } from "./TerminalDesk";
 import { RemoteTerminal } from "./RemoteTerminal";
 import { WorkspaceJobs } from "./WorkspaceJobs";
 import { RemoteTextEditor } from "./RemoteTextEditor";
@@ -104,6 +105,7 @@ export function RemotePanel() {
   const [jobsRevision, setJobsRevision] = useState(0);
   const refreshJobs = () => setJobsRevision(value => value + 1);
   const [view, setView] = useState<"hosts" | "files" | "jobs" | "terminal">("hosts");
+  const [visitedTerminal, setVisitedTerminal] = useState(false);
   const [settings, setSettings] = useState<{section:string; host?:string}>();
   const [hostRevision,setHostRevision] = useState(0);
   const [revision, setRevision] = useState(0);
@@ -161,7 +163,7 @@ export function RemotePanel() {
             <Button className="px-2 sm:px-4" variant={view === "hosts" ? "secondary" : "ghost"} aria-pressed={view === "hosts"} onClick={() => setView("hosts")}><Server className="size-4"/>SSH 连接</Button>
             <Button className="px-2 sm:px-4" variant={view === "files" ? "secondary" : "ghost"} aria-pressed={view === "files"} onClick={() => setView("files")}><FolderOpen className="size-4"/>文件浏览</Button>
             <Button className="px-2 sm:px-4" variant={view === "jobs" ? "secondary" : "ghost"} aria-pressed={view === "jobs"} onClick={() => setView("jobs")}><ClipboardList className="size-4"/>作业记录</Button>
-            <Button className="px-2 sm:px-4" variant={view === "terminal" ? "secondary" : "ghost"} aria-pressed={view === "terminal"} onClick={() => setView("terminal")}><Terminal className="size-4"/>助手终端</Button>
+            <Button className="px-2 sm:px-4" variant={view === "terminal" ? "secondary" : "ghost"} aria-pressed={view === "terminal"} onClick={() => {setVisitedTerminal(true);setView("terminal");}}><Terminal className="size-4"/>终端</Button>
           </nav>}
           {!authenticated && (result && "error" in result ? <p role="alert">{result.error}</p> : <p role="status">正在加载远程连接…</p>)}
           {authenticated && (view === "hosts" || settings) && <OwnerManager key={hostRevision}
@@ -184,12 +186,11 @@ export function RemotePanel() {
               </div>}
         {result && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
           </>}
-        {authenticated && view === "terminal" && (activeHost ? <>{hostPicker}<RemoteTerminal key={"host:"+activeHost} workspace={{id:"",host_id:activeHost,root:"/"}}/></> : activeSpace
-          ? <div className="space-y-4">
-              <div className="max-w-sm"><Choice label="工作空间" options={spaces.map(w => w.id)} value={activeSpace.id} onChange={setSelected}/></div>
-              <RemoteTerminal key={activeSpace.id} workspace={activeSpace}/>
-            </div>
-          : <p role="status">{result === null ? "正在读取工作空间…" : "连接服务器后，可在这里查看助手的命令。"}</p>)}
+        {authenticated && visitedTerminal && <TerminalDesk hosts={connected} preferred={activeHost} visible={view === "terminal"} connect={() => setView("hosts")}/>}
+        {authenticated && view === "terminal" && activeSpace && <Disclosure title="工作空间命令记录">
+          <Choice label="工作空间" options={spaces.map(w => w.id)} value={activeSpace.id} onChange={setSelected}/>
+          <RemoteTerminal key={activeSpace.id} workspace={activeSpace}/>
+        </Disclosure>}
         {authenticated && view === "jobs" && <WorkspaceJobs refreshKey={jobsRevision} />}
         </PanelBody>
       </Panel>

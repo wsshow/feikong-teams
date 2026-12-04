@@ -11,12 +11,14 @@ import (
 
 type callerKey struct{}
 type callerAccess struct {
-	catalog     *Catalog
-	user, agent string
-	valid       func() bool
-	connections map[browserKey]*browserLease
-	editOwner   bool
-	jobs        *Jobs
+	catalog        *Catalog
+	user, agent    string
+	valid          func() bool
+	connections    map[browserKey]*browserLease
+	terminal       *Terminal
+	terminalTaskID string
+	editOwner      bool
+	jobs           *Jobs
 }
 
 // WithDirectAccess 绑定一次已认证的直接智能体调用，鉴权函数随任务结束释放。
@@ -80,6 +82,9 @@ func AgentWorkspaces(ctx context.Context, agent string) ([]domain.Workspace, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if a, _ := ctx.Value(callerKey{}).(callerAccess); a.terminal != nil {
+		return []domain.Workspace{}, nil
+	}
 	explicit, err := c.Visible(ctx, chain)
 	if err != nil {
 		return nil, err
@@ -117,4 +122,10 @@ func (c *Catalog) HasAgentConnection(ctx context.Context, agent, id string) bool
 	}
 	_, lease, err := c.fileTarget(ctx, id, chain, true)
 	return err == nil && lease != nil
+}
+
+// TerminalTask 判断当前远程工具调用是否来自绑定终端的协作回合。
+func TerminalTask(ctx context.Context) bool {
+	a, _ := ctx.Value(callerKey{}).(callerAccess)
+	return a.terminal != nil
 }

@@ -26,7 +26,11 @@ func (c *Catalog) agentDiagnostic(ctx context.Context, agent, id, name string, h
 	if err != nil || c != catalog {
 		return nil, port.ErrDenied
 	}
-	command, ok := domain.DiagnosticCommand(name)
+	build := domain.DiagnosticCommand
+	if host && TerminalTask(ctx) {
+		build = domain.SharedShellCommand
+	}
+	command, ok := build(name)
 	if !ok {
 		return nil, errors.New("unsupported diagnostic command")
 	}
@@ -35,7 +39,7 @@ func (c *Catalog) agentDiagnostic(ctx context.Context, agent, id, name string, h
 		if !ok {
 			return nil, ErrConnectFirst
 		}
-		return files.RunCommand(ctx, t, command)
+		return runRemoteCommand(ctx, files, t, command)
 	})
 }
 
@@ -89,7 +93,7 @@ func resolveService(ctx context.Context, target domain.ReadTarget, source port.F
 	if !ok {
 		return serviceIdentity{}, ErrConnectFirst
 	}
-	result, err := files.RunCommand(ctx, target, query)
+	result, err := runRemoteCommand(ctx, files, target, query)
 	if err != nil {
 		return serviceIdentity{}, err
 	}
@@ -184,7 +188,7 @@ func (c *Catalog) manageService(ctx context.Context, agent string, target Servic
 			return nil, err
 		}
 		dispatched = true
-		return verified.source.RunCommand(ctx, t, cmd)
+		return runRemoteCommand(ctx, verified.source, t, cmd)
 	})
 	if err != nil && dispatched {
 		return nil, errors.Join(ErrServiceUnconfirmed, err)
@@ -193,4 +197,19 @@ func (c *Catalog) manageService(ctx context.Context, agent string, target Servic
 		return nil, err
 	}
 	return &ServiceResult{Command: cmd.Line(), CommandResult: result}, nil
+}
+
+func runRemoteCommand(ctx context.Context, files port.BrowserFiles, target domain.ReadTarget, command domain.ManagedCommand) (*domain.CommandResult, error) {
+	a, _ := ctx.Value(callerKey{}).(callerAccess)
+	if t := a.terminal; t != nil {
+		t.mu.Lock()
+		shell := t.shell
+		valid := !t.info.Ended && t.info.Host == target.Workspace.HostID && t.info.Task == a.terminalTaskID && a.valid()
+		t.mu.Unlock()
+		if !valid {
+			return nil, port.ErrDenied
+		}
+		return shell.RunManaged(ctx, target.Workspace, command)
+	}
+	return files.RunCommand(ctx, target, command)
 }

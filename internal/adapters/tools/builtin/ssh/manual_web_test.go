@@ -405,6 +405,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("interactive terminals", func(t *testing.T) { checkTerminalSessions(t, w, results) })
 	t.Run("connected host without registered directories", func(t *testing.T) {
 		if got := chatTool(w, "remote_host/list", "{}"); !strings.Contains(got, `"host_id":"server"`) || !strings.Contains(got, `"connected":true`) {
 			t.Fatal(got)

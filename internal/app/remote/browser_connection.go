@@ -14,6 +14,8 @@ import (
 
 type browserKey struct{ scope, host string }
 type browserLease struct {
+	terminalCount       uint64
+	terminals           map[string]*Terminal
 	files               port.BrowserFiles
 	address, credential string
 	touched             time.Time
@@ -108,6 +110,9 @@ func (c *Catalog) fileTarget(ctx context.Context, id string, chain []domain.Prin
 	scope, interactive := ctx.Value(browserScopeKey{}).(string)
 	agentCall := len(chain) > 1
 	access, _ := ctx.Value(callerKey{}).(callerAccess)
+	if access.terminal != nil {
+		return domain.ReadTarget{}, nil, port.ErrDenied
+	}
 	if !browser || !interactive || agentCall && len(access.connections) == 0 {
 		target, err := c.store.ReadTarget(ctx, id, chain)
 		return target, nil, err

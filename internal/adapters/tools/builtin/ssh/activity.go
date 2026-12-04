@@ -81,17 +81,23 @@ func (s *browserFiles) CommandActivity(w domain.Workspace, after string) domain.
 func (s *browserFiles) observeCommand(ctx context.Context, w domain.Workspace, command string, limit int64) ([]byte, bool, error) {
 	entry := s.monitor.begin(w, command)
 	data, cut, err := runCommand(ctx, s.link.client, command, limit, entry)
-	s.monitor.mu.Lock()
-	s.monitor.version++
-	entry.meta.Finished = true
 	code := 0
 	var exit *gossh.ExitError
 	if errors.As(err, &exit) {
 		code = exit.ExitStatus()
 	}
 	if err == nil || exit != nil {
-		entry.meta.ExitCode = &code
+		entry.finish(&code)
+	} else {
+		entry.finish(nil)
 	}
-	s.monitor.mu.Unlock()
 	return data, cut, err
+}
+
+func (e *commandActivity) finish(code *int) {
+	e.monitor.mu.Lock()
+	defer e.monitor.mu.Unlock()
+	e.meta.ExitCode = code
+	e.meta.Finished = true
+	e.monitor.version++
 }

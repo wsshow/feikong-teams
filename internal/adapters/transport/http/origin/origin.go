@@ -16,6 +16,12 @@ type canonicalOrigin struct {
 	port   string
 }
 
+// IsSameOrigin 仅接受当前实例自身的明确来源。
+func IsSameOrigin(r *http.Request) bool {
+	_, ok := allowedOriginWithProxies(r, nil, config.Get().Server.TrustedProxies)
+	return ok
+}
+
 // IsAllowed 判断请求 Origin 是否允许访问当前服务。
 func IsAllowed(r *http.Request) bool {
 	if r == nil {

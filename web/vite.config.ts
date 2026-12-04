@@ -23,7 +23,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:23456",
+      "/api": { target: "http://127.0.0.1:23456", ws: true },
       "/ws": {
         target: "ws://127.0.0.1:23456",
         ws: true,
@@ -40,6 +40,7 @@ export default defineConfig({
         onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
+          if (id.includes("/@xterm/")) return "vendor-terminal";
           if (id.includes("/@openuidev/")) return "vendor-openui";
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "vendor-react";
           if (

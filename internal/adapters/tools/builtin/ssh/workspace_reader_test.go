@@ -65,12 +65,18 @@ func serveFixtureWithGate(raw net.Conn, cfg *gossh.ServerConfig, gate <-chan str
 		go func() {
 			defer channel.Close()
 			for req := range reqs {
+				if req.Type == "pty-req" {
+					_ = req.Reply(true, nil)
+					continue
+				}
 				var sub struct{ Name string }
 				if gossh.Unmarshal(req.Payload, &sub) != nil {
 					_ = req.Reply(false, nil)
 					continue
 				}
 				switch {
+				case req.Type == "exec" && serveTerminalFixture(channel, reqs, req, sub.Name):
+					return
 				case req.Type == "exec" && sub.Name == "hostname" && gate != nil:
 					_ = req.Reply(true, nil)
 					_, _ = channel.Write([]byte("live-host-output"))

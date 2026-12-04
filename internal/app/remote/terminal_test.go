@@ -1,0 +1,84 @@
+package remote
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	d "fkteams/internal/domain/remote"
+	port "fkteams/internal/ports/remote"
+)
+
+type memoryShell struct{ bytes.Buffer }
+
+func (*memoryShell) Ready() bool      { return true }
+func (*memoryShell) Integrated() bool { return true }
+func (*memoryShell) RunManaged(context.Context, d.Workspace, d.ManagedCommand) (*d.CommandResult, error) {
+	return nil, port.ErrDenied
+}
+func (*memoryShell) Resize(int, int) error { return nil }
+func (*memoryShell) Close() error          { return nil }
+func (*memoryShell) Wait() error           { return nil }
+
+func TestTerminalTaskIsolationAndHandback(t *testing.T) {
+	c := NewCatalog(nil, nil)
+	key := browserKey{"browser", "first"}
+	other := browserKey{"browser", "second"}
+	shell := &memoryShell{}
+	terminal := &Terminal{info: TerminalInfo{ID: "id", Host: key.host, User: "user"}, shell: shell, changed: make(chan struct{})}
+	c.browsers[key] = &browserLease{touched: time.Now(), terminals: map[string]*Terminal{"id": terminal}}
+	c.browsers[other] = &browserLease{touched: time.Now()}
+	base := WithBrowserScope(context.Background(), key.scope)
+	ctx, cancel := context.WithCancel(WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }), nil))
+	defer cancel()
+	task, release, err := c.BindTerminalTask(ctx, key.host, "id", "task", cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if ids := AgentConnectedHosts(task, "remote"); len(ids) != 1 || ids[0] != key.host {
+		t.Fatal("cross-host access", ids)
+	}
+	if _, _, err := c.fileTarget(task, "unrelated", []d.Principal{{Kind: "user", ID: "owner"}, {Kind: "agent", ID: "remote"}}, true); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("workspace access leaked")
+	}
+	if err := terminal.Send([]byte("typed")); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("concurrent writers allowed")
+	}
+	if _, _, err := c.BindTerminalTask(ctx, key.host, "id", "second", cancel); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("duplicate handoff allowed")
+	}
+	wrong := port.WithAdminAuditActor(WithBrowserScope(context.Background(), "different"), d.Principal{Kind: "user", ID: "owner"})
+	if _, err := c.BrowserTerminal(wrong, key.host, "id", true); err == nil {
+		t.Fatal("terminal leaked to other browser")
+	}
+	_, _, _, changed := terminal.ReadAfter(0)
+	cancel()
+	select {
+	case <-changed:
+	case <-time.After(time.Second):
+		t.Fatal("control not returned on cancel")
+	}
+	if err := terminal.Send([]byte("mine")); err != nil || shell.String() != "mine" {
+		t.Fatal("input not restored", err)
+	}
+	if _, _, err := DirectAccess(task, "remote"); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("cancelled task retained access")
+	}
+}
+
+func TestTerminalOutputReplay(t *testing.T) {
+	term := &Terminal{changed: make(chan struct{})}
+	_, _ = term.Write(bytes.Repeat([]byte("a"), terminalBufferSize))
+	_, _ = term.Write([]byte("end"))
+	_, start, output, _ := term.ReadAfter(1)
+	if start != 3 || len(output) != terminalBufferSize || !bytes.HasSuffix(output, []byte("end")) {
+		t.Fatal("incorrect bounded replay")
+	}
+	_, start, output, _ = term.ReadAfter(terminalBufferSize)
+	if start != terminalBufferSize || string(output) != "end" {
+		t.Fatal("incorrect resume cursor")
+	}
+}

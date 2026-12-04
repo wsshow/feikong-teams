@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"fkteams/internal/app/remote"
 	rt "fkteams/internal/ports/runtime"
 )
 
@@ -61,11 +62,17 @@ func (g *groupedTool) Info(context.Context) (*rt.ToolInfo, error) { return &g.in
 func (g *groupedTool) InputType() reflect.Type                    { return g.input }
 
 func (g *groupedTool) Invoke(ctx context.Context, call rt.ToolInvocation) (*rt.ToolResult, error) {
+	if remote.TerminalTask(ctx) && g.info.Name != "remote_host" && g.info.Name != "remote_file" && g.info.Name != "remote_service" {
+		return &rt.ToolResult{Content: `{"error_message":"终端协作只允许操作绑定主机，可用主机诊断、文件读取和服务管理。"}`}, nil
+	}
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || len(args) != 1 {
 		return &rt.ToolResult{Content: `{"error_message":"每次请选择一项操作，并以对象传入其参数"}`}, nil
 	}
 	for key, raw := range args {
+		if remote.TerminalTask(ctx) && g.info.Name == "remote_host" && (key == "info" || key == "info_many") {
+			return &rt.ToolResult{Content: `{"error_message":"当前与管理员共用交互终端，请使用 diagnose 在同一 Shell 中查询状态。"}`}, nil
+		}
 		handler, ok := g.operations[key]
 		if !ok || len(raw) == 0 || raw[0] != '{' {
 			return &rt.ToolResult{Content: `{"error_message":"操作名称或参数无效，请按工具列出的操作填写"}`}, nil
