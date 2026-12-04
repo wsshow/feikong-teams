@@ -943,7 +943,7 @@ func GenerateExample() error {
 				{
 					ID:          "coordinator",
 					Name:        "协调者",
-					Description: "核心工程智能体，直接完成常规工程任务，并按需指派专业成员。",
+					Description: "负责团队任务的分工、验收和最终交付，可直接处理简单工作。",
 					Prompt:      "",
 					Tools:       []string{"todo", "file", "command", "scheduler", "ask", "javascript"},
 					Enabled:     true,
@@ -975,7 +975,7 @@ func GenerateExample() error {
 				{
 					ID:          "analyst",
 					Name:        "数据分析师",
-					Description: "数据分析师，负责使用表格、脚本和文档工具提取洞察。",
+					Description: "分析结构化数据，核对指标口径、计算结果和工作簿。",
 					Prompt:      "",
 					Tools:       []string{"todo", "excel", "file", "uv", "doc"},
 					Enabled:     false,
@@ -983,15 +983,15 @@ func GenerateExample() error {
 				{
 					ID:          "remote",
 					Name:        "远程运维",
-					Description: "浏览已连接的远程服务器并读取文件。",
+					Description: "在已连接的远程主机或绑定终端上执行授权运维并验证结果。",
 					Prompt:      "",
 					Tools:       []string{"remote"},
 					Enabled:     false,
 				},
 				{
 					ID:          "generalist",
-					Name:        "通用助手",
-					Description: "通用执行助手，负责综合命令、文件、搜索和文档工具完成开放任务。",
+					Name:        "资料整理员",
+					Description: "整理多份文档、附件和网页，交付附出处的摘要、差异或交接清单。",
 					Prompt:      "",
 					Tools:       []string{"command", "file", "search", "fetch", "ask", "doc"},
 					Enabled:     false,

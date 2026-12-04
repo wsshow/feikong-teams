@@ -10,7 +10,7 @@ import (
 func DefaultDefinition() common.Definition {
 	return common.Definition{
 		Name:           "generalist",
-		Description:    "通用执行助手，负责综合命令、文件、搜索和文档工具完成开放任务。",
+		Description:    "整理多份文档、附件和网页，交付附出处的摘要、差异或交接清单。",
 		Instruction:    assistantPrompt,
 		Profile:        common.ProfileFull,
 		ToolNames:      []string{"command", "file", "search", "fetch", "ask", "doc"},

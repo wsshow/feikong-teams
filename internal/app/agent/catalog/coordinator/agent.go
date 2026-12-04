@@ -9,14 +9,11 @@ import (
 func DefaultDefinition(agentTools ...runtimeport.Tool) common.Definition {
 	return common.Definition{
 		Name:        "coordinator",
-		Description: "核心工程智能体，直接完成常规工程任务，并按需指派专业成员。",
+		Description: "负责团队任务的分工、验收和最终交付，可直接处理简单工作。",
 		Instruction: coordinatorPrompt,
 		Profile:     common.ProfileTeam,
-		TemplateVars: map[string]any{
-			"workspace_dir": common.WorkspaceDir(),
-		},
-		ToolNames: []string{"todo", "file", "command", "scheduler", "ask", "javascript"},
-		Tools:     agentTools,
+		ToolNames:   []string{"todo", "file", "command", "scheduler", "ask", "javascript"},
+		Tools:       agentTools,
 	}
 }
 

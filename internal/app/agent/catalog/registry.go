@@ -301,8 +301,8 @@ func builtinAgentSpecs() []builtinAgentSpec {
 		},
 		{
 			id:          "generalist",
-			displayName: "通用助手",
-			aliases:     []string{"小助", "assistant"},
+			displayName: "资料整理员",
+			aliases:     []string{"小助", "assistant", "通用助手", "资料整理员"},
 			teamMember:  true,
 			definition:  assistantagent.DefaultDefinition,
 		},

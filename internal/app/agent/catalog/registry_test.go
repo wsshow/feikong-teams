@@ -189,6 +189,29 @@ func TestConfigItemsIncludeEnabledProjectHelper(t *testing.T) {
 	}
 }
 
+func TestGeneralistKeepsOptInAndLegacyAliases(t *testing.T) {
+	cfg := &config.Config{}
+	for _, item := range ConfigItems(cfg) {
+		if item.ID == "generalist" && item.Enabled {
+			t.Fatal("generalist should be opt-in")
+		}
+	}
+	cfg.Agents.Items = []config.AgentConfig{{ID: "generalist", Enabled: true}}
+	var entries []AgentInfo
+	for _, item := range ConfigItems(cfg) {
+		if item.Enabled {
+			entries = append(entries, agentInfoFromConfig(cfg, item))
+		}
+	}
+	registry := newTestRegistry(entries)
+	for _, name := range []string{"generalist", "assistant", "小助", "通用助手", "资料整理员"} {
+		got := registry.AgentByName(name)
+		if got == nil || got.Name != "generalist" || got.DisplayName != "资料整理员" || !got.TeamMember {
+			t.Errorf("AgentByName(%q) = %#v", name, got)
+		}
+	}
+}
+
 func newTestRegistry(values []AgentInfo) *Registry {
 	return &Registry{loaded: true, agents: values}
 }

@@ -10,7 +10,7 @@ import (
 func DefaultDefinition() common.Definition {
 	return common.Definition{
 		Name:        "analyst",
-		Description: "数据分析师，负责使用表格、脚本和文档工具提取洞察。",
+		Description: "分析结构化数据，核对指标口径、计算结果和工作簿。",
 		Instruction: analystPrompt,
 		Profile:     common.ProfileFull,
 		ToolNames:   []string{"todo", "excel", "file", "uv", "doc"},

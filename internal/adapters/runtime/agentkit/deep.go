@@ -28,9 +28,11 @@ func NewDeepAgent(ctx context.Context, cfg *runtimeport.DeepAgentConfig) (runtim
 	}
 	instruction := cfg.Instruction
 	if instruction == "" {
-		instruction = "你是深度研究智能体。先拆解问题并制定计划，按需委派独立子任务，验证证据并整合结论。"
+		instruction = "你负责需要多步验证的深入研究。拆解问题和证据缺口，根据当前可用的工具执行。适合独立查证的问题可交给可用成员，最后核对来源、解释冲突，向用户交付结论与局限。"
 	}
-	instruction += "\n" + cfg.Delegation.TaskToolDescription
+	if (len(memberTools) > 0 || cfg.Delegation.GeneralAgent) && cfg.Delegation.TaskToolDescription != "" {
+		instruction += "\n" + cfg.Delegation.TaskToolDescription
+	}
 	value, err := NewChatModelAgent(ctx, &runtimeport.ChatAgentConfig{
 		Name: cfg.Name, Description: cfg.Description, Instruction: instruction, Model: cfg.Model,
 		Tools:       append(append([]runtimeport.Tool(nil), cfg.Tools...), memberTools...),
@@ -92,8 +94,12 @@ func NewDeepAgent(ctx context.Context, cfg *runtimeport.DeepAgentConfig) (runtim
 		a.config.Tools = append(a.config.Tools, execute)
 	}
 	if cfg.Delegation.GeneralAgent {
+		childInstruction := "你是研究成员，只查证委派给你的具体问题，向委派者返回发现、来源及证据缺口。遇到权限或审批拒绝时停止该操作。"
+		if cfg.Instruction != "" {
+			childInstruction = cfg.Instruction + "\n" + childInstruction
+		}
 		a.config.SubAgents = append(a.config.SubAgents, kit.SubAgentConfig{
-			Name: "general_purpose", Description: "处理独立的通用研究子任务。", SystemPrompt: instruction,
+			Name: "general_purpose", Description: "查证一个独立的研究问题并返回证据。", SystemPrompt: childInstruction,
 			Model: a.config.Model, Tools: a.config.Tools, ToolPolicy: a.config.ToolPolicy,
 			Handlers: append([]kit.ChatModelAgentMiddleware(nil), a.config.Handlers...), MaxIterations: cfg.MaxIterations,
 		})

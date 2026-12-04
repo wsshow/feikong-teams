@@ -12,6 +12,37 @@ import (
 	"fkteams/internal/testmodel"
 )
 
+func TestDeepDelegationInstructionsMatchRoles(t *testing.T) {
+	const constraint = "引用已核验的资料"
+	const delegation = "分派前写明验收条件"
+	for _, enabled := range []bool{false, true} {
+		value, err := NewDeepAgent(t.Context(), &runtimeport.DeepAgentConfig{
+			Name: "deep", Model: testmodel.New(), Instruction: constraint,
+			Delegation: runtimeport.DeepDelegationConfig{GeneralAgent: enabled, TaskToolDescription: delegation},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := value.(*agent).config
+		if !strings.Contains(cfg.SystemPrompt, constraint) || strings.Contains(cfg.SystemPrompt, delegation) != enabled {
+			t.Fatalf("general agent enabled=%t, parent prompt = %q", enabled, cfg.SystemPrompt)
+		}
+		if !enabled {
+			if len(cfg.SubAgents) != 0 {
+				t.Fatal("unexpected delegate")
+			}
+			continue
+		}
+		if len(cfg.SubAgents) != 1 {
+			t.Fatalf("delegates = %d", len(cfg.SubAgents))
+		}
+		prompt := cfg.SubAgents[0].SystemPrompt
+		if !strings.Contains(prompt, constraint) || strings.Contains(prompt, delegation) {
+			t.Fatalf("delegate prompt = %q", prompt)
+		}
+	}
+}
+
 func TestDeepAgentPlansAndWritesInsideWorkspace(t *testing.T) {
 	dir := t.TempDir()
 	model := testmodel.New().
