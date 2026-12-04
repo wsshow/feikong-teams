@@ -41,13 +41,13 @@ func TestProcessCompletionQueuesOnceAndRecoversLogs(t *testing.T) {
 	rt := handler.NewRuntime(handler.RuntimeOptions{HistoryDir: t.TempDir(), Dependencies: execution.Dependencies{Processes: service}})
 	t.Cleanup(rt.Close)
 	delivered := make(chan domainprocess.Record, 1)
-	service.SetCompletionSink(func(r domainprocess.Record) error {
+	service.SetCompletionHandlers(func(r domainprocess.Record) error {
 		if err := rt.Queues.DeliverProcess(r); err != nil {
 			return err
 		}
 		delivered <- r
 		return nil
-	})
+	}, rt.Queues.AcknowledgeProcess)
 	if err := service.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +68,14 @@ func TestProcessCompletionQueuesOnceAndRecoversLogs(t *testing.T) {
 	items, err := rt.Queues.Snapshot("process-session")
 	if err != nil || len(items) != 1 || items[0].ID != r.TaskID || !strings.Contains(items[0].Text, "durable") {
 		t.Fatalf("queue: %+v %v", items, err)
+	}
+	read, err := tools.Read(ctx, &commandtool.ReadRequest{TaskID: r.TaskID})
+	if err != nil || !read.Success || read.ExitCode == nil || *read.ExitCode != 0 {
+		t.Fatalf("read: %+v %v", read, err)
+	}
+	items, err = rt.Queues.Snapshot("process-session")
+	if err != nil || len(items) != 0 {
+		t.Fatalf("already read completion still queued: %+v %v", items, err)
 	}
 	if err := service.Close(); err != nil {
 		t.Fatal(err)

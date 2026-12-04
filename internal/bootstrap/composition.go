@@ -73,7 +73,7 @@ func newExecutionDependencies(documents storageport.Documents, memories memorypo
 			return nil, err
 		}
 		backendClose = backend.Close
-		processes.SetCompletionSink(queues.DeliverProcess)
+		processes.SetCompletionHandlers(queues.DeliverProcess, queues.AcknowledgeProcess)
 	}
 	toolRegistry, err := bootstraptools.RegisterWithProcesses(mcpProvider, documents, processes)
 	if err != nil {

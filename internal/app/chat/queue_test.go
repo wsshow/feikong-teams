@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fkteams/internal/app/chat/taskstream"
+	"fkteams/internal/domain/event"
 	"fkteams/internal/domain/message"
 	domainprocess "fkteams/internal/domain/process"
 	"sync"
@@ -392,5 +393,90 @@ func TestRunQueuedRejectsSessionAndApplicationMismatch(t *testing.T) {
 		if err == nil || !runner.input.Message.IsEmpty() {
 			t.Fatalf("foreign context admitted: input=%+v err=%v", runner.input, err)
 		}
+	}
+}
+
+func TestProcessReadReceiptSuppressesLateDelivery(t *testing.T) {
+	store := &receiptedTestStore{receipts: map[string]bool{}}
+	record := domainprocess.Record{ID: "proc_example", Owner: domainprocess.Owner{SessionID: "session"}}
+	queues := NewQueueService(taskstream.NewManager(), store, nil)
+	if err := queues.AcknowledgeProcess(record); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewQueueService(taskstream.NewManager(), store, nil)
+	if err := restarted.DeliverProcess(record); err != nil {
+		t.Fatal(err)
+	}
+	items, err := restarted.Snapshot("session")
+	if err != nil || len(items) != 0 {
+		t.Fatalf("late duplicate: %+v %v", items, err)
+	}
+}
+
+func TestLegacyProcessCompletionVisibilityAndAcknowledgement(t *testing.T) {
+	record := domainprocess.Record{ID: "proc_example", Owner: domainprocess.Owner{SessionID: "session"}}
+	label := "后台命令完成：" + record.ID
+	store := &receiptedTestStore{receipts: map[string]bool{record.ID: true}}
+	store.items = []taskstream.QueuedMessage{{ID: "user-one", Text: label}, {ID: record.ID, DisplayText: label, Kind: taskstream.QueueFollowUp}, {ID: "user-two", Text: "later"}}
+	queues := NewQueueService(taskstream.NewManager(), store, nil)
+	stream, _, err := queues.RegisterIfIdle(taskstream.StreamConfig{SessionID: "session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Done()
+	visible := stream.ConversationSnapshot().Queue
+	if len(visible) != 2 || visible[0].ID != "user-one" || visible[1].ID != "user-two" {
+		t.Fatalf("visible: %+v", visible)
+	}
+	for _, edit := range []func(*taskstream.Queue) error{
+		func(q *taskstream.Queue) error {
+			_, err := q.SetQueuedMessageKind(record.ID, taskstream.QueueSteering)
+			return err
+		},
+		func(q *taskstream.Queue) error { _, err := q.RemoveQueuedMessage(record.ID); return err },
+	} {
+		if _, err := queues.Edit("session", edit); !errors.Is(err, taskstream.ErrQueuedMessageNotFound) {
+			t.Fatalf("internal edit: %v", err)
+		}
+	}
+	store.errorOnSave = errors.New("disk unavailable")
+	if err := queues.AcknowledgeProcess(record); err == nil || len(stream.QueueSnapshot()) != 3 {
+		t.Fatalf("acknowledged before save: %v", err)
+	}
+	store.errorOnSave = nil
+	if err := queues.AcknowledgeProcess(record); err != nil {
+		t.Fatal(err)
+	}
+	if items := stream.QueueSnapshot(); len(items) != 2 || items[0].ID != "user-one" || len(store.items) != 2 {
+		t.Fatalf("after read: %+v", items)
+	}
+}
+
+type queuedHistory struct {
+	failingHistory
+	facts []event.Event
+}
+
+func (h *queuedHistory) ReplayEvents() ([]event.Event, error) { return h.facts, nil }
+
+func TestResumeDiscardsOnlyPreviouslyReadLegacyCompletion(t *testing.T) {
+	store := &receiptedTestStore{receipts: map[string]bool{}}
+	for _, id := range []string{"proc_read", "proc_running"} {
+		store.items = append(store.items, taskstream.QueuedMessage{ID: id, DisplayText: "后台命令完成：" + id, Text: "completion"})
+		store.receipts[id] = true
+	}
+	history := &queuedHistory{facts: []event.Event{
+		{Type: event.TypeToolCallCompleted, ToolName: "process_read", ToolResult: `{"task_id":"proc_read","status":"succeeded"}`},
+		{Type: event.TypeToolCallCompleted, ToolName: "process_read", ToolResult: `{"task_id":"proc_running","status":"running"}`},
+	}}
+	queues := NewQueueService(taskstream.NewManager(), store, nil)
+	first := TurnRequest{SessionID: "session", Runner: &fakeRunner{}, History: history}
+	var consumed []string
+	err := NewService().RunQueued(t.Context(), QueueRequest{First: first, Queues: queues, Next: func(item taskstream.QueuedMessage) (TurnRequest, error) {
+		consumed = append(consumed, item.ID)
+		return first, nil
+	}})
+	if err != nil || len(consumed) != 1 || consumed[0] != "proc_running" {
+		t.Fatalf("consumed %+v: %v", consumed, err)
 	}
 }

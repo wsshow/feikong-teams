@@ -96,7 +96,7 @@ func normalizeQueuedMessage(msg QueuedMessage) QueuedMessage {
 	if msg.Kind == "" {
 		msg.Kind = QueueFollowUp
 	}
-	if msg.Kind != QueueSteering {
+	if msg.Kind != QueueSteering || msg.IsProcessCompletion() {
 		msg.Kind = QueueFollowUp
 	}
 	if msg.CreatedAt.IsZero() {
@@ -284,12 +284,27 @@ func (s *Queue) RemoveQueuedMessage(id string) (QueuedMessage, error) {
 	return msg, nil
 }
 
+// RemoveProcessCompletion 在工具已返回终态时撤回尚未消费的后台结果。
+func (s *Queue) RemoveProcessCompletion(id string) bool {
+	for i, msg := range s.followUps {
+		if msg.ID == id && msg.IsProcessCompletion() {
+			s.followUps = append(s.followUps[:i], s.followUps[i+1:]...)
+			s.queuedBytes -= queuedMessageSize(msg)
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Queue) MoveQueuedMessage(id string, direction int) (QueuedMessage, error) {
 	queue, index, err := s.editableMessage(id)
 	if err != nil {
 		return QueuedMessage{}, err
 	}
 	next := index + direction
+	for next >= 0 && next < len(*queue) && (*queue)[next].IsProcessCompletion() {
+		next += direction
+	}
 	if next < 0 || next >= len(*queue) {
 		return (*queue)[index], nil
 	}
@@ -308,7 +323,7 @@ func (s *Queue) editableMessage(id string) (*[]QueuedMessage, int, error) {
 		}
 	}
 	for i := range s.followUps {
-		if s.followUps[i].ID == id {
+		if s.followUps[i].ID == id && !s.followUps[i].IsProcessCompletion() {
 			return &s.followUps, i, nil
 		}
 	}

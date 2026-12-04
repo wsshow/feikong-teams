@@ -195,7 +195,7 @@ func TestCompletionRetriesPersistenceAndDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempts := 0
-	s.SetCompletionSink(func(got domain.Record) error {
+	s.SetCompletionHandlers(func(got domain.Record) error {
 		attempts++
 		if got.ID != r.ID || got.State != domain.Cancelled {
 			t.Fatalf("completion: %+v", got)
@@ -204,7 +204,7 @@ func TestCompletionRetriesPersistenceAndDelivery(t *testing.T) {
 			return errors.New("queue full")
 		}
 		return nil
-	})
+	}, nil)
 	s.maintain()
 	if attempts != 0 {
 		t.Fatal("delivered before terminal state persisted")

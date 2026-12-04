@@ -30,29 +30,31 @@ type Request struct {
 }
 
 type task struct {
-	mu      sync.Mutex
-	record  domain.Record
-	process port.Process
-	cancel  context.CancelCauseFunc
-	done    chan struct{}
-	dirty   bool
+	mu               sync.Mutex
+	record           domain.Record
+	process          port.Process
+	cancel           context.CancelCauseFunc
+	done             chan struct{}
+	dirty            bool
+	readAcknowledged bool
 }
 
 // Service 是应用实例持有的任务注册表，进程操作通过端口实现。
 type Service struct {
-	mu         sync.Mutex
-	tasks      map[string]*task
-	runner     port.Runner
-	store      port.Store
-	ctx        context.Context
-	cancel     context.CancelFunc
-	closed     bool
-	started    bool
-	wg         sync.WaitGroup
-	closeOnce  sync.Once
-	closeErr   error
-	closedDone chan struct{}
-	sink       func(domain.Record) error
+	mu          sync.Mutex
+	tasks       map[string]*task
+	runner      port.Runner
+	store       port.Store
+	ctx         context.Context
+	cancel      context.CancelFunc
+	closed      bool
+	started     bool
+	wg          sync.WaitGroup
+	closeOnce   sync.Once
+	closeErr    error
+	closedDone  chan struct{}
+	sink        func(domain.Record) error
+	acknowledge func(domain.Record) error
 }
 
 var errStopped = errors.New("process stopped")
@@ -122,10 +124,10 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-// SetCompletionSink 设置应用队列投递器；失败的投递保留记录并重试。
-func (s *Service) SetCompletionSink(sink func(domain.Record) error) {
+// SetCompletionHandlers 设置完成投递与终态读取回执的处理器。
+func (s *Service) SetCompletionHandlers(sink, acknowledge func(domain.Record) error) {
 	s.mu.Lock()
-	s.sink = sink
+	s.sink, s.acknowledge = sink, acknowledge
 	s.mu.Unlock()
 }
 
@@ -344,8 +346,10 @@ func (s *Service) Read(ctx context.Context, owner domain.Owner, id string, curso
 		case <-timer.C:
 		}
 	}
+	s.mu.Lock()
+	acknowledge := s.acknowledge
+	s.mu.Unlock()
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	r := clone(t.record)
 	var out port.Output
 	if t.process != nil {
@@ -356,9 +360,21 @@ func (s *Service) Read(ctx context.Context, owner domain.Owner, id string, curso
 	if err != nil && r.PID == 0 {
 		err = nil
 	}
-	if err == nil && r.State != domain.Running && !t.record.Delivered {
-		t.record.Delivered = true
-		t.dirty = s.store.Save(t.record) != nil
+	needsAck := !t.readAcknowledged && r.Background && r.Owner.SessionID != "" && acknowledge != nil
+	t.mu.Unlock()
+	if err == nil && r.State != domain.Running {
+		if needsAck {
+			if err := acknowledge(r); err != nil {
+				return r, out, fmt.Errorf("acknowledge process completion: %w", err)
+			}
+		}
+		t.mu.Lock()
+		t.readAcknowledged = true
+		if !t.record.Delivered {
+			t.record.Delivered = true
+			t.dirty = s.store.Save(t.record) != nil
+		}
+		t.mu.Unlock()
 	}
 	return r, out, err
 }

@@ -152,6 +152,7 @@ func publishQueueUpdated(stream *taskstream.Stream, sessionID string) {
 func publishQueueSnapshot(stream *taskstream.Stream, sessionID string, items []taskstream.QueuedMessage) {
 	runID, turnID := stream.CurrentTurn()
 	payload := standardEventPayload(sessionID, events.QueueUpdated(runID, turnID), nil)
+	items = domainmessage.UserQueueItems(items)
 	payload["queue"] = items
 	payload["queued_count"] = len(items)
 	stream.Publish(payload)
@@ -160,6 +161,10 @@ func publishQueueSnapshot(stream *taskstream.Stream, sessionID string, items []t
 func publishQueuedExecutionStart(stream *taskstream.Stream, sessionID string, queued taskstream.QueuedMessage, runID string) {
 	turnID := turnIDForRun(runID)
 	stream.SetTurn(runID, turnID)
+	if queued.IsProcessCompletion() {
+		stream.Publish(standardEventPayload(sessionID, events.ProcessingStart(runID, turnID, "处理后台命令结果..."), nil))
+		return
+	}
 	message := "继续处理排队消息..."
 	if queued.Kind == taskstream.QueueSteering {
 		message = "应用转向消息..."

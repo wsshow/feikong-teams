@@ -271,7 +271,7 @@ func (s *Stream) ConversationSnapshot() PresentationState {
 	if !s.done && !s.presentationDone {
 		status = "processing"
 	}
-	return PresentationState{View: view, NextOffset: s.nextID, Status: status, Queue: s.queue.QueueSnapshot(), CreatedAt: s.createdAt, FinishedAt: s.doneAt}
+	return PresentationState{View: view, NextOffset: s.nextID, Status: status, Queue: domainmessage.UserQueueItems(s.queue.QueueSnapshot()), CreatedAt: s.createdAt, FinishedAt: s.doneAt}
 }
 
 // PresentationSnapshot 返回同一版本的展示和游标。

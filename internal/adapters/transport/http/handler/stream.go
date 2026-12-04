@@ -236,25 +236,27 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 		executionTransferred = true
 		unlockSession()
 
+		queue := domainmessage.UserQueueItems(stream.QueueSnapshot())
 		OK(c, gin.H{
 			"session_id":      sessionID,
 			"status":          "processing",
 			"message":         "task started",
 			"user_message_id": initialTurnID + ":user",
-			"queue":           stream.QueueSnapshot(),
-			"queued_count":    stream.QueuedCount(),
+			"queue":           queue,
+			"queued_count":    len(queue),
 		})
 	}
 }
 
 func writeStreamQueuedResponse(c *gin.Context, sessionID string, stream *taskstream.Stream, queued taskstream.QueuedMessage) {
+	queue := domainmessage.UserQueueItems(stream.QueueSnapshot())
 	OK(c, gin.H{
 		"session_id":   sessionID,
 		"status":       "queued",
 		"message":      "message queued",
 		"queue_kind":   queued.Kind,
-		"queue":        stream.QueueSnapshot(),
-		"queued_count": stream.QueuedCount(),
+		"queue":        queue,
+		"queued_count": len(queue),
 	})
 }
 
@@ -292,13 +294,14 @@ func (rt *Runtime) StreamSteerHandler() gin.HandlerFunc {
 			writeTaskQueueError(c, queueErr)
 			return
 		}
+		queue := domainmessage.UserQueueItems(stream.QueueSnapshot())
 		OK(c, gin.H{
 			"session_id":   req.SessionID,
 			"status":       "queued",
 			"message":      "steering queued",
 			"queue_kind":   queued.Kind,
-			"queue":        stream.QueueSnapshot(),
-			"queued_count": stream.QueuedCount(),
+			"queue":        queue,
+			"queued_count": len(queue),
 		})
 	}
 }

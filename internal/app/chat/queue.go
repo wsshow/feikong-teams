@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fkteams/internal/app/agent/catalog/toolmeta"
 	"fkteams/internal/app/chat/presentation"
+	"fkteams/internal/domain/event"
 	domainprocess "fkteams/internal/domain/process"
 	"fkteams/internal/domain/session"
 	"fkteams/internal/ports/storage"
@@ -67,7 +68,7 @@ func (s *Service) RunQueued(ctx context.Context, req QueueRequest) (err error) {
 			err = errors.Join(err, finalizationFailure(req.Finish(err)))
 		}
 		req.Stream.SetStatus(string(CompletionStatus(err)))
-		projector, replayErr := replayPresentation(req.First, toolmeta.ResolverFromContext(ctx))
+		projector, _, replayErr := replayPresentation(req.First, toolmeta.ResolverFromContext(ctx))
 		if replayErr != nil {
 			err = errors.Join(err, finalizationFailure(replayErr))
 			req.Stream.SetStatus(string(CompletionStatus(err)))
@@ -90,9 +91,14 @@ func (s *Service) RunQueued(ctx context.Context, req QueueRequest) (err error) {
 		}
 	}()
 	if req.First.History != nil {
-		projector, replayErr := replayPresentation(req.First, toolmeta.ResolverFromContext(ctx))
+		projector, facts, replayErr := replayPresentation(req.First, toolmeta.ResolverFromContext(ctx))
 		if replayErr != nil {
 			return replayErr
+		}
+		if req.Queues != nil {
+			if err := req.Queues.reconcileLegacyProcessReads(req.Stream, facts); err != nil {
+				return err
+			}
 		}
 		req.Stream.SetPresentation(projector)
 	}
@@ -147,19 +153,19 @@ func (s *Service) RunQueued(ctx context.Context, req QueueRequest) (err error) {
 	}
 }
 
-func replayPresentation(req TurnRequest, displays toolmeta.Resolver) (*presentation.Projector, error) {
+func replayPresentation(req TurnRequest, displays toolmeta.Resolver) (*presentation.Projector, []events.Event, error) {
 	p := presentation.New(req.SessionID, displays)
 	if req.History == nil {
-		return p, nil
+		return p, nil, nil
 	}
 	facts, err := req.History.ReplayEvents()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, fact := range facts {
 		p.Apply(fact)
 	}
-	return p, nil
+	return p, facts, nil
 }
 
 // QueueService 统一队列恢复、修改、消费、保存与通知的顺序。
@@ -452,8 +458,60 @@ func (s *QueueService) DeliverProcess(record domainprocess.Record) error {
 				return nil
 			}
 		}
-		_, err := q.EnqueueMessage(taskstream.QueuedMessage{ID: record.ID, Kind: taskstream.QueueFollowUp, Text: text, DisplayText: "后台命令完成：" + record.ID})
+		_, err := q.EnqueueMessage(taskstream.QueuedMessage{ID: record.ID, ProcessCompletion: true, Kind: taskstream.QueueFollowUp, Text: text, DisplayText: "后台命令完成：" + record.ID})
 		return err
 	}, func(items []taskstream.QueuedMessage) error { return receipts.SaveWithReceipt(id, items, record.ID) })
 	return err
+}
+
+// AcknowledgeProcess 把终态读取与队列回执一起提交，保证较晚的完成投递也不会再次唤起回合。
+func (s *QueueService) AcknowledgeProcess(record domainprocess.Record) error {
+	return s.acknowledgeProcess(record.Owner.SessionID, record.ID)
+}
+
+func (s *QueueService) acknowledgeProcess(id, taskID string) error {
+	unlock := s.lock(id)
+	defer unlock()
+	receipts, ok := s.store.(storage.ReceiptedQueueStore)
+	if !ok {
+		return fmt.Errorf("queue store does not support atomic delivery receipts")
+	}
+	_, err := s.changeAndSave(id, s.streams.Get(id), func(q *taskstream.Queue) error {
+		q.RemoveProcessCompletion(taskID)
+		return nil
+	}, func(items []taskstream.QueuedMessage) error { return receipts.SaveWithReceipt(id, items, taskID) })
+	return err
+}
+
+// 旧版本可能已把终态返回给模型却留下完成通知。仅依据同一会话的工具结束事实撤回。
+func (s *QueueService) reconcileLegacyProcessReads(stream *taskstream.Stream, facts []events.Event) error {
+	pending := map[string]bool{}
+	for _, item := range stream.QueueSnapshot() {
+		if !item.ProcessCompletion && item.IsProcessCompletion() {
+			pending[item.ID] = true
+		}
+	}
+	for _, fact := range facts {
+		if len(pending) == 0 {
+			break
+		}
+		if (fact.Type != event.TypeToolCallCompleted && fact.Type != event.TypeToolCallFailed) || fact.ToolName != "process_read" {
+			continue
+		}
+		var read struct {
+			TaskID string              `json:"task_id"`
+			Status domainprocess.State `json:"status"`
+		}
+		if json.Unmarshal([]byte(fact.ToolResult), &read) != nil || !pending[read.TaskID] {
+			continue
+		}
+		switch read.Status {
+		case domainprocess.Succeeded, domainprocess.Failed, domainprocess.Cancelled, domainprocess.TimedOut, domainprocess.Interrupted:
+			if err := s.acknowledgeProcess(stream.SessionID(), read.TaskID); err != nil {
+				return err
+			}
+			delete(pending, read.TaskID)
+		}
+	}
+	return nil
 }
