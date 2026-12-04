@@ -37,6 +37,8 @@ CLI、Web、HTTP、WebSocket 和消息通道共享领域事件。Web 使用后�
 
 `assistant_completed` 可以包含一组 `tool_calls[]`，不能只读取第一项。成员工具携带 `kind=agent`、展示名和目标。`usage` 的缓存计数已经包含在输入 token 总数内，不另加到总用量。
 
+支持思考输出的模型适配器会发送 `assistant_reasoning_delta`，完整消息可包含 `reasoning_content`。CLI 单独显示思考内容，Web 通过 `view_update` 更新思考分段。重新打开会话时按原分段顺序展示。
+
 ## Web 展示契约
 
 会话、同步聊天、流式快照与分享接口返回 `view: {items: [...]}`；实时事件通过 `view_update` 更新它。

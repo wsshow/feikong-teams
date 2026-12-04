@@ -96,7 +96,7 @@ api_keys = ["sk-fkteams-your-secret-key"]
 - [圆桌讨论](roundtable.md)：成员顺序、模型和讨论轮次。
 - [JavaScript 扩展](javascript.md)：自定义工具与流程 Hooks。
 
-需要访问远程服务器的角色选择共享工作空间工具组。
+需要访问已连接 SSH 服务器的角色可使用 `remote` 工具组。
 
 ```toml
 [[agents.items]]

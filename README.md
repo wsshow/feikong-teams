@@ -5,24 +5,10 @@
     <a href="./go.mod"><img src="https://img.shields.io/github/go-mod/go-version/wsshow/feikong-teams" alt="Go Version"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/wsshow/feikong-teams" alt="License"></a>
   </p>
-  <p><strong>让专业智能体协作完成复杂任务</strong></p>
-  <p>一个可本地运行的开源多智能体协作 AI 助手，面向软件开发、资料研究、数据分析、远程运维和自动化任务，并通过 Web、CLI、API 与消息通道提供一致的长任务体验。</p>
+  <p>可在本地运行的多智能体助手。用它编写代码、查资料、分析数据，或通过 SSH 管理服务器。</p>
 </div>
 
 ![fkteams Web 任务执行界面](./docs/images/fkteams_web_task.png)
-
-## 为什么选择 fkteams
-
-- **真正的多智能体协作**：协调者按任务调度代码、研究、分析、远程运维等专业智能体，支持团队、深度和圆桌讨论模式。
-- **多入口一致体验**：Web、CLI、应用 API、Discord、QQ 和微信复用会话与执行能力，另提供 OpenAI 兼容模型代理。
-- **常驻助手**：从 Web 侧栏直接交办任务，按需查看工作区、检索历史会话，也可以通过对话为助手起名。
-- **面向长任务设计**：支持后台执行、断线恢复、运行中转向与续问队列，并可随时查看成员进度和工具调用。
-- **能力扩展灵活**：内置文件、命令、搜索、文档、表格、Git、SSH 等工具，可通过 MCP、Skills、JavaScript、自定义智能体和工作区规则继续扩展。
-- **从对话到自动化**：支持多模态输入、长期记忆、定时任务、文件分享和独立智能体执行。
-- **远程服务器**支持连接多台 SSH 主机、记住登录、直接浏览文件，并让助手按主机读取文本和执行诊断。从文件浏览页可上传、下载及在两台已连接服务器间同步文件。[使用说明](./docs/remote-resources.md)
-- **本地数据与安全边界**：会话、配置和工作区默认保存在本地；高风险工具支持权限策略、人工确认和执行审计。
-
-![非空小队能力概览](./docs/images/fkteams.png)
 
 ## 快速开始
 
@@ -42,7 +28,7 @@ powershell -c "irm https://raw.githubusercontent.com/wsshow/feikong-teams/main/i
 
 也可以从 [GitHub Releases](https://github.com/wsshow/feikong-teams/releases) 手动下载。自定义安装目录等说明见[部署指南](./docs/deployment.md#安装发行版)。
 
-Docker 用户可使用 [fkteams/fkteams](https://hub.docker.com/r/fkteams/fkteams) 镜像，支持 amd64、arm64，基于 Ubuntu 24.04 并预装常用开发工具。启动与数据持久化见 [Docker 部署指南](./docs/deployment.md#docker-部署)。
+使用 Docker 时，按[部署指南](./docs/deployment.md#docker-部署)启动容器并挂载数据目录。
 
 ### 2. 配置模型
 
@@ -67,19 +53,11 @@ fkteams web
 | Web UI | `fkteams web` | 日常使用、长任务跟踪和可视化管理 |
 | CLI / TUI | `fkteams` | 终端工作流、开发与运维 |
 | API 服务 | `fkteams serve` | 应用集成和自动化调用 |
-| 消息通道 | 配置后启动 Web 服务 | Discord、QQ、微信机器人 |
+| 消息通道 | 配置后运行 `fkteams web` 或 `fkteams serve` | Discord、QQ、微信机器人 |
 
-CLI 也支持直接查询、管道输入、恢复会话和调用指定智能体。完整命令见[使用指南](./docs/usage.md)，接口定义见 [API 文档](./docs/api/README.md)。
+在 Web 中可以让团队分工、查看工具调用、在运行中补充指令。侧栏的[个人助手](./docs/personal-assistant.md)会记住偏好并跟进交办，也可以为任务设置执行时间。连接 SSH 服务器后，可浏览和传输文件，或在终端中与助手协作。见[远程 SSH 连接](./docs/remote-resources.md)。
 
-对安装、配置、Skills、MCP、自定义智能体、自定义工具或流程 Hooks 有疑问时，可以直接选择内置的“非空小助手”；团队模式下协调者也会把 fkteams 项目问题交给它处理。
-
-## 扩展能力
-
-- 使用 [Skills](./docs/skills.md) 为智能体提供可复用的领域知识和工作流程。
-- 通过 [MCP](./docs/mcp.md) 接入外部工具和服务。
-- 在 Web 配置页中手写 JavaScript 或让 AI 生成脚本，注册[自定义工具与流程 Hooks](./docs/javascript.md)。
-- 创建[自定义智能体](./docs/custom-agents.md)，组合专属模型、提示词和工具。
-- 使用工作区 `AGENTS.md` 为整个项目提供统一约定。
+CLI 查询与会话恢复见[使用指南](./docs/usage.md)。应用集成见 [API 文档](./docs/api/README.md)。内置的 `@fkteams_helper` 可以解答安装、配置和扩展问题。
 
 ## 从源码构建
 
@@ -95,15 +73,7 @@ make native
 
 ## 文档
 
-从[文档中心](./docs/README.md)查看完整文档，或直接进入常用主题：
-
-| 主题 | 文档 |
-| --- | --- |
-| 入门与配置 | [使用指南](./docs/usage.md) · [配置指南](./docs/configuration.md) |
-| 智能体协作 | [自定义智能体](./docs/custom-agents.md) · [圆桌会议](./docs/roundtable.md) |
-| 能力扩展 | [Skills](./docs/skills.md) · [MCP](./docs/mcp.md) · [JavaScript 扩展](./docs/javascript.md) · [消息通道](./docs/channels.md) |
-| 集成与部署 | [API](./docs/api/README.md) · [部署指南](./docs/deployment.md) |
-| 设计与安全 | [架构设计](./docs/architecture.md) · [事件协议](./docs/events.md) · [安全说明](./docs/security.md) |
+[文档中心](./docs/README.md)收录配置、消息通道、Skills、MCP、自定义工具与智能体，以及架构和安全说明。
 
 ## 许可证
 
