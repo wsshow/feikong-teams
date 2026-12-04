@@ -6,19 +6,18 @@ import {
   Minimize2,
   Monitor,
   PanelRightOpen,
-  Pencil,
   Plus,
   Server,
   Terminal,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { APIError, del, get, post, put } from "@/api/client";
+import { get, post, put } from "@/api/client";
 import { errorMessage } from "@/lib/errors";
 import { ShellViewport } from "./ShellViewport";
 import { TerminalHistory, type HistoryWorkspace } from "./TerminalHistory";
 import "./terminal-desk.css";
 import { TerminalAssistant } from "./TerminalAssistant";
+import { TerminalTab } from "./TerminalTab";
 import { terminalPath, type TerminalInfo } from "./terminal-api";
 
 function TerminalPane({
@@ -29,7 +28,6 @@ function TerminalPane({
   navigation,
   onInfo,
   onPending,
-  onClose,
   spaces,
 }: {
   info: TerminalInfo;
@@ -39,7 +37,6 @@ function TerminalPane({
   navigation?: ReactNode;
   onInfo: (info: TerminalInfo) => void;
   onPending: (waiting: boolean) => void;
-  onClose: () => void;
   spaces: HistoryWorkspace[];
 }) {
   const assistant = Boolean(info.control || info.task);
@@ -48,15 +45,9 @@ function TerminalPane({
   const reopen = useRef<HTMLButtonElement>(null);
   const readScreen = useRef<() => string>(() => "");
   const pane = useRef<HTMLElement>(null);
-  const [renaming, setRenaming] = useState(false);
   const [changing, setChanging] = useState(false);
-  const [confirmClose, setConfirmClose] = useState(false);
   const [error, setError] = useState("");
-  const [closing, setClosing] = useState(false);
-  const focusInput =
-    !confirmClose &&
-    !renaming &&
-    (fullscreen || focused || Boolean(pane.current?.contains(document.activeElement)));
+  const focusInput = fullscreen || focused || Boolean(pane.current?.contains(document.activeElement));
   async function switchControl() {
     setChanging(true);
     setCollapsed(false);
@@ -72,20 +63,6 @@ function TerminalPane({
       setError(errorMessage(cause));
     } finally {
       setChanging(false);
-    }
-  }
-  const afterClose = useRef(onClose);
-  afterClose.current = onClose;
-  async function end() {
-    setClosing(true);
-    try {
-      await del(terminalPath(info.host, info.id));
-      afterClose.current();
-    } catch (cause) {
-      if (cause instanceof APIError && [403, 404, 428].includes(cause.status)) afterClose.current();
-      else setError(errorMessage(cause));
-    } finally {
-      setClosing(false);
     }
   }
   return (
@@ -139,56 +116,8 @@ function TerminalPane({
           >
             {fullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            title="重命名终端"
-            aria-label="重命名终端"
-            onClick={() => setRenaming(true)}
-          >
-            <Pencil className="size-3.5" />
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            title="结束终端"
-            aria-label="结束终端"
-            onClick={() => (info.ended ? void end() : setConfirmClose(true))}
-          >
-            <X className="size-4" />
-          </Button>
         </div>
       </header>
-      {renaming && (
-        <form
-          className="flex flex-wrap items-center gap-2 px-3 pb-2"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            const name = String(new FormData(event.currentTarget).get("name") || "").trim();
-            try {
-              onInfo(await put<TerminalInfo>(terminalPath(info.host, info.id), { name }));
-              setRenaming(false);
-            } catch (cause) {
-              setError(errorMessage(cause));
-            }
-          }}
-        >
-          <input
-            name="name"
-            aria-label="终端名称"
-            autoFocus
-            maxLength={32}
-            required
-            defaultValue={info.name}
-            placeholder="例如，应用日志"
-            className="rounded-md border bg-background p-2 text-sm"
-          />
-          <Button size="sm">保存名称</Button>
-          <Button size="sm" type="button" variant="ghost" onClick={() => setRenaming(false)}>
-            取消
-          </Button>
-        </form>
-      )}
       <div className={"terminal-body" + (fullscreen ? " terminal-body-full" : "")}>
         <ShellViewport
           info={info}
@@ -210,23 +139,6 @@ function TerminalPane({
           />
         )}
       </div>
-      {confirmClose && (
-        <div
-          className="flex flex-wrap items-center gap-2 border-t px-3 py-2"
-          role="group"
-          aria-label="确认结束终端"
-        >
-          <span className="mr-auto text-sm">
-            结束 {info.host} 的 Shell{info.task ? " 和助手任务" : ""}？
-          </span>
-          <Button size="sm" variant="ghost" onClick={() => setConfirmClose(false)}>
-            返回终端
-          </Button>
-          <Button size="sm" variant="destructive" disabled={closing} onClick={() => void end()}>
-            结束会话
-          </Button>
-        </div>
-      )}
       {error && (
         <p role="alert" className="p-2 text-sm text-destructive">
           {error}
@@ -274,7 +186,8 @@ export function TerminalDesk({
     if (!visible) return;
     for (const row of desk.current?.querySelectorAll<HTMLElement>("[data-terminal-tabs]") ?? []) {
       if (!row.clientWidth) continue;
-      const tab = row.querySelector<HTMLElement>('[aria-pressed="true"]');
+      const pressed = row.querySelector('[aria-pressed="true"]');
+      const tab = pressed?.closest<HTMLElement>("[data-terminal-tab]") ?? pressed;
       if (!tab) continue;
       const bounds = row.getBoundingClientRect(),
         selected = tab.getBoundingClientRect();
@@ -359,7 +272,8 @@ export function TerminalDesk({
     if (fullId) expand("");
     connect();
   }
-  function remove(item: TerminalInfo) {
+  const remove = useRef((_item: TerminalInfo) => {});
+  remove.current = (item: TerminalInfo) => {
     const remaining = sessions.filter((other) => other.id !== item.id);
     const sibling = remaining.find((other) => other.host === item.host);
     const next = sibling?.id || remaining[0]?.id || "";
@@ -372,29 +286,24 @@ export function TerminalDesk({
       setActive(split || next);
       setSplit("");
     } else if (split === item.id) setSplit("");
-  }
+  };
   const shellTabs = (
     <div className="terminal-shell-nav">
       <div role="group" aria-label="终端会话" className="terminal-tabs" data-terminal-tabs>
         {sessions
-          .filter((item) => item.host === host)
+          .filter((item) => item.host === host || (splitVisible && item.id === split))
           .map((item) => (
-            <button
+            <TerminalTab
               key={item.id}
-              aria-pressed={item.id === selected}
-              title={item.user + "@" + item.host + " · " + item.name}
-              onClick={() => select(item)}
-            >
-              <Terminal size={14} />
-              {item.name}
-              {item.proposal || waiting[item.id]
-                ? " · 待确认"
-                : item.task
-                  ? " · 助手执行中"
-                  : item.ended
-                    ? " · 已结束"
-                    : ""}
-            </button>
+              info={item}
+              selected={item.id === selected}
+              split={splitVisible && item.id === split}
+              showHost={item.host !== host}
+              status={item.proposal || waiting[item.id] ? " · 待确认" : item.task ? " · 助手执行中" : item.ended ? " · 已结束" : ""}
+              onSelect={() => select(item)}
+              onInfo={update}
+              onClose={() => remove.current(item)}
+            />
           ))}
       </div>
       <button
@@ -541,7 +450,6 @@ export function TerminalDesk({
                 onPending={(value) =>
                   setWaiting((prev) => (prev[item.id] === value ? prev : { ...prev, [item.id]: value }))
                 }
-                onClose={() => remove(item)}
                 spaces={spaces}
               />
             </div>

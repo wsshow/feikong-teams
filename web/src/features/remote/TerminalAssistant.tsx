@@ -48,7 +48,8 @@ export function TerminalAssistant({
   }, [info.last_task, submitted]);
   useEffect(() => {
     const field = input.current;
-    if (field && (focused || field.closest("[data-terminal-id]")?.contains(document.activeElement))) {
+    if (field && !document.activeElement?.closest("[data-terminal-tab]") &&
+        (focused || field.closest("[data-terminal-id]")?.contains(document.activeElement))) {
       field.focus({ preventScroll: true });
     }
   }, [focused, info.control]);

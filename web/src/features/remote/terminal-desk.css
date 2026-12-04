@@ -101,10 +101,74 @@
   color: #c9f5e7;
   box-shadow: inset 0 -2px #8bd9c1;
 }
-.terminal-shell-nav .terminal-tabs button[aria-pressed="true"] {
+.terminal-shell-tab {
+  flex: 0 0 auto;
+  max-width: 100%;
+  align-self: flex-start;
+  border-radius: 0.3rem;
+  background: #20303b;
+}
+.terminal-shell-tab[data-selected="true"] {
   background: #283b47;
   color: #e5eef1;
+}
+.terminal-shell-tab .terminal-tab-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding-right: 0.2rem;
+}
+.terminal-shell-tab .terminal-tab-controls > :first-child {
+  min-width: 0;
+}
+.terminal-shell-tab .terminal-tab-controls > button[aria-pressed] {
+  flex: 1;
+  justify-content: flex-start;
+  background: transparent;
+  color: inherit;
   box-shadow: none;
+}
+.terminal-shell-tab .terminal-tab-controls > button[aria-pressed]:hover {
+  background: #30434f;
+}
+.terminal-tab-controls span,
+.terminal-tab-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.terminal-tab-controls > span {
+  padding-left: 0.65rem;
+  font-size: 0.8rem;
+}
+.terminal-shell-tab .terminal-tab-controls button:not([aria-pressed]) {
+  min-width: 1.65rem;
+  min-height: 1.65rem;
+  padding: 0 0.28rem;
+  color: #c5d6dd;
+}
+.terminal-shell-tab .terminal-tab-controls .terminal-tab-close {
+  color: #ffc0b4;
+  font-family: system-ui, sans-serif;
+}
+.terminal-tab-controls input {
+  width: 8.5rem;
+  margin: 0.2rem 0 0.2rem 0.3rem;
+  padding: 0.2rem 0.35rem;
+  border: 1px solid #526774;
+  border-radius: 0.25rem;
+  background: #17242d;
+  color: #e5eef1;
+  font: 0.8rem ui-monospace, monospace;
+}
+.terminal-tab-controls input:focus-visible {
+  outline: 1px solid #a7dfd0;
+}
+.terminal-tab-error {
+  display: block;
+  padding: 0 0.5rem 0.3rem;
+  color: #ffc0b4;
+  font-size: 0.75rem;
 }
 .terminal-tabs button:focus-visible,
 .terminal-nav-icon:focus-visible,

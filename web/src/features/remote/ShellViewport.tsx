@@ -124,7 +124,9 @@ export function ShellViewport({ info, focused, onInfo, readScreen }: Props) {
           setStatus(ended ? "远端 Shell 已结束" : "");
           callbacks.current.onInfo(frame.terminal);
           const owner = document.activeElement?.closest("[data-terminal-id]");
-          if (initializing && writable && callbacks.current.focused && (!owner || owner.contains(node)))
+          if (initializing && writable && callbacks.current.focused &&
+              !document.activeElement?.closest('[data-terminal-tab][data-editing="true"]') &&
+              (!owner || owner.contains(node)))
             term.focus();
         };
         ws.onclose = async () => {
