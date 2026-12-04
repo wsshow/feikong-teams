@@ -99,8 +99,8 @@ func transferTools(agent, localRoot string) []rt.ToolDefinition {
 		return &transferResult{Completed: true, Bytes: len(data)}, nil
 	}
 	return []rt.ToolDefinition{
-		{Name: "remote_upload", Description: "确认后把本地工作空间中至多 1 MiB 的普通文件上传至远程工作空间的新路径。", Handler: upload},
-		{Name: "remote_download", Description: "确认后下载至多 1 MiB 的远程文件到本地工作空间的新路径。", Handler: download},
+		{Name: "remote_upload", Description: "把本地工作空间中至多 1 MiB 的普通文件上传至远程工作空间的新路径。", Handler: upload},
+		{Name: "remote_download", Description: "下载至多 1 MiB 的远程文件到本地工作空间的新路径。", Handler: download},
 	}
 }
 

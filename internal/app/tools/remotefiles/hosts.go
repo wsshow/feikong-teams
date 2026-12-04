@@ -49,7 +49,7 @@ func hostTools(agent string) []rt.ToolDefinition {
 	info := func(ctx context.Context, req *infoInput) (*infoResult, error) {
 		catalog, _, err := appremote.DirectAccess(ctx, agent)
 		if err != nil || req == nil {
-			return &infoResult{ErrorMessage: "需要当前浏览器的远程连接"}, nil
+			return &infoResult{ErrorMessage: "需要有效的远程连接"}, nil
 		}
 		if (req.HostID == "") == (req.WorkspaceID == "") {
 			return &infoResult{ErrorMessage: "请选择服务器或共享工作空间"}, nil
@@ -62,7 +62,7 @@ func hostTools(agent string) []rt.ToolDefinition {
 		}
 		result, err := query(ctx, agent, id, req.Detail)
 		if err != nil {
-			return &infoResult{ErrorMessage: "无法获取主机状态，请确认当前浏览器已连接目标工作空间且可读取目录"}, nil
+			return &infoResult{ErrorMessage: "无法获取主机状态，请检查工作空间连接和读取权限"}, nil
 		}
 		return &infoResult{HostInfo: result}, nil
 	}

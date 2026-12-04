@@ -50,7 +50,7 @@ func (s *Transfers) loadUpload(folder, id string) (*uploadRecord, error) {
 func (s *Transfers) startUpload(ctx context.Context, agent, local string, req *transferInput) *downloadResult {
 	c, chain, err := appremote.DirectAccess(ctx, agent)
 	if err != nil || req == nil || s == nil || s.docs == nil {
-		return dlError("需要当前浏览器连接和传输存储")
+		return dlError("当前连接无法传输文件")
 	}
 	source, info, err := openUploadSource(local, req.LocalPath)
 	if err != nil {

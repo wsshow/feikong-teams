@@ -473,10 +473,10 @@ func (s *Transfers) complete(folder, stage string, r *downloadRecord) error {
 }
 
 func (s *Transfers) tools(agent, root string) []rt.ToolDefinition {
-	defs := []rt.ToolDefinition{{Name: "remote_download_start", Description: "确认后登记可恢复的下载（至多 256 MiB）。用返回的 transfer_id 继续下载。", Handler: func(ctx context.Context, req *transferInput) (*downloadResult, error) {
+	defs := []rt.ToolDefinition{{Name: "remote_download_start", Description: "登记可恢复的下载（至多 256 MiB）。用返回的 transfer_id 继续下载。", Handler: func(ctx context.Context, req *transferInput) (*downloadResult, error) {
 		return s.start(ctx, agent, root, req), nil
 	}}}
-	defs = append(defs, rt.ToolDefinition{Name: "remote_upload_start", Description: "确认后分块上传本地普通文件（至多 16 MiB），用传输标识查询、暂停、恢复或取消。", Handler: func(ctx context.Context, req *transferInput) (*downloadResult, error) {
+	defs = append(defs, rt.ToolDefinition{Name: "remote_upload_start", Description: "分块上传本地普通文件（至多 16 MiB），用传输标识查询、暂停、恢复或取消。", Handler: func(ctx context.Context, req *transferInput) (*downloadResult, error) {
 		return s.startUpload(ctx, agent, root, req), nil
 	}})
 	defs = append(defs, rt.ToolDefinition{Name: "remote_transfer_resume", Description: "从持久检查点继续传输及核验，可指定本次最多处理多少块。", Handler: func(ctx context.Context, req *resumeInput) (*downloadResult, error) {
@@ -488,7 +488,7 @@ func (s *Transfers) tools(agent, root string) []rt.ToolDefinition {
 	for _, spec := range []struct{ name, description string }{
 		{"remote_transfer_status", "查询自己的上传或下载状态与字节数。"},
 		{"remote_transfer_pause", "在分块边界暂停传输，保留进度。"},
-		{"remote_transfer_cancel", "确认后取消传输并释放暂存文件。"},
+		{"remote_transfer_cancel", "取消指定传输。"},
 	} {
 		defs = append(defs, rt.ToolDefinition{Name: spec.name, Description: spec.description, Handler: func(ctx context.Context, req *TransferRef) (*downloadResult, error) {
 			return s.control(ctx, agent, root, spec.name, req, 0), nil

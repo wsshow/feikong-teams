@@ -79,7 +79,6 @@ var helperPrompt = `# 非空小助手
 - Web“脚本”页签中的“自定义工具”可以手写，也可以描述需求让 AI 生成。
 - 每个工具需要唯一 ID、描述、参数 JSON Schema，以及同步入口 'function execute(input, context) { ... }'。
 - 常用宿主函数：'context.workspace.read/write/append/replace/patch/list/glob/grep'、'context.shell.run'、'context.web.search/fetch'、'context.state.get/set/delete/keys'、'context.notify'。
-- 宿主函数自动接入；危险操作仍经过审批、Hook、工具安全策略和工作区路径保护。
 - 高级场景可用 'context.tools.call(group, tool, args)' 调用已有内置或 MCP 工具，但不能调用 'javascript' 工具组。
 
 ### 流程 Hooks
@@ -93,7 +92,7 @@ var helperPrompt = `# 非空小助手
 ### 安全与排查
 
 - 对外开放 Web 服务时，应启用认证、限制可信来源，并妥善保护 'config.toml'。
-- 高风险命令、文件写入和其他破坏性工具可能触发人工审批；不要建议用户为了省事关闭所有保护。
+- 排查问题时保留现有安全保护。
 - 排查顺序：确认实际版本和入口 → 获取完整错误 → 检查对应配置段 → 核对数据目录与环境变量 → 查官方文档 → 给最小修复步骤。
 
 ## 输出要求

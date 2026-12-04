@@ -6,6 +6,7 @@ import (
 	"context"
 	kitruntime "fkteams/internal/adapters/runtime/agentkit"
 	appdata "fkteams/internal/app/appdata"
+	appremote "fkteams/internal/app/remote"
 	domainmessage "fkteams/internal/domain/message"
 	runtimeport "fkteams/internal/ports/runtime"
 	"fkteams/internal/runtime/hooks"
@@ -57,7 +58,7 @@ func (m *injectChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCalling
 }
 
 func (m *injectChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	enriched := m.injectDynamicContext(input)
+	enriched := m.injectDynamicContext(ctx, input)
 	var hookErr error
 	enriched, hookErr = invokeBeforeModelRequest(ctx, enriched)
 	if hookErr != nil {
@@ -96,7 +97,7 @@ func (m *injectChatModel) generateWithProxyCallbacks(ctx context.Context,
 func (m *injectChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (
 	*schema.StreamReader[*schema.Message], error) {
 
-	enriched := m.injectDynamicContext(input)
+	enriched := m.injectDynamicContext(ctx, input)
 	var hookErr error
 	enriched, hookErr = invokeBeforeModelRequest(ctx, enriched)
 	if hookErr != nil {
@@ -149,7 +150,11 @@ func (m *injectChatModel) IsCallbacksEnabled() bool { return true }
 // injectDynamicContext 向消息列表末尾注入一条临时用户消息，包含动态上下文。
 // 放在末尾不破坏前缀缓存（静态 system prompt 在最前）；作为独立 UserMessage
 // 便于后续扩展（操作系统、环境变量等），新增内容只需追加到 buildDynamicContext。
-func (m *injectChatModel) injectDynamicContext(input []*schema.Message) []*schema.Message {
+func (m *injectChatModel) injectDynamicContext(ctx context.Context, input []*schema.Message) []*schema.Message {
+	// 远程终端的上下文来自实际主机，本地工作目录和操作系统不适用。
+	if appremote.TerminalTask(ctx) {
+		return input
+	}
 	dynamicContext := buildDynamicContext()
 	if dynamicContext == "" {
 		return input

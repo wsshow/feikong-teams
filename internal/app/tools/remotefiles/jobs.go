@@ -46,7 +46,7 @@ func jobTools(agent string) []rt.ToolDefinition {
 		{event.ActionRemoteTaskList, "列出指定工作空间最近一百项文件版本核验作业。"},
 		{event.ActionRemoteTaskGet, "用 workspace_id 和 job_id 获取核验作业当前状态。"},
 		{event.ActionRemoteTaskOutput, "用 workspace_id、job_id 和 after 获取核验作业状态记录。"},
-		{event.ActionRemoteTaskCancel, "经用户确认后取消指定工作空间中的核验作业。"},
+		{event.ActionRemoteTaskCancel, "取消指定工作空间中的核验作业。"},
 	} {
 		definitions = append(definitions, rt.ToolDefinition{Name: spec.name, Description: spec.description, Handler: func(ctx context.Context, req *appremote.AgentJobRequest) (*jobResult, error) {
 			if req == nil {
