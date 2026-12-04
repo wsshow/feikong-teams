@@ -304,11 +304,11 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "server", Address: server.Addr().String()}, 200)
-	w.request(t, "POST", "remote/admin/workspaces", domain.Workspace{ID: "docs", HostID: "server", Root: root}, 200)
+
 	const directory = "remote/workspaces/docs/directory"
 	const textPath = "remote/workspaces/docs/text"
 	const connect = "remote/admin/hosts/server/password-login"
-	w.request(t, "GET", directory, nil, 428)
+	w.request(t, "GET", "remote/admin/hosts/server/directory", nil, 428)
 	tryConnect := func(pin, status string) {
 		t.Helper()
 		data := w.request(t, "POST", connect, map[string]any{"username": "reader", "password": []byte(password), "host_key": pin, "connect_files": true}, 200)
@@ -397,6 +397,42 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("connected host without registered directories", func(t *testing.T) {
+		if got := chatTool(w, "remote_hosts", "{}"); !strings.Contains(got, `"host_id":"server"`) || !strings.Contains(got, `"connected":true`) {
+			t.Fatal(got)
+		}
+		if got := chatTool(w, "remote_capabilities", `{"host_id":"server"}`); !strings.Contains(got, `"ssh_exec":"available"`) {
+			t.Fatal("host capability probe failed", got)
+		}
+		if got := chatTool(w, "remote_info_many", `{"host_ids":["server"]}`); !strings.Contains(got, `"host_id":"server"`) || !strings.Contains(got, "up 2 days") {
+			t.Fatal("host status unavailable", got)
+		}
+		file := filepath.ToSlash(filepath.Join(root, "note"))
+		args, _ := json.Marshal(map[string]string{"host_id": "server", "path": file})
+		if got := chatTool(w, "remote_read", string(args)); !strings.Contains(got, "initial") {
+			t.Fatal(got)
+		}
+		const prefix = "remote/admin/hosts/server/"
+		if got := w.request(t, "GET", prefix+"directory?path="+url.QueryEscape(root), nil, 200); !bytes.Contains(got, []byte(`"name":"note"`)) {
+			t.Fatal(string(got))
+		}
+		w.request(t, "GET", prefix+"directory?path=/../", nil, 400)
+		if got := chatTool(w, "remote_exec", `{"host_ids":["server"],"commands":["uptime"]}`); !strings.Contains(got, "up 2 days") {
+			t.Fatal(got)
+		}
+		if got := w.request(t, "GET", prefix+"terminal", nil, 200); !bytes.Contains(got, []byte("up 2 days")) {
+			t.Fatal(string(got))
+		}
+		other := *w
+		jar, _ := cookiejar.New(nil)
+		other.client = &http.Client{Jar: jar}
+		other.request(t, "POST", "login", login, 200)
+		other.request(t, "GET", prefix+"file?path="+url.QueryEscape(file), nil, 428)
+		if got := chatTool(&other, "remote_read", string(args)); !strings.Contains(got, "error_message") {
+			t.Fatal("host was readable from another browser")
+		}
+	})
+	w.request(t, "POST", "remote/admin/workspaces", domain.Workspace{ID: "docs", HostID: "server", Root: root}, 200)
 	t.Run("terminal streams output before SSH exit", func(t *testing.T) {
 		observed := make(chan bool, 1)
 		go func() {
@@ -1192,4 +1228,78 @@ func TestWebEditAndRemoveSavedConnection(t *testing.T) {
 		t.Fatal("unexpected catalog after removal")
 	}
 	remove(update["address"], []domain.Workspace{}, 409)
+}
+
+func TestRememberedSSHLoginPinsHostBeforeSendingPassword(t *testing.T) {
+	w := startProbeWeb(t)
+	w.request(t, "POST", "login", map[string]any{"username": "operator", "password": w.password, "cookie_only": true}, 200)
+	var attempts atomic.Int32
+	var current atomic.Pointer[gossh.ServerConfig]
+	password := rand.Text()
+	configFor := func() string {
+		_, signer := testReadIdentity(t)
+		cfg := &gossh.ServerConfig{PasswordCallback: func(m gossh.ConnMetadata, p []byte) (*gossh.Permissions, error) {
+			attempts.Add(1)
+			if m.User() != "operator" || string(p) != password {
+				return nil, os.ErrPermission
+			}
+			return nil, nil
+		}}
+		cfg.AddHostKey(signer)
+		current.Store(cfg)
+		return gossh.FingerprintSHA256(signer.PublicKey())
+	}
+	pin := configFor()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveFixtureSession(conn, current.Load())
+		}
+	}()
+	w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "remembered", Address: ln.Addr().String()}, 200)
+	const base = "remote/admin/hosts/remembered/"
+	if got := w.request(t, "GET", base+"host-key", nil, 200); !bytes.Contains(got, []byte(pin)) {
+		t.Fatal("host key discovery failed")
+	}
+	call := func(input map[string]any, status string) {
+		t.Helper()
+		input["connect_files"] = true
+		var result domain.ProbeResult
+		if err := json.Unmarshal(w.request(t, "POST", base+"password-login", input, 200), &result); err != nil || len(result.Targets) != 1 || result.Targets[0].Status != status {
+			t.Fatalf("expected %s, got %+v", status, result.Targets)
+		}
+	}
+	first := map[string]any{"username": "operator", "password": []byte(password), "remember": true}
+	call(first, "host_key_required")
+	if attempts.Load() != 0 {
+		t.Fatal("password sent before trust confirmation")
+	}
+	if bytes.Contains(w.request(t, "GET", "remote/admin/catalog", nil, 200), []byte("saved_user")) {
+		t.Fatal("unverified login was saved")
+	}
+	first["host_key"] = pin
+	call(first, "verified")
+	if !bytes.Contains(w.request(t, "GET", "remote/admin/catalog", nil, 200), []byte(`"saved_user":"operator"`)) {
+		t.Fatal("saved login unavailable")
+	}
+	w.request(t, "POST", base+"disconnect", nil, 200)
+	call(map[string]any{"mode": "saved"}, "verified")
+	w.request(t, "GET", base+"directory?path=/", nil, 200)
+	configFor()
+	call(map[string]any{"mode": "saved"}, "host_key_changed")
+	if attempts.Load() != 2 {
+		t.Fatal("saved password sent to changed host")
+	}
+	w.request(t, "DELETE", base+"saved-login", nil, 200)
+	if bytes.Contains(w.request(t, "GET", "remote/admin/catalog", nil, 200), []byte("saved_user")) {
+		t.Fatal("password was not forgotten")
+	}
 }

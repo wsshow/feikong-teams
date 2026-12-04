@@ -96,12 +96,19 @@ func TestAgentBrowserAccessEndsWithOriginalLeaseAndTurn(t *testing.T) {
 		}
 	}
 	first := bind()
+	owner := WithBrowserEditOwner(first, nil)
+	if len(AgentConnectedHosts(first, "assistant")) != 0 || len(AgentConnectedHosts(owner, "assistant")) != 1 || len(AgentConnectedHosts(owner, "other")) != 0 || len(AgentConnectedHosts(WithoutBrowserConnections(owner), "assistant")) != 0 {
+		t.Fatal("host scope leaked outside the owner turn")
+	}
 	check(first, true)
 	check(WithoutBrowserConnections(first), false)
 	if _, _, err := DirectAccess(first, "different-agent"); !errors.Is(err, port.ErrDenied) {
 		t.Fatal("delegated agent inherited connection")
 	}
 	connect()
+	if len(AgentConnectedHosts(owner, "assistant")) != 0 {
+		t.Fatal("turn inherited replacement host lease")
+	}
 	check(first, false)
 	check(bind(), true)
 }

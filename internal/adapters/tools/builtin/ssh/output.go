@@ -73,6 +73,9 @@ func (s outputSnapshot) page(offset int) domain.OutputPage {
 			}
 		}
 		page.NextPage = &domain.OutputCursor{WorkspaceID: s.workspace.ID, OutputID: s.id, Offset: end}
+		if s.workspace.ID == "" {
+			page.NextPage.HostID = s.workspace.HostID
+		}
 		page.NextTool = event.ActionRemoteOutputRead
 	}
 	page.Output = s.text[offset:end]

@@ -38,7 +38,7 @@ export function HostPasswordLogin({ id, username, saveHost, connection, onSaved,
       if (!hostId || controller.signal.aborted) return;
       if (saveOnly) { if (password) password.value = ""; onSaved?.(); return; }
       const result = await post<ProbeResult>(`/api/fkteams/remote/admin/hosts/${encodeURIComponent(hostId)}/password-login`, {
-        username: loginUser, password: encodeBytes(bytes), host_key: offeredKey, connect_files: true,
+        username: loginUser, password: encodeBytes(bytes), host_key: offeredKey, connect_files: true, remember: (form.elements.namedItem("remember") as HTMLInputElement).checked,
       }, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const step = result.targets.find(target => target.id === hostId);
@@ -65,9 +65,10 @@ export function HostPasswordLogin({ id, username, saveHost, connection, onSaved,
     {connection}
     {window.isSecureContext ? <fieldset disabled={busy} className={"grid gap-3 sm:grid-cols-2" + (connection ? " border-t pt-4" : "")}>
       <legend className="sr-only">密码登录</legend>
-      <div className="sm:col-span-2"><h3 className="font-medium">密码登录</h3><p className="text-sm text-muted-foreground">连接后即可浏览此服务器上的工作空间。密码仅用于建立连接。</p></div>
+      <div className="sm:col-span-2"><h3 className="font-medium">密码登录</h3><p className="text-sm text-muted-foreground">连接后直接浏览服务器目录。</p></div>
       <label className="grid gap-1 text-sm">用户名<Input name="username" required maxLength={255} defaultValue={username} autoComplete="off" /></label>
       <label className="grid gap-1 text-sm">密码<Input name="password" type="password" required maxLength={4096} autoComplete="off" /></label>
+      <label className="flex items-center gap-2 text-sm sm:col-span-2"><input name="remember" type="checkbox"/>记住此服务器的登录</label>
       {offeredKey && <div role="status" className="space-y-1 rounded-md border bg-muted/30 p-3 text-sm sm:col-span-2">
         <p className="font-medium">首次连接，请核对主机指纹</p>
         <code className="block break-all">{offeredKey}</code>

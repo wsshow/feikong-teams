@@ -6,9 +6,10 @@ import { CheckOption, Choice, Disclosure, useConfirmAction } from "./RemoteContr
 import { SettingsNav, sectionHint } from "./SettingsNav";
 import { RefreshCcw } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
+import {HostFingerprint} from "./HostFingerprint";
 import { HostPasswordLogin } from "./HostPasswordLogin";
 import { EditConnection, HostConnections, NewConnection, type HostAction } from "./HostConnections";
-import { RouteReview, type ReviewResult, type ProbeResult, type StoredRoute } from "./RouteReview";
+import { RouteReview, probeStatusNames, type ReviewResult, type ProbeResult, type StoredRoute } from "./RouteReview";
 import { errorMessage } from "@/lib/errors";
 
 import { ProbeVault, VaultKey, encodeBytes, type VaultProfile } from "./ProbeVault";
@@ -25,7 +26,7 @@ interface Inventory {
   routes?: StoredRoute[];
   credentials: Credential[];
   vault_profiles?: VaultProfile[];
-  hosts: { id: string; address: string; profile?: Profile }[];
+  hosts: { id: string; address: string; saved_user?:string; profile?: Profile }[];
   editors?: {workspace: string; user: string}[];
   workspaces: { workspace: { id: string; host_id: string; root: string }; readers: Subject[] }[];
   keys: { id: string; subject: Subject; expires: number }[];
@@ -71,8 +72,8 @@ function ProfileIdentity({ profile, credentials }: { profile?: Profile; credenti
   </>;
 }
 
-export function OwnerManager({ onChanged, onOpen, initialHost = "", externalSection, onDismiss }: {
-  onChanged: () => void; onOpen: (id: string) => void; initialHost?: string;
+export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", externalSection, onDismiss }: {
+  onChanged: () => void; onOpen: (id: string) => void; onOpenHost:(id:string)=>void; initialHost?: string;
   externalSection?: string; onDismiss?: () => void;
 }) {
   const {confirm, dialog} = useConfirmAction();
@@ -186,6 +187,7 @@ export function OwnerManager({ onChanged, onOpen, initialHost = "", externalSect
   const routes = inventory?.routes?.filter(r => r.targets?.includes(chosenHost) || r.prefix?.includes(chosenHost)) || [];
   const readable = inventory?.workspaces.filter(w => w.readers.some(p => p.kind === "user" && p.id === inventory.current_user)).map(w=>w.workspace) || [];
   function onAction(action: HostAction, id:string) {
+    if(action==="浏览文件"){onOpenHost(id);return;}
     if (action === "断开") { void mutate("hosts/" + encodeURIComponent(id) + "/disconnect","POST"); return; }
     if (action === "连接" && inventory?.routes?.some(r=>r.targets.includes(id))) {
       const spaces = readable.filter(w=>w.host_id===id);
@@ -193,14 +195,22 @@ export function OwnerManager({ onChanged, onOpen, initialHost = "", externalSect
       else open("工作空间",id);
       return;
     }
+    const saved=inventory?.hosts.find(h=>h.id===id);
+    if(action==="连接" && (saved?.saved_user || saved?.profile && !inventory?.vault_profiles?.some(v=>v.host_id===id))){
+      void run(async signal=>{
+        const result=await call<ProbeResult>(signal,"hosts/"+encodeURIComponent(id)+"/password-login","POST",{mode:saved?.saved_user ? "saved" : "agent",connect_files:true});
+        if(signal.aborted)return;
+        if(result.targets[0]?.status==="verified"){connected(id);return;}
+        open("连接",id);
+        setError(probeStatusNames[result.targets[0]?.status || ""] || "连接失败，请重新登录");
+      });
+      return;
+    }
     open(action,id);
   }
   function connected(id:string) {
     setInventory(prev => prev && ({...prev, connected_hosts:[...new Set([...(prev.connected_hosts || []),id])]}));
-    const spaces = readable.filter(w=>w.host_id===id);
-    if (spaces.length===1) {close(); onOpen(spaces[0].id);}
-    else if (!spaces.length) open("工作空间",id);
-    else close();
+    close();onOpenHost(id);
   }
   const feedback = <>{message && <p role="status" className="text-sm">{message}</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}</>;
@@ -228,18 +238,20 @@ export function OwnerManager({ onChanged, onOpen, initialHost = "", externalSect
           <Button size="sm" variant={section==="编辑" ? "secondary":"ghost"} aria-pressed={section==="编辑"} onClick={()=>open("编辑",host.id)}>基本信息</Button>
           <Button size="sm" variant={section==="读取身份" ? "secondary":"ghost"} aria-pressed={section==="读取身份"} onClick={()=>open("读取身份",host.id)}>SSH 密钥登录</Button>
         </div>}
-        {section === "编辑" && host && <EditConnection host={host} save={async address=>{
+        {section === "编辑" && host && <>{host.saved_user && <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm">已记住账号 {host.saved_user}</span><Button variant="outline" onClick={()=>void mutate("hosts/"+encodeURIComponent(host.id)+"/saved-login","DELETE")}>忘记登录</Button></div>}
+          <EditConnection host={host} save={async address=>{
           if(address===host.address || await mutate(`hosts/${encodeURIComponent(host.id)}`,"PUT",{previous_address:host.address,address})) close();
-        }}/>}
+        }}/></>}
         {section === "读取身份" && host && <>
           <p className="text-sm text-muted-foreground">后台作业、智能体和跳板路线使用此身份。密码登录可以直接在列表中点「连接」。</p>
           <Edit key={JSON.stringify(host.profile)} title="保存读取身份" submit={async f => {
+            if(!field(f,"host_key")){setError("请先获取服务器主机指纹");return false;}
             const saved=await mutate(`hosts/${encodeURIComponent(host.id)}/profile`,"PUT",Object.fromEntries(f));
             if(saved) close();
             return saved;
           }}>
             <Text name="username" label="远端只读用户名" value={host.profile?.username}/>
-            <Text name="host_key" label="已核对的主机指纹" placeholder="SHA256:…" value={host.profile?.host_key}/>
+            <HostFingerprint key={host.id} host={host.id} known={host.profile?.host_key}/>
             <ProfileIdentity profile={host.profile} credentials={inventory.credentials || []}/>
           </Edit>
         </>}

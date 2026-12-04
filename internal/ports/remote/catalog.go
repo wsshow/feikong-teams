@@ -104,6 +104,10 @@ type ProbeLogin struct {
 
 // ProbeVault 保存管理员手动实连使用的密文。
 type ProbeVault interface {
+	TrustBrowserHost(context.Context, remote.Host, string) error
+	SaveBrowserPassword(context.Context, remote.Host, string, string, []byte) error
+	BrowserPassword(context.Context, remote.Host) (string, string, []byte, error)
+	ForgetBrowserPassword(context.Context, string) error
 	SaveSealedLogin(context.Context, remote.VaultProfile, []byte, [32]byte, string) error
 	SealedLogin(context.Context, string, string) ([]byte, error)
 	DeleteSealedLogin(context.Context, string, string) error
@@ -144,7 +148,12 @@ type BrowserFiles interface {
 	Done() <-chan struct{}
 }
 
+// HostKeyProbe 只读取注册服务器在 SSH 握手中出示的公钥指纹。
+type HostKeyProbe interface {
+	OfferedFingerprint(context.Context, remote.RouteNodeFacts) (string, error)
+}
+
 // BrowserConnector 通过已核对的 SSH 目标和本次密码打开交互文件连接。
 type BrowserConnector interface {
-	ConnectFiles(context.Context, remote.RouteNodeFacts, []byte) (BrowserFiles, remote.ProbeStep)
+	ConnectFiles(context.Context, remote.RouteNodeFacts, ProbeLogin) (BrowserFiles, remote.ProbeStep)
 }

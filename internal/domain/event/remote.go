@@ -57,6 +57,8 @@ const (
 	ActionRemoteRevokeCredential = "remote_revoke_credential"
 	ActionRemoteSaveRoute        = "remote_save_route"
 	ActionRemoteDeleteRoute      = "remote_delete_route"
+	ActionRemoteRememberLogin    = "remote_remember_login"
+	ActionRemoteForgetLogin      = "remote_forget_login"
 	ActionRemoteSaveVault        = "remote_save_vault"
 	ActionRemoteDeleteVault      = "remote_delete_vault"
 	ActionRemoteProbeRoute       = "remote_probe_route"

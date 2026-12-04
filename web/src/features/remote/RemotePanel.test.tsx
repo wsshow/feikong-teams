@@ -81,19 +81,28 @@ test("signed-in owner manages hosts without a file and leaving management cancel
   let releasedSession="";
   const vaultProfiles: {host_id:string;username:string;host_key:string;kind:string;revision:string}[] = [];
   Object.defineProperty(dom.window,"isSecureContext",{value:true});
-  const hosts: {id:string;address:string;profile?:unknown}[] = [];
+  let savedLogins=0;
+  const hosts: {id:string;address:string;profile?:unknown;saved_user?:string}[] = [];
   const credentials: {id:string;fingerprint:string;version:number;revoked:boolean}[] = [];
   Object.assign(globalThis, { window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true,
     fetch: async (path:string, init:RequestInit) => {
       let data: unknown = [];
       if (path.includes("/admin/")) {
         if (path.endsWith("/catalog")) catalogReads++;
+        if(path.includes("/hosts/build/directory?")) data={entries:[]};
+        if(path.includes("/host-key?")) data={fingerprint:"pin"};
         if (path.endsWith("/hosts/build/password-login")) {
           const input = JSON.parse(String(init.body));
           expect(input.connect_files).toBe(true);
+          if(input.mode==="saved"){
+            expect(input).toEqual({mode:"saved",connect_files:true});savedLogins++;
+            data={targets:[{id:"build",status:"verified"}]};
+          } else {
           expect(input.username).toBe("reader");
           expect(atob(input.password) === password).toBe(true);
           data = {prefix: [], targets: [{id: "build", status: input.host_key === "verified-pin" ? "verified" : "host_key_required", offered_host_key: "verified-pin"}]};
+          if(input.remember && input.host_key==="verified-pin")hosts[0].saved_user="reader";
+          }
         }
         if (path.endsWith("/hosts")) hosts.push(JSON.parse(String(init.body)));
         if (path.endsWith("/credentials")) credentials.push({...JSON.parse(String(init.body)),version:1,revoked:false});
@@ -162,14 +171,19 @@ test("signed-in owner manages hosts without a file and leaving management cancel
       for(const [name,value] of Object.entries(values)) form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value=value;
       await act(async()=>form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true})));
     }
+    (container.querySelector('input[name="remember"]') as HTMLInputElement).checked=true;
     await submit("保存并连接", {address: "localhost", id: "build", username: "reader", password});
     expect(hosts).toEqual([{id:"build",address:"localhost:22"}]);
     expect(container.textContent).toContain("localhost:22");
     expect(container.textContent).toContain("首次连接，请核对主机指纹");
     await submit("已核对指纹，连接服务器", {});
-    expect(container.textContent).toContain("已连接");
+    expect(container.textContent).toContain("服务器文件");
     expect(container.querySelector('input[name="password"]')).toBeNull();
-    await press("关闭");
+    await press("SSH 连接");
+    await press("连接");
+    expect(savedLogins).toBe(1);
+    expect(container.textContent).toContain("服务器文件");
+    await press("SSH 连接");
     await press("远程设置");
     await press("SSH 密钥");
     await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
@@ -177,7 +191,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     await press("编辑");
     await press("SSH 密钥登录");
     await pick("签名身份", "signer · v1");
-    await submit("保存读取身份",{username:"reader",host_key:"pin"});
+    await submit("保存读取身份",{username:"reader"});
     expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
     await press("远程设置");
     await press("SSH 密钥");
@@ -188,7 +202,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     Object.defineProperty(choose,"files",{value:[new File([vaultKey],"vault.key")]});
     await act(async()=>choose.dispatchEvent(new dom.window.Event("change",{bubbles:true})));
     await pick("选择托管主机", "build");
-    await submit("加密保存凭证",{username:"reader",host_key:"pin",password});
+    await submit("加密保存凭证",{username:"reader",password});
     expect(vaultProfiles).toHaveLength(1);
     expect(container.textContent?.includes(password)).toBe(false);
     await press("移除托管凭证");
@@ -370,7 +384,7 @@ test("a directory becomes a visible workspace and files can be opened without ty
   }
   try {
     await act(async () => root.render(<RemotePanel/>));
-    await click("工作空间");
+    await click("共享目录");
     view.querySelector<HTMLInputElement>("input[name=root]")!.value = "/srv/project";
     await click("添加并打开");
     expect(spaces).toEqual([{id:"project",host_id:"server",root:"/srv/project"}]);

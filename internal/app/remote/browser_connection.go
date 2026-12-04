@@ -3,7 +3,9 @@ package remote
 import (
 	"context"
 	"errors"
+	"fkteams/internal/domain/event"
 	"slices"
+	"strings"
 	"time"
 
 	domain "fkteams/internal/domain/remote"
@@ -153,4 +155,79 @@ func (c *Catalog) BrowserCommandActivity(ctx context.Context, scope, id, after s
 	}
 	result := lease.files.CommandActivity(target.Workspace, after)
 	return &result, nil
+}
+
+// connectedHostTarget 只解析本次网页登录的连接。调用方持有目录锁。
+func (c *Catalog) connectedHostTarget(ctx context.Context, id string, chain []domain.Principal, touch bool) (domain.ReadTarget, *browserLease, error) {
+	var zero domain.ReadTarget
+	scope, _ := ctx.Value(browserScopeKey{}).(string)
+	if scope == "" || !resourceID.MatchString(id) || !validChain(chain) {
+		return zero, nil, port.ErrDenied
+	}
+	key := browserKey{scope, id}
+	lease := c.browsers[key]
+	if len(chain) == 1 {
+		if chain[0].Kind != "user" || port.AdminAuditActor(ctx) != chain[0] {
+			return zero, nil, port.ErrDenied
+		}
+	} else {
+		a, ok := ctx.Value(callerKey{}).(callerAccess)
+		if !ok || len(chain) != 2 || chain[0].Kind != "user" || chain[1].Kind != "agent" || !a.editOwner || a.catalog != c || a.user != chain[0].ID || a.agent != chain[1].ID || !a.valid() || a.connections[key] == nil || a.connections[key] != lease {
+			return zero, nil, port.ErrDenied
+		}
+	}
+	if lease == nil || time.Since(lease.touched) >= browserIdle {
+		return zero, nil, ErrConnectFirst
+	}
+	if touch {
+		lease.touched = time.Now()
+	}
+	return domain.ReadTarget{Workspace: domain.Workspace{HostID: id, Root: "/"}, Address: lease.address}, lease, nil
+}
+
+// AgentConnectedHosts 列出管理员当前直接对话仍持有的主机连接。
+func AgentConnectedHosts(ctx context.Context, agent string) []string {
+	c, chain, err := DirectAccess(ctx, agent)
+	if err != nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var ids []string
+	for key := range ctx.Value(callerKey{}).(callerAccess).connections {
+		if _, _, err := c.connectedHostTarget(ctx, key.host, chain, false); err == nil {
+			ids = append(ids, key.host)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// ListHostDirectory 通过当前所有者连接分页读取服务器绝对目录。
+func (c *Catalog) ListHostDirectory(ctx context.Context, chain []domain.Principal, host, name, after string) (*domain.DirectoryPage, error) {
+	rel, ok := strings.CutPrefix(name, "/")
+	valid := ok && (rel == "" || validFileName(rel)) && (after == "" || validFileName(after) && !strings.Contains(after, "/"))
+	return withTargetAccess(c, ctx, chain, host, event.ActionRemoteListDirectory, valid, connectedServer, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.DirectoryPage, error) {
+		return source.(port.BrowserFiles).ListDirectory(ctx, t, rel, after)
+	})
+}
+
+// ReadHostFile 通过已有连接读取服务器上的有界普通文件。
+func (c *Catalog) ReadHostFile(ctx context.Context, chain []domain.Principal, host, name string) ([]byte, error) {
+	rel, ok := strings.CutPrefix(name, "/")
+	return withTargetAccess(c, ctx, chain, host, event.ActionRemoteReadFile, ok && validFileName(rel), connectedServer, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) ([]byte, error) {
+		return source.ReadFile(ctx, t, rel)
+	})
+}
+
+// HostCommandActivity 返回管理员当前服务器连接内的命令记录。
+func (c *Catalog) HostCommandActivity(ctx context.Context, host, after string) (*domain.TerminalSnapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, lease, err := c.connectedHostTarget(ctx, host, []domain.Principal{port.AdminAuditActor(ctx)}, false)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := lease.files.CommandActivity(t.Workspace, after)
+	return &snapshot, nil
 }

@@ -69,7 +69,7 @@ func (s *browserFiles) CommandActivity(w domain.Workspace, after string) domain.
 	}
 	result.Items = []domain.CommandActivity{}
 	for _, entry := range m.entries {
-		if entry.workspace == w {
+		if entry.workspace == w || w.ID == "" && entry.workspace.HostID == w.HostID {
 			item := entry.meta
 			item.Output = strings.ToValidUTF8(string(entry.output), "�")
 			result.Items = append(result.Items, item)

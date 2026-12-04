@@ -18,7 +18,7 @@ function sizeLabel(bytes: number) {
 }
 
 function DirectoryContents({workspace, host, root, connectionRevision, path, navigate, select, selected}: {
-  workspace: string; root: string; host:string; connectionRevision:number; path: string; navigate: (dir: string) => void; select: (path: string) => void; selected: string;
+  workspace?: string; root: string; host:string; connectionRevision:number; path: string; navigate: (dir: string) => void; select: (path: string) => void; selected: string;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [cursor, setCursor] = useState("");
@@ -35,8 +35,8 @@ function DirectoryContents({workspace, host, root, connectionRevision, path, nav
     setBusy(true);
     setMissingRoot(null);
     setError("");
-    const args = new URLSearchParams({path, after: cursor});
-    void get<Page>("/api/fkteams/remote/workspaces/" + encodeURIComponent(workspace) + "/directory?" + args, {signal:controller.signal})
+    const args = new URLSearchParams({path: workspace ? path : "/" + path, after: cursor});
+    void get<Page>("/api/fkteams/remote/" + (workspace ? "workspaces/" + encodeURIComponent(workspace) : "admin/hosts/" + encodeURIComponent(host)) + "/directory?" + args, {signal:controller.signal})
       .then(page => {
         if (controller.signal.aborted) return;
         setNeedsConnection(false);
@@ -44,7 +44,7 @@ function DirectoryContents({workspace, host, root, connectionRevision, path, nav
         setNext(page.next || "");
       }).catch(cause => {
         if (controller.signal.aborted) return;
-        setMissingRoot(path === "" ? missingRootTarget(cause, workspace, host, root) : null);
+        setMissingRoot(workspace && path === "" ? missingRootTarget(cause, workspace, host, root) : null);
         setNeedsConnection(cause instanceof APIError && cause.status === 428);
         setError(errorMessage(cause));
         setEntries([]);
@@ -93,7 +93,7 @@ function DirectoryContents({workspace, host, root, connectionRevision, path, nav
   </div>;
 }
 
-export function DirectoryBrowser({workspace, host, root, connectionRevision, selected, onSelect}: {workspace: string; root: string; host:string; connectionRevision:number; selected: string; onSelect: (path: string) => void}) {
+export function DirectoryBrowser({workspace, host, root, connectionRevision, selected, onSelect}: {workspace?: string; root: string; host:string; connectionRevision:number; selected: string; onSelect: (path: string) => void}) {
   const [path, setPath] = useState("");
   function navigate(next: string) {setPath(next); onSelect("");}
   const parts = path ? path.split("/") : [];

@@ -78,7 +78,9 @@ func (rt *Runtime) RemoteFileHandler() gin.HandlerFunc {
 		name := c.Query("path")
 		var data []byte
 		var err error
-		if _, cookieErr := c.Cookie(authCookieName); cookieErr == nil && c.GetHeader("Authorization") == "" {
+		if host := c.Param("id"); host != "" {
+			data, err = rt.RemoteCatalog.ReadHostFile(appremote.WithBrowserScope(readCtx, browserScope(c)), chain, host, name)
+		} else if _, cookieErr := c.Cookie(authCookieName); cookieErr == nil && c.GetHeader("Authorization") == "" {
 			data, err = rt.RemoteCatalog.ReadBrowserFile(appremote.WithBrowserScope(readCtx, browserScope(c)), chain[0], c.Param("workspaceID"), name)
 		} else {
 			data, err = rt.RemoteCatalog.ReadFile(readCtx, chain, c.Param("workspaceID"), name)
@@ -131,7 +133,14 @@ func (rt *Runtime) RemoteDirectoryHandler() gin.HandlerFunc {
 		defer release()
 		ctx, cancel := rt.newTaskContext(c.Request.Context())
 		defer cancel()
-		page, err := rt.RemoteCatalog.ListBrowserDirectory(appremote.WithBrowserScope(ctx, browserScope(c)), chain[0], c.Param("workspaceID"), c.Query("path"), c.Query("after"))
+		ctx = appremote.WithBrowserScope(ctx, browserScope(c))
+		var page *remote.DirectoryPage
+		var err error
+		if host := c.Param("id"); host != "" {
+			page, err = rt.RemoteCatalog.ListHostDirectory(ctx, chain, host, c.DefaultQuery("path", "/"), c.Query("after"))
+		} else {
+			page, err = rt.RemoteCatalog.ListBrowserDirectory(ctx, chain[0], c.Param("workspaceID"), c.Query("path"), c.Query("after"))
+		}
 		if current := rt.remotePrincipal(c); current == nil {
 			return
 		} else if current[0] != chain[0] {

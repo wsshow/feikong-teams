@@ -20,11 +20,13 @@ import (
 )
 
 type execInput struct {
-	WorkspaceIDs []string `json:"workspace_ids" jsonschema:"description=一个或多个已连接的工作空间 ID,required"`
+	WorkspaceIDs []string `json:"workspace_ids,omitempty" jsonschema:"description=共享工作空间 ID 列表，与 host_ids 二选一"`
+	HostIDs      []string `json:"host_ids,omitempty" jsonschema:"description=已连接的服务器 ID 列表"`
 	Commands     []string `json:"commands" jsonschema:"description=按执行顺序列出的完整诊断命令,required"`
 }
 type commandEntry struct {
-	WorkspaceID string `json:"workspace_id"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	HostID      string `json:"host_id,omitempty"`
 	Command     string `json:"command"`
 	*domain.CommandResult
 	ErrorMessage string `json:"error_message,omitempty"`
@@ -63,11 +65,20 @@ func confirmServiceCommand(workspaceID string, cmd domain.ManagedCommand) func(c
 func commandTools(agent string) []rt.ToolDefinition {
 	commands := strings.Join(domain.DiagnosticCommands(), "、")
 	run := func(ctx context.Context, req *execInput) (*execResult, error) {
-		if req == nil || len(req.WorkspaceIDs) == 0 || len(req.WorkspaceIDs) > 16 || len(req.Commands) == 0 || len(req.Commands) > 16/len(req.WorkspaceIDs) {
+		if req == nil || (len(req.HostIDs) == 0) == (len(req.WorkspaceIDs) == 0) {
+			return &execResult{ErrorMessage: "请选择服务器列表或共享工作空间列表"}, nil
+		}
+		ids := req.WorkspaceIDs
+		diag := (*appremote.Catalog).AgentDiagnostic
+		if len(req.HostIDs) > 0 {
+			ids = req.HostIDs
+			diag = (*appremote.Catalog).AgentHostDiagnostic
+		}
+		if len(ids) > 16 || len(req.Commands) == 0 || len(req.Commands) > 16/len(ids) {
 			return &execResult{ErrorMessage: "请指定工作空间和诊断命令，每次最多执行 16 项"}, nil
 		}
 		seen := make(map[string]bool)
-		for _, id := range req.WorkspaceIDs {
+		for _, id := range ids {
 			if id == "" || seen[id] {
 				return &execResult{ErrorMessage: "工作空间 ID 为空或重复"}, nil
 			}
@@ -82,14 +93,18 @@ func commandTools(agent string) []rt.ToolDefinition {
 		if err != nil {
 			return &execResult{ErrorMessage: "需要当前用户的远程连接"}, nil
 		}
-		result := &execResult{Results: make([]commandEntry, len(req.Commands)*len(req.WorkspaceIDs))}
+		result := &execResult{Results: make([]commandEntry, len(req.Commands)*len(ids))}
 		var group errgroup.Group
 		group.SetLimit(4)
-		for i, id := range req.WorkspaceIDs {
+		for i, id := range ids {
 			group.Go(func() error {
 				for j, cmd := range req.Commands {
 					entry := commandEntry{WorkspaceID: id, Command: cmd}
-					output, err := c.AgentDiagnostic(ctx, agent, id, cmd)
+					if len(req.HostIDs) > 0 {
+						entry.HostID = id
+						entry.WorkspaceID = ""
+					}
+					output, err := diag(c, ctx, agent, id, cmd)
 					if err != nil {
 						entry.ErrorMessage = commandError(err)
 					} else {

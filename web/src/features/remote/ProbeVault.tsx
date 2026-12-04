@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import {HostFingerprint} from "./HostFingerprint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -48,6 +49,7 @@ interface Props {
 }
 export function ProbeVault({hosts,profiles,vaultKey,mutate,confirm}:Props) {
   const [host,setHost]=useState("");
+  const [algorithm,setAlgorithm]=useState("");
   const [kind,setKind]=useState("password");
   const [error,setError]=useState("");
   const profile=profiles.find(p => p.host_id===host);
@@ -58,6 +60,7 @@ export function ProbeVault({hosts,profiles,vaultKey,mutate,confirm}:Props) {
     if(!vaultKey) return;
     const form=e.currentTarget;
     const data=new FormData(form);
+    if(!data.get("host_key")){setError("请先获取服务器主机指纹");return;}
     const encode=(name:string)=>encodeBytes(new TextEncoder().encode(String(data.get(name)||"")));
     setError("");
     if(!window.isSecureContext){setError("请通过 HTTPS 或本机回环地址打开管理页面。");return;}
@@ -82,11 +85,11 @@ export function ProbeVault({hosts,profiles,vaultKey,mutate,confirm}:Props) {
   return <div className="space-y-3">
     <h3 className="font-medium">主机实连凭证</h3>
     <Choice label="选择托管主机" value={host} options={["", ...hosts.map(h => h.id)]} labels={{"": "选择主机", ...Object.fromEntries(hosts.map(h => [h.id, h.id + (profiles.some(p => p.host_id === h.id) ? " · 已托管" : "")]))}}
-      onChange={id => { setHost(id); setError(""); setKind(profiles.find(p => p.host_id === id)?.kind || "password"); }}/>
+      onChange={id => { setHost(id);setAlgorithm(profiles.find(p=>p.host_id===id)?.host_algorithm || ""); setError(""); setKind(profiles.find(p => p.host_id === id)?.kind || "password"); }}/>
     {host && <form key={host+String(profile?.revision)} onSubmit={save} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
       <label className="grid gap-1 text-sm">实连登录名<Input required name="username" defaultValue={profile?.username} autoComplete="off"/></label>
-      <label className="grid gap-1 text-sm">已独立核对的主机指纹<Input required name="host_key" defaultValue={profile?.host_key} placeholder="SHA256:…"/></label>
-      <Choice label="主机公钥算法" name="host_algorithm" defaultValue={profile?.host_algorithm || ""} options={["", "ed25519", "rsa", "ecdsa"]}
+      <HostFingerprint key={host+":"+algorithm} host={host} known={algorithm===(profile?.host_algorithm || "") ? profile?.host_key : undefined} algorithm={algorithm}/>
+      <Choice label="主机公钥算法" name="host_algorithm" value={algorithm} onChange={setAlgorithm} options={["", "ed25519", "rsa", "ecdsa"]}
         labels={{"": "自动（优先 Ed25519）", ed25519: "Ed25519", rsa: "RSA / SHA-2", ecdsa: "ECDSA"}}/>
       <Choice label="认证方式" value={kind} onChange={setKind} options={["password", "private_key"]} labels={{password: "密码", private_key: "私钥文件"}}/>
       {kind==="password" ? <label className="grid gap-1 text-sm">登录密码<Input required maxLength={4096} name="password" autoComplete="new-password" type="password"/></label> :

@@ -337,3 +337,29 @@ func probeHostAlgorithms(family string) []string {
 		return preferred
 	}
 }
+
+// OfferedFingerprint 在 SSH 认证前终止握手，获取对端实际出示的主机公钥。
+func (ManualProbe) OfferedFingerprint(ctx context.Context, n domain.RouteNodeFacts) (string, error) {
+	var dial net.Dialer
+	raw, err := dial.DialContext(ctx, "tcp", n.Address)
+	if err != nil {
+		return "", err
+	}
+	defer raw.Close()
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	defer stop()
+	var fingerprint string
+	observed := errors.New("host key observed")
+	config := gossh.ClientConfig{HostKeyAlgorithms: probeHostAlgorithms(n.HostAlgorithm), HostKeyCallback: func(_ string, _ net.Addr, key gossh.PublicKey) error {
+		fingerprint = gossh.FingerprintSHA256(key)
+		return observed
+	}}
+	conn, _, _, err := gossh.NewClientConn(raw, n.Address, &config)
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if fingerprint != "" && ctx.Err() == nil {
+		return fingerprint, nil
+	}
+	return "", errors.Join(err, ctx.Err())
+}

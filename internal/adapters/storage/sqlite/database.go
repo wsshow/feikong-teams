@@ -27,7 +27,10 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 func (c *connector) Driver() driver.Driver { return c.driver }
 
 // Database 持有应用实例的连接池；使用方退出后才能关闭。
-type Database struct{ db *sql.DB }
+type Database struct {
+	db           *sql.DB
+	loginKeyPath string
+}
 
 // Open 创建并校验业务数据库，拒绝数据库文件及直接父目录的符号链接。
 func Open(ctx context.Context, path string) (*Database, error) {
@@ -75,7 +78,7 @@ func Open(ctx context.Context, path string) (*Database, error) {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fail(err)
 	}
-	if version > 16 {
+	if version > 17 {
 		return fail(fmt.Errorf("unsupported database schema version %d", version))
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
@@ -103,7 +106,7 @@ func Open(ctx context.Context, path string) (*Database, error) {
 		_ = tx.Rollback()
 		return fail(err)
 	}
-	for i, schema := range []string{remoteSchema, readProfileSchema, remoteAuditSchema, remoteManagerSchema, remoteReadKeySchema, remoteCredentialSchema, probeVaultSchema, remoteRouteSchema, remoteEditSchema, remoteJobSchema, jobBatchSchema, jobEventSchema, jobPolicySchema, jobHistorySchema, remoteBuildSchema} {
+	for i, schema := range []string{remoteSchema, readProfileSchema, remoteAuditSchema, remoteManagerSchema, remoteReadKeySchema, remoteCredentialSchema, probeVaultSchema, remoteRouteSchema, remoteEditSchema, remoteJobSchema, jobBatchSchema, jobEventSchema, jobPolicySchema, jobHistorySchema, remoteBuildSchema, savedLoginSchema} {
 		targetVersion := i + 2
 		if version >= targetVersion {
 			continue
@@ -116,7 +119,7 @@ func Open(ctx context.Context, path string) (*Database, error) {
 	if err = tx.Commit(); err != nil {
 		return fail(err)
 	}
-	return &Database{db: db}, nil
+	return &Database{db: db, loginKeyPath: path + ".ssh-key"}, nil
 }
 
 // Close 等待连接归还并释放数据库。

@@ -11,6 +11,15 @@ import (
 
 // AgentDiagnostic 在回合绑定的 SSH 连接上执行一条目录内的只读命令。
 func (c *Catalog) AgentDiagnostic(ctx context.Context, agent, id, name string) (*domain.CommandResult, error) {
+	return c.agentDiagnostic(ctx, agent, id, name, false)
+}
+
+// AgentHostDiagnostic 在已连接的主机上执行同一目录内的只读命令。
+func (c *Catalog) AgentHostDiagnostic(ctx context.Context, agent, id, name string) (*domain.CommandResult, error) {
+	return c.agentDiagnostic(ctx, agent, id, name, true)
+}
+
+func (c *Catalog) agentDiagnostic(ctx context.Context, agent, id, name string, host bool) (*domain.CommandResult, error) {
 	catalog, chain, err := DirectAccess(ctx, agent)
 	if err != nil || c != catalog {
 		return nil, port.ErrDenied
@@ -19,7 +28,7 @@ func (c *Catalog) AgentDiagnostic(ctx context.Context, agent, id, name string) (
 	if !ok {
 		return nil, errors.New("unsupported diagnostic command")
 	}
-	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteExec, true, true, nil, func(ctx context.Context, t domain.ReadTarget, reader port.FileReader) (*domain.CommandResult, error) {
+	return withTargetAccess(c, ctx, chain, id, event.ActionRemoteExec, true, interactiveScope(host), nil, func(ctx context.Context, t domain.ReadTarget, reader port.FileReader) (*domain.CommandResult, error) {
 		files, ok := reader.(port.BrowserFiles)
 		if !ok {
 			return nil, ErrConnectFirst

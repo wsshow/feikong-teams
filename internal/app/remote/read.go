@@ -154,11 +154,19 @@ func (c *Catalog) AgentStat(ctx context.Context, agent, id, name string) (*domai
 
 // AgentHostInfo 查询本回合已连接工作空间的主机状态。
 func (c *Catalog) AgentHostInfo(ctx context.Context, agent, id, detail string) (*domain.HostInfo, error) {
+	return c.agentInfo(ctx, agent, id, detail, false)
+}
+
+// ConnectedHostInfo 在当前浏览器直接连接的服务器上读取主机状态。
+func (c *Catalog) ConnectedHostInfo(ctx context.Context, agent, id, detail string) (*domain.HostInfo, error) {
+	return c.agentInfo(ctx, agent, id, detail, true)
+}
+func (c *Catalog) agentInfo(ctx context.Context, agent, id, detail string, byHost bool) (*domain.HostInfo, error) {
 	catalog, chain, err := DirectAccess(ctx, agent)
 	if err != nil || c != catalog {
 		return nil, port.ErrDenied
 	}
-	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteHostInfo, true, true, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.HostInfo, error) {
+	return withTargetAccess(c, ctx, chain, id, event.ActionRemoteHostInfo, true, interactiveScope(byHost), nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.HostInfo, error) {
 		files, ok := source.(port.BrowserFiles)
 		if !ok {
 			return nil, ErrConnectFirst
@@ -169,19 +177,30 @@ func (c *Catalog) AgentHostInfo(ctx context.Context, agent, id, detail string) (
 
 // AgentCapabilities 返回当前已连接工作空间的 SFTP 能力及用户的文本编辑授权。
 func (c *Catalog) AgentCapabilities(ctx context.Context, agent, id string) (*domain.FileCapabilities, error) {
+	return c.agentCapabilities(ctx, agent, id, false)
+}
+
+// ConnectedHostCapabilities 探测服务器直连可用的诊断和文件读取能力。
+func (c *Catalog) ConnectedHostCapabilities(ctx context.Context, agent, id string) (*domain.FileCapabilities, error) {
+	return c.agentCapabilities(ctx, agent, id, true)
+}
+func (c *Catalog) agentCapabilities(ctx context.Context, agent, id string, byHost bool) (*domain.FileCapabilities, error) {
 	catalog, chain, err := DirectAccess(ctx, agent)
 	if err != nil || catalog != c {
 		return nil, port.ErrDenied
 	}
-	return withWorkspaceAccess(c, ctx, chain, id, event.ActionRemoteCapabilities, true, true, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.FileCapabilities, error) {
+	return withTargetAccess(c, ctx, chain, id, event.ActionRemoteCapabilities, true, interactiveScope(byHost), nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.FileCapabilities, error) {
 		files, ok := source.(port.BrowserFiles)
 		if !ok {
 			return nil, ErrConnectFirst
 		}
 		caps := files.FileCapabilities()
-		canEdit, err := c.store.CanEdit(ctx, t.Workspace.ID, chain[0].ID)
-		if err != nil {
-			return nil, err
+		if !byHost {
+			canEdit, err := c.store.CanEdit(ctx, t.Workspace.ID, chain[0].ID)
+			if err != nil {
+				return nil, err
+			}
+			caps.TextEditGranted = canEdit
 		}
 		caps.TerminalMode = "observe"
 		caps.SSHExec = "unconfirmed"
@@ -189,7 +208,7 @@ func (c *Catalog) AgentCapabilities(ctx context.Context, agent, id string) (*dom
 		if result, e := files.RunCommand(ctx, t, probe); e == nil && result != nil {
 			caps.SSHExec = "available"
 		}
-		if ctx.Value(callerKey{}).(callerAccess).editOwner {
+		if !byHost && ctx.Value(callerKey{}).(callerAccess).editOwner {
 			caps.ServiceActions = domain.ServiceActions()
 			caps.BuildProbe = "unconfirmed"
 			if ctx.Value(callerKey{}).(callerAccess).jobs != nil {
@@ -215,8 +234,7 @@ func (c *Catalog) AgentCapabilities(ctx context.Context, agent, id string) (*dom
 				}
 			}
 		}
-		caps.TextEditGranted = canEdit
-		return &caps, err
+		return &caps, nil
 	})
 }
 
@@ -329,7 +347,30 @@ func (c *Catalog) CreateBrowserRoot(ctx context.Context, user domain.Principal, 
 // ErrRootChanged 表示弹窗确认的目录或主机地址与当前登记不一致。
 var ErrRootChanged = errors.New("confirmed workspace root changed")
 
+type readScope uint8
+
+const (
+	registeredWorkspace readScope = iota
+	interactiveWorkspace
+	connectedServer
+)
+
+func interactiveScope(host bool) readScope {
+	if host {
+		return connectedServer
+	}
+	return interactiveWorkspace
+}
+
 func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.Principal, id, action string, validPath, browser bool, confirm func(context.Context, string) bool, read func(context.Context, domain.ReadTarget, port.FileReader) (T, error)) (data T, err error) {
+	scope := registeredWorkspace
+	if browser {
+		scope = interactiveWorkspace
+	}
+	return withTargetAccess(c, ctx, chain, id, action, validPath, scope, confirm, read)
+}
+
+func withTargetAccess[T any](c *Catalog, ctx context.Context, chain []domain.Principal, id, action string, validPath bool, scope readScope, confirm func(context.Context, string) bool, read func(context.Context, domain.ReadTarget, port.FileReader) (T, error)) (data T, err error) {
 	var zero T
 	if !validChain(chain) || !resourceID.MatchString(id) {
 		return zero, port.ErrDenied
@@ -364,7 +405,11 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 		if result, ok := any(data).(*TreeSyncResult); ok && result != nil && result.Failed != nil && err == nil {
 			outcome = "partial"
 		}
-		record := domain.AuditEntry{Action: action, Resource: id, Actors: chain, Outcome: outcome}
+		resource := id
+		if scope == connectedServer {
+			resource = "host:" + id
+		}
+		record := domain.AuditEntry{Action: action, Resource: resource, Actors: chain, Outcome: outcome}
 		if auditErr := c.store.RecordAudit(auditCtx, record); auditErr != nil {
 			data, err = zero, errors.Join(err, fmt.Errorf("persist remote read audit: %w", auditErr))
 		}
@@ -376,7 +421,13 @@ func withWorkspaceAccess[T any](c *Catalog, ctx context.Context, chain []domain.
 		return zero, errors.New("remote file reader unavailable")
 	}
 	c.mu.Lock()
-	target, lease, err := c.fileTarget(ctx, id, chain, browser)
+	var target domain.ReadTarget
+	var lease *browserLease
+	if scope == connectedServer {
+		target, lease, err = c.connectedHostTarget(ctx, id, chain, true)
+	} else {
+		target, lease, err = c.fileTarget(ctx, id, chain, scope == interactiveWorkspace)
+	}
 	isWrite := action == event.ActionRemoteSyncApply || action == event.ActionRemoteUploadPrepare || action == event.ActionRemoteUploadPart || action == event.ActionRemoteUploadPublish || action == event.ActionRemoteUploadCleanup
 	if err == nil && (isWrite || needsBrowserLease(action)) && lease == nil {
 		err = ErrConnectFirst
@@ -450,7 +501,14 @@ func (c *Catalog) AgentOutputPage(ctx context.Context, agent string, cursor doma
 	if err != nil || catalog != c {
 		return nil, port.ErrDenied
 	}
-	return withWorkspaceAccess(c, ctx, chain, cursor.WorkspaceID, event.ActionRemoteOutputRead, true, true, nil, func(_ context.Context, t domain.ReadTarget, source port.FileReader) (*domain.OutputPage, error) {
+	id := cursor.WorkspaceID
+	if (id == "") == (cursor.HostID == "") {
+		return nil, port.ErrDenied
+	}
+	if cursor.HostID != "" {
+		id = cursor.HostID
+	}
+	return withTargetAccess(c, ctx, chain, id, event.ActionRemoteOutputRead, true, interactiveScope(cursor.HostID != ""), nil, func(_ context.Context, t domain.ReadTarget, source port.FileReader) (*domain.OutputPage, error) {
 		files, ok := source.(port.BrowserFiles)
 		if !ok {
 			return nil, ErrConnectFirst

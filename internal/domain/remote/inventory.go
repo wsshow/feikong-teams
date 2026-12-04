@@ -3,7 +3,8 @@ package remote
 // ManagedHost 包含主机及已配置的公开指纹。
 type ManagedHost struct {
 	Host
-	Profile *ReadProfile `json:"profile,omitempty"`
+	SavedUser string       `json:"saved_user,omitempty"`
+	Profile   *ReadProfile `json:"profile,omitempty"`
 }
 
 // ReadKeyInfo 只公开可用于管理凭据的元数据。

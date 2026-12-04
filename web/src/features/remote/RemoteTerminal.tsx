@@ -25,7 +25,7 @@ export function RemoteTerminal({ workspace }: { workspace: { id: string; host_id
     async function update() {
       try {
         const data = await get<{ revision: string; items: CommandActivity[] | null }>(
-          `/api/fkteams/remote/admin/workspaces/${encodeURIComponent(workspace.id)}/terminal?after=${encodeURIComponent(revision)}`,
+          `/api/fkteams/remote/admin/${workspace.id ? "workspaces/"+encodeURIComponent(workspace.id) : "hosts/"+encodeURIComponent(workspace.host_id)}/terminal?after=${encodeURIComponent(revision)}`,
           { signal: controller.signal, cache: "no-store" },
         );
         if (!controller.signal.aborted) {
@@ -45,7 +45,7 @@ export function RemoteTerminal({ workspace }: { workspace: { id: string; host_id
     }
     void update();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [workspace.id]);
+  }, [workspace.id,workspace.host_id]);
 
   useEffect(() => {
     if (following.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
@@ -60,7 +60,7 @@ export function RemoteTerminal({ workspace }: { workspace: { id: string; host_id
       onScroll={event => { const el = event.currentTarget; following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 32; }}>
       {error ? <p role="alert" className="text-destructive">{error}</p> :
         !records ? <p role="status">正在读取终端记录…</p> :
-        !records.length ? <p role="status" className="text-muted-foreground">等待助手在此工作空间执行命令…</p> :
+        !records.length ? <p role="status" className="text-muted-foreground">等待助手执行命令…</p> :
         <ol className="space-y-5">{records.map(record => <li key={record.id}>
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <time className="text-xs tabular-nums text-muted-foreground">{new Date(record.started_at).toLocaleTimeString()}</time>

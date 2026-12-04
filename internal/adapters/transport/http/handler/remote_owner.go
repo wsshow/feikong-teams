@@ -52,7 +52,41 @@ func (rt *Runtime) RequireRemoteOwner(c *gin.Context) {
 // RegisterRemoteOwnerRoutes 接入实例所有者可用的目录用例。
 func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.Use(rt.RequireRemoteOwner)
+	routes.GET("/connected-hosts", func(c *gin.Context) { OK(c, rt.RemoteCatalog.ConnectedHosts(browserScope(c))) })
+	routes.GET("/hosts/:id/host-key", func(c *gin.Context) {
+		if rt.ManualProbe == nil {
+			Fail(c, 503, "连接服务不可用")
+			return
+		}
+		release, ok := rt.beginTask()
+		if !ok {
+			Fail(c, 503, "服务正在关闭")
+			return
+		}
+		defer release()
+		ctx, cancel := rt.newTaskContext(c.Request.Context())
+		defer cancel()
+		pin, err := rt.ManualProbe.HostFingerprint(ctx, c.Param("id"), c.Query("algorithm"))
+		if err != nil {
+			Fail(c, 422, "无法获取主机指纹，请检查服务器地址、连通性和算法")
+			return
+		}
+		OK(c, gin.H{"fingerprint": pin})
+	})
+	routes.GET("/hosts/:id/directory", rt.RemoteDirectoryHandler())
+	routes.GET("/hosts/:id/file", rt.RemoteFileHandler())
 	routes.POST("/hosts/:id/password-login", rt.passwordLogin)
+	routes.DELETE("/hosts/:id/saved-login", func(c *gin.Context) {
+		if rt.ManualProbe == nil {
+			Fail(c, 503, "连接服务不可用")
+			return
+		}
+		if err := rt.ManualProbe.ForgetBrowserLogin(c.Request.Context(), c.Param("id")); err != nil {
+			Fail(c, 503, "移除已保存登录失败")
+			return
+		}
+		OK(c, nil)
+	})
 	routes.POST("/hosts/:id/disconnect", func(c *gin.Context) {
 		rt.RemoteCatalog.DisconnectBrowser(browserScope(c), c.Param("id"))
 		OK(c, nil)
@@ -67,6 +101,14 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 			rt.ManualProbe.ReleaseSession(scope)
 		}
 		OK(c, nil)
+	})
+	routes.GET("/hosts/:id/terminal", func(c *gin.Context) {
+		snapshot, err := rt.RemoteCatalog.HostCommandActivity(appremote.WithBrowserScope(c.Request.Context(), browserScope(c)), c.Param("id"), c.Query("after"))
+		if err != nil {
+			remoteDirectoryError(c, err, "无法读取主机命令输出")
+			return
+		}
+		OK(c, snapshot)
 	})
 	routes.GET("/workspaces/:id/terminal", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -348,6 +390,8 @@ func (rt *Runtime) passwordLogin(c *gin.Context) {
 		Username     string `json:"username"`
 		Password     []byte `json:"password"`
 		ConnectFiles bool   `json:"connect_files"`
+		Remember     bool   `json:"remember"`
+		Mode         string `json:"mode"`
 		HostKey      string `json:"host_key"`
 	}
 	defer func() { clear(input.Password) }()
@@ -369,6 +413,10 @@ func (rt *Runtime) passwordLogin(c *gin.Context) {
 	defer cancel()
 	var result remote.ProbeResult
 	var err error
+	if !input.ConnectFiles && (input.Remember || input.Mode != "") {
+		Fail(c, 400, "请选择交互连接以保存或复用登录")
+		return
+	}
 	if input.ConnectFiles {
 		nonce, _ := c.Cookie(browserCookieName)
 		fresh := len(nonce) != 32
@@ -380,7 +428,27 @@ func (rt *Runtime) passwordLogin(c *gin.Context) {
 			Fail(c, 403, "请在登录后的页面中连接服务器")
 			return
 		}
-		result, err = rt.ManualProbe.ConnectBrowser(ctx, scope, c.Param("id"), input.Username, input.HostKey, input.Password)
+		switch input.Mode {
+		case "saved", "agent":
+			if input.Remember || len(input.Password) != 0 || input.Username != "" || input.HostKey != "" {
+				Fail(c, 400, "连接参数不匹配")
+				return
+			}
+			if input.Mode == "saved" {
+				result, err = rt.ManualProbe.ConnectSavedBrowser(ctx, scope, c.Param("id"))
+			} else {
+				result, err = rt.ManualProbe.ConnectAgentBrowser(ctx, scope, c.Param("id"))
+			}
+		case "":
+			if input.Remember {
+				result, err = rt.ManualProbe.ConnectAndRemember(ctx, scope, c.Param("id"), input.Username, input.HostKey, input.Password)
+			} else {
+				result, err = rt.ManualProbe.ConnectBrowser(ctx, scope, c.Param("id"), input.Username, input.HostKey, input.Password)
+			}
+		default:
+			Fail(c, 400, "未知的登录方式")
+			return
+		}
 		if err == nil && fresh && len(result.Targets) == 1 && result.Targets[0].Status == "verified" {
 			setBrowserCookie(c, nonce, 0)
 		}

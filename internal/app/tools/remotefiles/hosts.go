@@ -10,7 +10,8 @@ import (
 
 type hostWorkspaces struct {
 	HostID     string             `json:"host_id"`
-	Workspaces []domain.Workspace `json:"workspaces"`
+	Connected  bool               `json:"connected,omitempty"`
+	Workspaces []domain.Workspace `json:"workspaces,omitempty"`
 }
 type hostsResult struct {
 	Hosts        []hostWorkspaces `json:"hosts,omitempty"`
@@ -21,11 +22,13 @@ type capabilitiesResult struct {
 	ErrorMessage string `json:"error_message,omitempty"`
 }
 type manyInfoInput struct {
-	Detail string   `json:"detail,omitempty" jsonschema:"description=可选明细 system、metrics、processes 或 services"`
-	IDs    []string `json:"workspace_ids" jsonschema:"description=1 至 16 个工作空间 ID,required"`
+	HostIDs []string `json:"host_ids,omitempty" jsonschema:"description=1 至 16 个已连接的服务器 ID，与 workspace_ids 二选一"`
+	Detail  string   `json:"detail,omitempty" jsonschema:"description=可选明细 system、metrics、processes 或 services"`
+	IDs     []string `json:"workspace_ids,omitempty" jsonschema:"description=1 至 16 个共享工作空间 ID"`
 }
 type hostResult struct {
-	WorkspaceID string `json:"workspace_id"`
+	HostID      string `json:"host_id,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 	*infoResult
 }
 type manyInfoResult struct {
@@ -33,8 +36,9 @@ type manyInfoResult struct {
 	ErrorMessage string       `json:"error_message,omitempty"`
 }
 type infoInput struct {
+	HostID      string `json:"host_id,omitempty" jsonschema:"description=已连接的服务器 ID"`
 	Detail      string `json:"detail,omitempty" jsonschema:"description=可选明细 system、metrics、processes 或 services"`
-	WorkspaceID string `json:"workspace_id" jsonschema:"description=已连接的工作空间 ID,required"`
+	WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"description=已连接的工作空间 ID"`
 }
 type infoResult struct {
 	*domain.HostInfo
@@ -47,23 +51,45 @@ func hostTools(agent string) []rt.ToolDefinition {
 		if err != nil || req == nil {
 			return &infoResult{ErrorMessage: "需要当前浏览器的远程连接"}, nil
 		}
-		result, err := catalog.AgentHostInfo(ctx, agent, req.WorkspaceID, req.Detail)
+		if (req.HostID == "") == (req.WorkspaceID == "") {
+			return &infoResult{ErrorMessage: "请选择服务器或共享工作空间"}, nil
+		}
+		query := catalog.AgentHostInfo
+		id := req.WorkspaceID
+		if req.HostID != "" {
+			query = catalog.ConnectedHostInfo
+			id = req.HostID
+		}
+		result, err := query(ctx, agent, id, req.Detail)
 		if err != nil {
 			return &infoResult{ErrorMessage: "无法获取主机状态，请确认当前浏览器已连接目标工作空间且可读取目录"}, nil
 		}
 		return &infoResult{HostInfo: result}, nil
 	}
 	infoMany := func(ctx context.Context, req *manyInfoInput) (*manyInfoResult, error) {
-		if req == nil || len(req.IDs) == 0 || len(req.IDs) > 16 {
+		if req == nil || (len(req.HostIDs) == 0) == (len(req.IDs) == 0) {
+			return &manyInfoResult{ErrorMessage: "请选择服务器列表或共享工作空间列表"}, nil
+		}
+		ids := req.IDs
+		if len(req.HostIDs) > 0 {
+			ids = req.HostIDs
+		}
+		if len(ids) > 16 {
 			return &manyInfoResult{ErrorMessage: "请指定 1 至 16 个工作空间"}, nil
 		}
-		result := &manyInfoResult{Targets: make([]hostResult, len(req.IDs))}
+		result := &manyInfoResult{Targets: make([]hostResult, len(ids))}
 		group, ctx := errgroup.WithContext(ctx)
 		group.SetLimit(4)
-		for i, id := range req.IDs {
+		for i, id := range ids {
 			group.Go(func() error {
-				entry, err := info(ctx, &infoInput{WorkspaceID: id, Detail: req.Detail})
-				result.Targets[i] = hostResult{id, entry}
+				target := infoInput{Detail: req.Detail}
+				if len(req.HostIDs) > 0 {
+					target.HostID = id
+				} else {
+					target.WorkspaceID = id
+				}
+				entry, err := info(ctx, &target)
+				result.Targets[i] = hostResult{HostID: target.HostID, WorkspaceID: target.WorkspaceID, infoResult: entry}
 				return err
 			})
 		}
@@ -88,6 +114,13 @@ func hostTools(agent string) []rt.ToolDefinition {
 			}
 			result.Hosts[i].Workspaces = append(result.Hosts[i].Workspaces, w)
 		}
+		for _, host := range appremote.AgentConnectedHosts(ctx, agent) {
+			if idx, ok := indices[host]; ok {
+				result.Hosts[idx].Connected = true
+			} else {
+				result.Hosts = append(result.Hosts, hostWorkspaces{HostID: host, Connected: true})
+			}
+		}
 		return result, nil
 	}
 	capabilities := func(ctx context.Context, req *infoInput) (*capabilitiesResult, error) {
@@ -95,7 +128,16 @@ func hostTools(agent string) []rt.ToolDefinition {
 		if err != nil || req == nil {
 			return &capabilitiesResult{ErrorMessage: "需要当前对话的工作空间"}, nil
 		}
-		caps, err := c.AgentCapabilities(ctx, agent, req.WorkspaceID)
+		if (req.HostID == "") == (req.WorkspaceID == "") {
+			return &capabilitiesResult{ErrorMessage: "请指定一台服务器或一个共享工作空间"}, nil
+		}
+		query := c.AgentCapabilities
+		id := req.WorkspaceID
+		if req.HostID != "" {
+			query = c.ConnectedHostCapabilities
+			id = req.HostID
+		}
+		caps, err := query(ctx, agent, id)
 		if err != nil {
 			return &capabilitiesResult{ErrorMessage: "无法获取目标工作空间的能力，请检查连接"}, nil
 		}

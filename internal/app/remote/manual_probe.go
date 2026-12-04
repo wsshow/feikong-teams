@@ -96,7 +96,44 @@ func (p *ManualProbe) password(ctx context.Context, browser, host, username, hos
 	return p.verify(ctx, probeRequest{browser: browser, targets: []string{host}, direct: &passwordLogin{username: username, hostKey: hostKey, password: password}})
 }
 
+// ConnectSavedBrowser 使用当前管理员已保存的密码重新认证。
+func (p *ManualProbe) ConnectSavedBrowser(ctx context.Context, scope, host string) (domain.ProbeResult, error) {
+	if scope == "" {
+		return domain.ProbeResult{}, port.ErrDenied
+	}
+	return p.verify(ctx, probeRequest{browser: scope, targets: []string{host}, saved: true})
+}
+
+// ForgetBrowserLogin 删除保存的密码并中止对此主机的在途登录。
+func (p *ManualProbe) ForgetBrowserLogin(ctx context.Context, host string) error {
+	c := p.catalog
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := p.vault.ForgetBrowserPassword(ctx, host); err != nil {
+		return err
+	}
+	c.invalidateProbe(host, "")
+	return nil
+}
+
+// ConnectAndRemember 仅在主机身份、密码和 SFTP 均验证成功后保存登录。
+func (p *ManualProbe) ConnectAndRemember(ctx context.Context, scope, host, user, pin string, password []byte) (domain.ProbeResult, error) {
+	if scope == "" || !validLoginName(user) || len(password) == 0 || len(password) > 4096 || pin != "" && !validFingerprint(pin) {
+		return domain.ProbeResult{}, ErrRouteInput
+	}
+	return p.verify(ctx, probeRequest{browser: scope, targets: []string{host}, direct: &passwordLogin{username: user, hostKey: pin, password: password}, remember: true})
+}
+
+// ConnectAgentBrowser 使用已配置的 SSH Agent 身份建立浏览器文件连接。
+func (p *ManualProbe) ConnectAgentBrowser(ctx context.Context, scope, host string) (domain.ProbeResult, error) {
+	if scope == "" {
+		return domain.ProbeResult{}, port.ErrDenied
+	}
+	return p.verify(ctx, probeRequest{browser: scope, targets: []string{host}})
+}
+
 type probeRequest struct {
+	saved, remember        bool
 	browser                string
 	scope, route, revision string
 	prefix, targets        []string
@@ -169,6 +206,16 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 		seen[id] = true
 	}
 	nodes, err := c.store.RouteNodeFacts(ctx, ids)
+	if err == nil && req.saved {
+		if len(nodes) != 1 {
+			err = ErrRouteInput
+		} else {
+			var login passwordLogin
+			login.username, login.hostKey, login.password, err = p.vault.BrowserPassword(ctx, domain.Host{ID: ids[0], Address: nodes[0].Address})
+			defer clear(login.password)
+			req.direct = &login
+		}
+	}
 	if err == nil {
 		err = req.prepareNodes(ids, nodes)
 	}
@@ -206,7 +253,7 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 			return result, errors.New("interactive SFTP unavailable")
 		}
 		var step domain.ProbeStep
-		files, step = connector.ConnectFiles(ctx, nodes[0], req.direct.password)
+		files, step = connector.ConnectFiles(ctx, nodes[0], logins[nodes[0].ID])
 		result.Targets = []domain.ProbeStep{step}
 	} else if pool, ok := p.transport.(port.SharedHandshakeProbe); ok && req.scope != "" {
 		result = pool.CheckSession(ctx, req.scope, nodes, len(prefix), logins)
@@ -232,11 +279,43 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 		return domain.ProbeResult{}, err
 	}
 	if files != nil {
-		c.installBrowser(browserKey{req.browser, targets[0]}, nodes[0], files)
+		host := domain.Host{ID: targets[0], Address: nodes[0].Address}
+		pin := result.Targets[0].VerifiedHostKey
+		if !validFingerprint(pin) {
+			files.Close()
+			return domain.ProbeResult{}, ErrRouteInput
+		}
+		if err = p.vault.TrustBrowserHost(ctx, host, pin); err == nil && req.remember {
+			err = p.vault.SaveBrowserPassword(ctx, host, req.direct.username, pin, req.direct.password)
+		}
+		if err != nil {
+			files.Close()
+			return domain.ProbeResult{}, err
+		}
+		c.installBrowser(browserKey{req.browser, host.ID}, nodes[0], files)
 	}
+
 	return result, nil
 }
 func (req probeRequest) prepareNodes(ids []string, nodes []domain.RouteNodeFacts) error {
+	if req.browser != "" {
+		if len(nodes) != 1 || nodes[0].Address == "" || nodes[0].Revoked {
+			return ErrRouteInput
+		}
+		if nodes[0].FileRoute != "" {
+			return ErrBrowserRoute
+		}
+		if req.direct == nil && nodes[0].VaultRevision != "" {
+			return ErrRouteInput
+		}
+	}
+	if req.browser != "" && nodes[0].BrowserHostKey != "" {
+		node := &nodes[0]
+		if node.HostKey != "" && node.HostKey != node.BrowserHostKey {
+			return port.ErrDenied
+		}
+		node.HostKey = node.BrowserHostKey
+	}
 	if req.direct == nil {
 		return checkProbeNodes(ids, nodes)
 	}
@@ -245,9 +324,6 @@ func (req probeRequest) prepareNodes(ids []string, nodes []domain.RouteNodeFacts
 	}
 	node := &nodes[0]
 	if req.browser != "" {
-		if node.FileRoute != "" {
-			return ErrBrowserRoute
-		}
 		if node.ReadHostKey != "" && node.HostKey != node.ReadHostKey {
 			return port.ErrDenied
 		}
@@ -305,4 +381,38 @@ func (p *ManualProbe) Close() {
 	if pool, ok := p.transport.(port.SharedHandshakeProbe); ok {
 		pool.Close()
 	}
+}
+
+// HostFingerprint 返回已登记的指纹，或在不提交登录凭据的情况下获取供核对的指纹。
+func (p *ManualProbe) HostFingerprint(ctx context.Context, id, algorithm string) (string, error) {
+	if !resourceID.MatchString(id) || !slices.Contains([]string{"", "ed25519", "rsa", "ecdsa"}, algorithm) {
+		return "", ErrRouteInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	nodes, err := p.catalog.store.RouteNodeFacts(ctx, []string{id})
+	if err != nil {
+		return "", err
+	}
+	if len(nodes) != 1 || nodes[0].Address == "" {
+		return "", ErrRouteInput
+	}
+	n := nodes[0]
+	if algorithm == "" || algorithm == n.HostAlgorithm {
+		if n.HostKey != "" {
+			return n.HostKey, nil
+		}
+		if n.BrowserHostKey != "" {
+			return n.BrowserHostKey, nil
+		}
+	}
+	if n.FileRoute != "" {
+		return "", ErrBrowserRoute
+	}
+	probe, ok := p.transport.(port.HostKeyProbe)
+	if !ok {
+		return "", errors.New("host key discovery unavailable")
+	}
+	n.HostAlgorithm = algorithm
+	return probe.OfferedFingerprint(ctx, n)
 }

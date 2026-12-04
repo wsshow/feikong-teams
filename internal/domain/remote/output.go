@@ -2,7 +2,8 @@ package remote
 
 // OutputCursor 指向同一工作空间、同一次 SSH 采集的下一个字节。
 type OutputCursor struct {
-	WorkspaceID string `json:"workspace_id" jsonschema:"required"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	HostID      string `json:"host_id,omitempty"`
 	OutputID    string `json:"output_id" jsonschema:"required"`
 	Offset      int    `json:"offset" jsonschema:"required"`
 }

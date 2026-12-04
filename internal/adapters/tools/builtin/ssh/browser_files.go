@@ -16,8 +16,8 @@ import (
 )
 
 // ConnectFiles 在主机校验和密码认证完成后打开 SFTP，后续请求只复用连接。
-func (ManualProbe) ConnectFiles(ctx context.Context, n domain.RouteNodeFacts, password []byte) (port.BrowserFiles, domain.ProbeStep) {
-	link, status := authenticateProbeHop(ctx, n, probeLink{}, port.ProbeLogin{Kind: "password", Secret: password})
+func (ManualProbe) ConnectFiles(ctx context.Context, n domain.RouteNodeFacts, login port.ProbeLogin) (port.BrowserFiles, domain.ProbeStep) {
+	link, status := authenticateProbeHop(ctx, n, probeLink{}, login)
 	step := domain.ProbeStep{ID: n.ID, Status: status, OfferedHostKey: link.offeredHostKey}
 	if status != "verified" {
 		return nil, step
@@ -30,6 +30,7 @@ func (ManualProbe) ConnectFiles(ctx context.Context, n domain.RouteNodeFacts, pa
 		step.Status = "sftp_unavailable"
 		return nil, step
 	}
+	step.VerifiedHostKey = link.verifiedHostKey
 	s := &browserFiles{link: link, files: files, done: make(chan struct{})}
 	go func() {
 		_ = files.Wait()

@@ -214,6 +214,18 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := domain.ReadTarget{Address: sshd.Addr().String(), Workspace: domain.Workspace{Root: root}, Profile: domain.ReadProfile{Username: "reader", HostKey: gossh.FingerprintSHA256(host.PublicKey()), Identity: gossh.FingerprintSHA256(identity.PublicKey())}}
+	t.Run("browser connects with configured SSH agent identity", func(t *testing.T) {
+		w := startProbeWeb(t)
+		w.request(t, "POST", "login", map[string]any{"username": "operator", "password": w.password, "cookie_only": true}, 200)
+		w.request(t, "POST", "remote/admin/hosts", domain.Host{ID: "agent", Address: target.Address}, 200)
+		w.request(t, "PUT", "remote/admin/hosts/agent/profile", target.Profile, 200)
+		got := w.request(t, "POST", "remote/admin/hosts/agent/password-login", map[string]any{"mode": "agent", "connect_files": true}, 200)
+		if !bytes.Contains(got, []byte(`"status":"verified"`)) {
+			t.Fatal("SSH agent login unavailable")
+		}
+		w.request(t, "GET", "remote/admin/hosts/agent/directory?path=/", nil, 200)
+	})
+
 	reader := WorkspaceReader{}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
