@@ -39,6 +39,38 @@ test("expired authentication clears SSH connections and discards pending respons
   }
 });
 
+test("host rows show effective jump hosts under the address in connection order", async () => {
+  const dom = new JSDOM("<main></main>", { url: "http://localhost/remote" });
+  installDialogStub(dom);
+  const originals = Object.fromEntries(["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis, k)]));
+  const hosts = ["edge", "relay", "gateway", "app", "db"].map(id => ({id, address: id + ".test:22"}));
+  const routes = [
+    {targets: ["gateway"], prefix: ["edge", "relay"]},
+    {targets: ["app", "db"], prefix: ["edge", "gateway"]},
+  ];
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (path: string) => Response.json({code: 0, data: path.endsWith("/catalog") ? {hosts, routes} : []}),
+  });
+  const view = dom.window.document.querySelector("main")!;
+  const root = createRoot(view);
+  try {
+    await act(async () => root.render(await remotePanel()));
+    function details(id: string) {
+      return [...view.querySelectorAll(`li[aria-label="${id}"] p`)].map(p => p.textContent);
+    }
+    expect(details("edge")).toEqual(["edge.test:22"]);
+    expect(details("gateway")).toEqual(["gateway.test:22", "经 edge → relay"]);
+    for (const id of ["app", "db"]) {
+      expect(details(id)).toEqual([id + ".test:22", "经 edge → relay → gateway"]);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, originals);
+    dom.window.close();
+  }
+});
+
 test("signed-in owner manages hosts without a file and leaving management cancels pending work", async () => {
   const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
   installDialogStub(dom);
@@ -197,6 +229,8 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     const saveOnly=form.querySelector<HTMLButtonElement>("button[value=save]")!;
     await act(async()=>form.dispatchEvent(new dom.window.SubmitEvent("submit",{bubbles:true,cancelable:true,submitter:saveOnly})));
     expect(hosts.at(-1)).toEqual({id:"internal",address:"private.test:22",jumps:["build"]});
+    const internalDetails = () => [...container.querySelectorAll('li[aria-label="internal"] p')].map(p => p.textContent);
+    expect(internalDetails()).toEqual(["private.test:22", "经 build"]);
     const editInternal=async()=>{
       const row=container.querySelector('li[aria-label="internal"]')!;
       await act(async()=>[...row.querySelectorAll("button")].find(b=>b.textContent==="编辑")!.click());
@@ -206,6 +240,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     await press("移除跳板机 1");
     await submit("保存连接",{});
     expect(route).toBeUndefined();
+    expect(internalDetails()).toEqual(["private.test:22"]);
     await editInternal();
     await press("添加跳板机");
     await pick("跳板机 1","build");

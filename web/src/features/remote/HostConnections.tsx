@@ -95,9 +95,10 @@ export function NewConnection({hosts, add, jumpAuth, onSaved, onConnected}: {
 }
 
 export type HostAction = "浏览文件" | "连接" | "断开" | "编辑" | "删除";
-export function HostConnections({hosts, connected, onAction, onAdd}: {
+export function HostConnections({hosts, connected, jumpsForHost, onAction, onAdd}: {
   hosts: Host[];
   connected: string[];
+  jumpsForHost: (host: string) => string[];
   onAction: (action:HostAction, host:string) => void;
   onAdd: () => void;
 }) {
@@ -117,10 +118,14 @@ export function HostConnections({hosts, connected, onAction, onAdd}: {
       <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_16rem] gap-4 border-b bg-muted/35 px-4 py-2 text-xs text-muted-foreground lg:grid"><span>连接 / 地址</span><span>文件</span><span>操作</span></div>
       <ul className="divide-y">{matches.map(host => {
         const live = connected.includes(host.id);
+        const jumps = jumpsForHost(host.id);
         return <li key={host.id} aria-label={host.id} className="grid min-w-0 items-center gap-3 px-4 py-3 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_16rem]">
           <div className="flex min-w-0 items-center gap-3"><Server aria-hidden="true" className="size-5 shrink-0 text-muted-foreground"/>
             <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><strong className="break-all text-sm">{host.id}</strong>
-              {live && <span className="text-xs text-primary">已连接</span>}</div><p className="break-all font-mono text-xs text-muted-foreground">{host.address}</p></div>
+              {live && <span className="text-xs text-primary">已连接</span>}</div>
+              <p className="break-all font-mono text-xs text-muted-foreground">{host.address}</p>
+              {jumps.length > 0 && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">经 {jumps.join(" → ")}</p>}
+            </div>
           </div>
           <div className="flex min-w-0 flex-wrap gap-x-3">{live && <Button size="sm" variant="secondary" onClick={()=>onAction("浏览文件",host.id)}>浏览文件</Button>}</div>
           <div className="flex flex-wrap gap-1">

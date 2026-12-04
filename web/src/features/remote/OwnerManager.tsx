@@ -153,26 +153,40 @@ export function OwnerManager({ onChanged, onOpenHost }: { onChanged: () => void;
   }
   const host = inventory?.hosts.find(h => h.id === chosenHost);
   const routes = inventory?.routes?.filter(r => r.targets?.includes(chosenHost) || r.prefix?.includes(chosenHost)) || [];
-  const targetRoute=routes.find(r=>r.targets.includes(chosenHost));
-  function jumpAuth(ids: string[]) {
+  const routesByTarget = new Map<string, StoredRoute>();
+  for (const route of inventory?.routes || []) {
+    for (const target of route.targets || []) routesByTarget.set(target, route);
+  }
+  const targetRoute = routesByTarget.get(chosenHost);
+  function orderedHosts(ids: string[]) {
     const visited = new Set<string>();
-    const passwordHosts: { id: string; address: string }[] = [];
-    let needsUnlock = false;
+    const ordered: string[] = [];
     function visit(id: string) {
       if (visited.has(id)) return;
       visited.add(id);
+      routesByTarget.get(id)?.prefix?.forEach(visit);
+      ordered.push(id);
+    }
+    ids.forEach(visit);
+    return ordered;
+  }
+  function jumpsForHost(id: string) {
+    return orderedHosts([id]).slice(0, -1);
+  }
+  function jumpAuth(ids: string[]) {
+    const passwordHosts: { id: string; address: string }[] = [];
+    let needsUnlock = false;
+    for (const id of orderedHosts(ids)) {
       const host = inventory?.hosts.find(h => h.id === id);
-      if (!host) return;
-      inventory?.routes?.find(r => r.targets.includes(id))?.prefix.forEach(visit);
+      if (!host) continue;
       const mode = loginMode(id);
       if (mode === "vault") needsUnlock = true;
       if (!mode) passwordHosts.push(host);
     }
-    ids.forEach(visit);
     return { needsUnlock, passwordHosts };
   }
   function authForHost(id: string) {
-    return jumpAuth(inventory?.routes?.find(r => r.targets.includes(id))?.prefix || []);
+    return jumpAuth(routesByTarget.get(id)?.prefix || []);
   }
   function loginMode(id:string) {
     const h=inventory?.hosts.find(h=>h.id===id);
@@ -212,7 +226,7 @@ export function OwnerManager({ onChanged, onOpenHost }: { onChanged: () => void;
   const title=chosenHost ? (detail ? "主机详情" : section)+" · "+chosenHost : section;
   return <>
     <fieldset className="min-w-0 space-y-3" disabled={busy}>
-      {inventory ? <HostConnections hosts={inventory.hosts} connected={inventory.connected_hosts || []}
+      {inventory ? <HostConnections hosts={inventory.hosts} connected={inventory.connected_hosts || []} jumpsForHost={jumpsForHost}
         onAction={onAction}
         onAdd={()=>open("新建 SSH 连接")}/> : loading}
       {!section && feedback}
