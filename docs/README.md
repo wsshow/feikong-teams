@@ -42,7 +42,6 @@
 | 文档 | 内容 |
 | --- | --- |
 | [架构设计](./architecture.md) | 分层架构、核心接口和扩展边界 |
-| [远程基础设施设计目标](./remote-infrastructure-design.md) | 远程工作空间、持久作业和同步的后续设计 |
 | [事件协议](./events.md) | CLI、Web、API 和通道共用的事件约定 |
 | [存储与升级](./storage.md) | 数据位置、首次升级、备份和恢复 |
 | [Web 主题](./web-theme.md) | 前端配色、样式与会话间距约定 |
