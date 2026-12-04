@@ -36,7 +36,7 @@ describe("assistant UI content", () => {
       expect(parsed.meta.errors).toEqual([]);
       expect(parsed.meta.incomplete).toBe(false);
     }
-    const embedded = await Bun.file(new URL("../../../../../internal/app/agent/catalog/workspaceassistant/openui_prompt.txt", import.meta.url)).text();
+    const embedded = await Bun.file(new URL("../../../../../internal/app/tools/assistant/openui_prompt.txt", import.meta.url)).text();
     expect(embedded).toBe(`${assistantUILibrary.prompt(assistantUIPromptOptions)}\n`);
     expect(Object.keys(assistantUILibrary.components).sort()).toEqual(Object.keys(openuiLibrary.components).sort());
   });

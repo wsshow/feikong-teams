@@ -67,7 +67,7 @@ const (
 
 // NoisyToolPrefixes 定义高输出量噪声工具的名称前缀列表。
 // 这类工具（如网页抓取、文档读取）会产生大量输出，在历史上下文中属于冗余内容。
-var NoisyToolPrefixes = []string{"fetch", "doc"}
+var NoisyToolPrefixes = []string{"fetch", "doc", "assistant_ui_guide"}
 
 // 错误内容最大长度（rune），超出时保留头尾并截断中间部分
 const maxErrorContentLen = 1200

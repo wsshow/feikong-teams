@@ -92,6 +92,13 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 		},
 		{
 			Info: apptools.ToolGroupInfo{
+				Name: "assistant_ui", DisplayName: "助手交互界面", Description: "按需读取界面组件规范。",
+				Category: "协作", Builtin: true, Hidden: true, IncludedTools: []string{"assistant_ui_guide"},
+			},
+			Factory: func(apptools.ToolResolveContext) ([]runtimeport.Tool, error) { return assistanttools.UIGuideTools() },
+		},
+		{
+			Info: apptools.ToolGroupInfo{
 				Name: "assistant_identity", DisplayName: "助手身份", Description: "查询和修改常驻助手名称。",
 				Category: "协作", Builtin: true, Hidden: true, IncludedTools: []string{"assistant_profile", "assistant_rename"},
 			},

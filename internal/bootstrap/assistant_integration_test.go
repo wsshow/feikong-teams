@@ -37,6 +37,7 @@ func TestAssistantUIRoundTripPreservesHistoryAndUsesExistingTools(t *testing.T) 
 	const ui = "请填写名字。\n```openui-lang\nroot = Card(\"更换称呼\", [Form(\"identity\", [Input(\"name\", \"新名字\", \"小空\", true)], \"提交\", \"请修改你的名字\")])\n```"
 	const action = "【助手界面操作】\n" + `{"version":1,"source":"answer:text:0","message":"请修改你的名字","formState":{"identity":{"name":{"value":"小空"}}}}`
 	model := testmodel.New()
+	model.EnqueueStream(domainmessage.Message{Role: domainmessage.RoleAssistant, ToolCalls: []domainmessage.ToolCall{{ID: "guide", Type: "function", Function: domainmessage.FunctionCall{Name: "assistant_ui_guide", Arguments: "{}"}}}})
 	model.EnqueueStream(testmodel.AssistantMessage(ui))
 	model.EnqueueStream(domainmessage.Message{Role: domainmessage.RoleAssistant, ToolCalls: []domainmessage.ToolCall{{ID: "rename", Type: "function", Function: domainmessage.FunctionCall{Name: "assistant_rename", Arguments: `{"name":"小空"}`}}}})
 	model.EnqueueStream(testmodel.AssistantMessage("以后叫我小空。"))
@@ -73,12 +74,26 @@ func TestAssistantUIRoundTripPreservesHistoryAndUsesExistingTools(t *testing.T) 
 		t.Fatalf("UI follow-up did not execute the existing rename tool: %#v, %v", meta, err)
 	}
 	calls := model.StreamCalls()
-	if len(calls) != 3 {
-		t.Fatalf("model calls = %d, want 3", len(calls))
+	if len(calls) != 4 {
+		t.Fatalf("model calls = %d, want 4", len(calls))
+	}
+	for i, call := range calls {
+		var guideLoaded bool
+		for _, msg := range call.Input {
+			if strings.Contains(msg.Content, "## Component Signatures") {
+				guideLoaded = true
+				if msg.Role != domainmessage.RoleTool || !strings.Contains(msg.Content, "## Final Verification") {
+					t.Fatalf("call %d received an incomplete or misplaced guide", i)
+				}
+			}
+		}
+		if guideLoaded != (i == 1) {
+			t.Fatalf("call %d received guide = %t", i, guideLoaded)
+		}
 	}
 	for _, expected := range []string{ui, action} {
 		found := false
-		for _, message := range calls[1].Input {
+		for _, message := range calls[2].Input {
 			found = found || message.Content == expected
 		}
 		if !found {

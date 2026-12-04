@@ -1,8 +1,9 @@
-// Package assistant 提供常驻助手的身份查询与改名工具。
+// Package assistant 提供常驻助手的身份与界面工具。
 package assistant
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 
 	appsession "fkteams/internal/app/session"
@@ -55,6 +56,18 @@ func GetTools(service *appsession.Service) ([]runtimeport.Tool, error) {
 				return &ProfileResponse{ErrorMessage: "name is required"}, nil
 			}
 			return response(service.RenameAssistant(ctx, req.Name))
+		}},
+	})
+}
+
+//go:embed openui_prompt.txt
+var uiGuide string
+
+// UIGuideTools 创建按需读取当前组件库规范的工具。
+func UIGuideTools() ([]runtimeport.Tool, error) {
+	return runtimeport.NewTools([]runtimeport.ToolDefinition{
+		{Name: "assistant_ui_guide", Description: "生成或修改助手交互界面时读取组件、语法和示例。", Handler: func(context.Context, *struct{}) (string, error) {
+			return uiGuide, nil
 		}},
 	})
 }

@@ -52,7 +52,7 @@ bun run generate:assistant-ui
 bun test src/features/chat/openui
 ```
 
-脚本从实际组件库生成 `internal/app/agent/catalog/workspaceassistant/openui_prompt.txt`，由 Go 嵌入助手指令。生成文本随源代码维护，前端构建会重新生成；测试检查生成文本与组件定义一致。直接构建 Go 时使用已提交的提示词。
+脚本从实际组件库生成 `internal/app/tools/assistant/openui_prompt.txt`，由 Go 嵌入只读工具 `assistant_ui_guide`。助手需要生成交互界面时读取这份说明，普通回复只携带简短的选择规则。生成文本随源代码维护，前端构建会重新生成；测试检查生成文本与组件定义一致。直接构建 Go 时使用已提交的提示词。
 
 完整验证使用 `make check` 与 `cd web && bun test src`。Go 的 `TestAssistantUIRoundTripPreservesHistoryAndUsesExistingTools` 覆盖跨回合、历史重新加载及原有工具调用；前端测试覆盖混排、流式禁用、提交、失败回滚、队列、历史恢复和渲染边界。
 

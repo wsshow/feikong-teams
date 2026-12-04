@@ -110,6 +110,7 @@ var toolPolicies = map[string]ToolPolicy{
 	"session_attachment_read": readOnlyPolicy("", false),
 	"session_search":          readOnlyPolicy("", false),
 	"session_read":            readOnlyPolicy("", false),
+	"assistant_ui_guide":      readOnlyPolicy("", false),
 	"assistant_capabilities":  readOnlyPolicy("", false),
 	"assistant_profile":       readOnlyPolicy("", false),
 	"assistant_rename":        destructivePolicy("", false),

@@ -11,8 +11,8 @@ func DefaultDefinition() common.Definition {
 	return common.Definition{
 		Name:        domainsession.AssistantAgent,
 		Description: "个人助手，结合用户背景处理问题、资料与任务，持续推进并交付结果。",
-		Instruction: assistantPrompt + "\n" + openUIPrompt,
+		Instruction: assistantPrompt,
 		Profile:     common.ProfileFull,
-		ToolNames:   []string{"file", "remote", "command", "search", "fetch", "ask", "conversations", "assistant_identity", "scheduler", "memory", "tasks"},
+		ToolNames:   []string{"file", "remote", "command", "search", "fetch", "ask", "conversations", "assistant_identity", "assistant_ui", "scheduler", "memory", "tasks"},
 	}
 }
