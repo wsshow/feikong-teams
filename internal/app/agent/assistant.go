@@ -49,7 +49,7 @@ func assistantMemberTools(ctx context.Context, infos []agents.AgentInfo) ([]runt
 			for _, group := range apptools.BuiltinToolInfos(ctx) {
 				if group.Name == "remote" {
 					remoteTools = group.IncludedTools
-					if slices.Contains(remoteTools, "remote_exec") {
+					if slices.Contains(remoteTools, "remote_host") {
 						diagnostics = domainremote.DiagnosticCommands()
 					}
 					break

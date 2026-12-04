@@ -144,9 +144,10 @@ test("saved output loads on demand, supports retry and survives collapsing the c
 test("a long live result expands locally and shows its source continuation", async () => {
   const fetch = spyOn(globalThis, "fetch");
   try {
-    await render({ name: "remote_exec", result: JSON.stringify({ results: [{ output: "文".repeat(5100) + "输出末尾", next_page: { offset: 8192 } }] }) });
+    await render({ name: "remote_host", result: JSON.stringify({ results: [{ next_tool: "remote_host", next_action: "output", output: "文".repeat(5100) + "输出末尾", next_page: { offset: 8192 } }] }) });
     await act(async () => header().click());
     expect(container.textContent).toContain("可让助手继续读取");
+    expect(container.textContent).toContain("同一 SSH 连接续读");
     expect(container.textContent).not.toContain("输出末尾");
     await act(async () => container.querySelectorAll("button")[1].click());
     expect(container.textContent).toContain("输出末尾");

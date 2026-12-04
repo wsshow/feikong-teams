@@ -17,7 +17,7 @@ func TestAssistantCapabilitiesReflectActualMembers(t *testing.T) {
 	engine := &runnerTestEngine{}
 	ctx := runtimeport.WithRuntime(context.Background(), engine)
 	r := apptools.NewToolGroupRegistry()
-	if err := r.Register(apptools.ToolGroupRegistration{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程", Description: "诊断", Category: "运维", IncludedTools: []string{"remote_exec"}}, Factory: func(apptools.ToolResolveContext) ([]runtimeport.Tool, error) { return nil, nil }}); err != nil {
+	if err := r.Register(apptools.ToolGroupRegistration{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程", Description: "诊断", Category: "运维", IncludedTools: []string{"remote_host"}}, Factory: func(apptools.ToolResolveContext) ([]runtimeport.Tool, error) { return nil, nil }}); err != nil {
 		t.Fatal(err)
 	}
 	ctx = apptools.WithRegistry(ctx, r)
@@ -59,7 +59,7 @@ func TestAssistantCapabilitiesReflectActualMembers(t *testing.T) {
 	if err := json.Unmarshal([]byte(result.Content), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Direct) != 1 || body.Direct[0] != "remote_exec" || len(body.Commands) == 0 {
+	if len(body.Direct) != 1 || body.Direct[0] != "remote_host" || len(body.Commands) == 0 {
 		t.Fatal(body)
 	}
 	if len(body.Members) != 2 || !body.Members[0].Available || body.Members[0].Tool != engine.toolNames[0] || body.Members[1].Available {

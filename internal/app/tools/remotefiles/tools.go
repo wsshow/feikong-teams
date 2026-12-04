@@ -51,6 +51,7 @@ type fileInput struct {
 }
 type fileResult struct {
 	NextPage     *fileInput `json:"next_page,omitempty"`
+	NextAction   string     `json:"next_action,omitempty"`
 	NextTool     string     `json:"next_tool,omitempty"`
 	Version      string     `json:"version,omitempty"`
 	Text         string     `json:"text,omitempty"`
@@ -158,7 +159,7 @@ func GetTools(agent, localRoot string, downloads *Transfers) ([]rt.Tool, error) 
 		}
 		result := &findResult{FindResult: data}
 		if data.Truncated {
-			result.Hint = "已达到搜索上限。指定更具体的子目录重新搜索，或使用 remote_list_dir 按目录分页浏览。"
+			result.Hint = "已达到搜索上限。指定更具体的子目录重新搜索，或使用 remote_file 的 list 操作 按目录分页浏览。"
 		}
 		return result, nil
 	}
@@ -184,7 +185,7 @@ func GetTools(agent, localRoot string, downloads *Transfers) ([]rt.Tool, error) 
 			msg := writeText(ctx, agent, req, "")
 			return &createTextResult{Created: msg == "", ErrorMessage: msg}, nil
 		}},
-		rt.ToolDefinition{Name: "remote_edit", Description: "以完整正文更新已有文本。expected_version 由 remote_read 完整读取时返回；冲突时重新读取。", Handler: func(ctx context.Context, req *editInput) (*editResult, error) {
+		rt.ToolDefinition{Name: "remote_edit", Description: "以完整正文更新已有文本。expected_version 由 read 完整读取时返回；冲突时重新读取。", Handler: func(ctx context.Context, req *editInput) (*editResult, error) {
 			if req == nil || req.Version == "" {
 				return &editResult{ErrorMessage: "请先完整读取文件并提供版本"}, nil
 			}
@@ -196,7 +197,7 @@ func GetTools(agent, localRoot string, downloads *Transfers) ([]rt.Tool, error) 
 	definitions = append(definitions, commandTools(agent)...)
 	definitions = append(definitions, jobTools(agent)...)
 	definitions = append(definitions, transferTools(agent, localRoot)...)
-	return rt.NewTools(append(definitions, downloads.tools(agent, localRoot)...))
+	return groupTools(append(definitions, downloads.tools(agent, localRoot)...))
 }
 
 func describeFile(data []byte, err error, req fileInput) *fileResult {
@@ -208,7 +209,7 @@ func describeFile(data []byte, err error, req fileInput) *fileResult {
 			if req.HostID != "" {
 				msg = "此文本超过服务器文件预览的 1 MiB 上限"
 			} else {
-				msg = "文本超过 1 MiB。若文件不超过 256 MiB，可用 remote_download_start 下载后分段读取"
+				msg = "文本超过 1 MiB。若文件不超过 256 MiB，可用 remote_transfer 的 start_download 操作下载后分段读取"
 			}
 		} else if errors.Is(err, appremote.ErrInvalidPath) {
 			if req.HostID != "" {
@@ -239,7 +240,8 @@ func describeFile(data []byte, err error, req fileInput) *fileResult {
 		next := req
 		next.Offset = end
 		next.ReadVersion = version
-		result.NextTool = "remote_read"
+		result.NextTool = "remote_file"
+		result.NextAction = "read"
 		result.NextPage = &next
 		result.Truncated = true
 		result.Version = ""

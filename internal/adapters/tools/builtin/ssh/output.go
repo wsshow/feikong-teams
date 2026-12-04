@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"fkteams/internal/domain/event"
 	domain "fkteams/internal/domain/remote"
 )
 
@@ -76,7 +75,8 @@ func (s outputSnapshot) page(offset int) domain.OutputPage {
 		if s.workspace.ID == "" {
 			page.NextPage.HostID = s.workspace.HostID
 		}
-		page.NextTool = event.ActionRemoteOutputRead
+		page.NextTool = "remote_host"
+		page.NextAction = "output"
 	}
 	page.Output = s.text[offset:end]
 	return page

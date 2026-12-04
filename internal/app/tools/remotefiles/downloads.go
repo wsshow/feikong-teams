@@ -61,11 +61,12 @@ type downloadResult struct {
 	ErrorMessage string `json:"error_message,omitempty"`
 }
 type resumeInput struct {
-	downloadID
+	TransferRef
 	MaxBlocks int `json:"max_blocks,omitempty" jsonschema:"description=本次接收或核验的数据块上限，省略时处理至完成"`
 }
 
-type downloadID struct {
+// TransferRef 指向一个工作空间内的可恢复传输。
+type TransferRef struct {
 	ID        string `json:"transfer_id" jsonschema:"required"`
 	Workspace string `json:"workspace_id" jsonschema:"required"`
 }
@@ -179,7 +180,7 @@ func (s *Transfers) start(ctx context.Context, agent, local string, req *transfe
 	return progress(r)
 }
 
-func (s *Transfers) control(ctx context.Context, agent, local, action string, req *downloadID, maxBlocks int) *downloadResult {
+func (s *Transfers) control(ctx context.Context, agent, local, action string, req *TransferRef, maxBlocks int) *downloadResult {
 	if req != nil && strings.HasPrefix(req.ID, "up-") {
 		return s.controlUpload(ctx, agent, local, action, req, maxBlocks)
 	}
@@ -482,14 +483,14 @@ func (s *Transfers) tools(agent, root string) []rt.ToolDefinition {
 		if req == nil {
 			return dlError("需要下载标识和工作空间"), nil
 		}
-		return s.control(ctx, agent, root, "remote_transfer_resume", &req.downloadID, req.MaxBlocks), nil
+		return s.control(ctx, agent, root, "remote_transfer_resume", &req.TransferRef, req.MaxBlocks), nil
 	}})
 	for _, spec := range []struct{ name, description string }{
 		{"remote_transfer_status", "查询自己的上传或下载状态与字节数。"},
 		{"remote_transfer_pause", "在分块边界暂停传输，保留进度。"},
 		{"remote_transfer_cancel", "确认后取消传输并释放暂存文件。"},
 	} {
-		defs = append(defs, rt.ToolDefinition{Name: spec.name, Description: spec.description, Handler: func(ctx context.Context, req *downloadID) (*downloadResult, error) {
+		defs = append(defs, rt.ToolDefinition{Name: spec.name, Description: spec.description, Handler: func(ctx context.Context, req *TransferRef) (*downloadResult, error) {
 			return s.control(ctx, agent, root, spec.name, req, 0), nil
 		}})
 	}

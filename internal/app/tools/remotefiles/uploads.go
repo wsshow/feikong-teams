@@ -111,7 +111,7 @@ func (s *Transfers) startUpload(ctx context.Context, agent, local string, req *t
 	return &downloadResult{downloadProgress: &r.downloadProgress}
 }
 
-func (s *Transfers) controlUpload(ctx context.Context, agent, local, action string, req *downloadID, maxBlocks int) *downloadResult {
+func (s *Transfers) controlUpload(ctx context.Context, agent, local, action string, req *TransferRef, maxBlocks int) *downloadResult {
 	c, chain, err := appremote.DirectAccess(ctx, agent)
 	id := strings.TrimPrefix(req.ID, "up-")
 	if err != nil || s == nil || s.docs == nil || !transferIDPattern.MatchString(id) || maxBlocks < 0 || maxBlocks > 512 {

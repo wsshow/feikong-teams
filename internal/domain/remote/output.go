@@ -11,6 +11,7 @@ type OutputCursor struct {
 // OutputContinuation 区分可以续读的快照和采集上限外丢弃的内容。
 type OutputContinuation struct {
 	NextPage         *OutputCursor `json:"next_page,omitempty"`
+	NextAction       string        `json:"next_action,omitempty"`
 	NextTool         string        `json:"next_tool,omitempty"`
 	CaptureTruncated bool          `json:"capture_truncated,omitempty"`
 }

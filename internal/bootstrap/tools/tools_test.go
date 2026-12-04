@@ -208,10 +208,8 @@ func TestSharedSSHGroupAliasesRemoteWithoutDuplicateTools(t *testing.T) {
 				}
 				names = append(names, info.Name)
 			}
-			for _, name := range []string{"remote_exec", "remote_service_control", "remote_info_many", "remote_edit", "remote_create_text", "remote_task_list", "remote_upload", "remote_download"} {
-				if !contains(names, name) {
-					t.Fatalf("%s/%s missing %s", agent, group, name)
-				}
+			if !reflect.DeepEqual(names, []string{"remote_host", "remote_file", "remote_service", "remote_transfer", "remote_build", "remote_check"}) {
+				t.Fatalf("%s/%s unexpected remote tools: %v", agent, group, names)
 			}
 		}
 

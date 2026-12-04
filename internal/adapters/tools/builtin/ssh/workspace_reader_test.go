@@ -524,7 +524,7 @@ func TestWorkspaceReaderUsesPinnedIdentityAndSFTP(t *testing.T) {
 		}
 		invoke := func(callCtx context.Context, want bool) {
 			t.Helper()
-			result, err := tools[1].Invoke(callCtx, rt.ToolInvocation{Name: "remote_read", Arguments: `{"workspace_id":"docs","path":"doc"}`})
+			result, err := tools[1].Invoke(callCtx, rt.ToolInvocation{Name: "remote_file", Arguments: `{"read":{"workspace_id":"docs","path":"doc"}}`})
 			if err != nil {
 				t.Fatal(err)
 			}

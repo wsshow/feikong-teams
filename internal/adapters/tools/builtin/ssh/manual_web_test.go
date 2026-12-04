@@ -370,7 +370,15 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	}
 	runTool := func(browser *probeWeb, agent, name, args string) string {
 		t.Helper()
-		raw, err := json.Marshal(rtport.ToolInvocation{Name: name, Arguments: args})
+		group, action, ok := strings.Cut(name, "/")
+		if !ok {
+			t.Fatalf("expected group/action, got %s", name)
+		}
+		envelope, err := json.Marshal(map[string]json.RawMessage{action: json.RawMessage(args)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(rtport.ToolInvocation{Name: group, Arguments: string(envelope)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -398,18 +406,18 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("connected host without registered directories", func(t *testing.T) {
-		if got := chatTool(w, "remote_hosts", "{}"); !strings.Contains(got, `"host_id":"server"`) || !strings.Contains(got, `"connected":true`) {
+		if got := chatTool(w, "remote_host/list", "{}"); !strings.Contains(got, `"host_id":"server"`) || !strings.Contains(got, `"connected":true`) {
 			t.Fatal(got)
 		}
-		if got := chatTool(w, "remote_capabilities", `{"host_id":"server"}`); !strings.Contains(got, `"ssh_exec":"available"`) {
+		if got := chatTool(w, "remote_host/capabilities", `{"host_id":"server"}`); !strings.Contains(got, `"ssh_exec":"available"`) {
 			t.Fatal("host capability probe failed", got)
 		}
-		if got := chatTool(w, "remote_info_many", `{"host_ids":["server"]}`); !strings.Contains(got, `"host_id":"server"`) || !strings.Contains(got, "up 2 days") {
+		if got := chatTool(w, "remote_host/info_many", `{"host_ids":["server"]}`); !strings.Contains(got, `"host_id":"server"`) || !strings.Contains(got, "up 2 days") {
 			t.Fatal("host status unavailable", got)
 		}
 		file := filepath.ToSlash(filepath.Join(root, "note"))
 		args, _ := json.Marshal(map[string]string{"host_id": "server", "path": file})
-		if got := chatTool(w, "remote_read", string(args)); !strings.Contains(got, "initial") {
+		if got := chatTool(w, "remote_file/read", string(args)); !strings.Contains(got, "initial") {
 			t.Fatal(got)
 		}
 		const prefix = "remote/admin/hosts/server/"
@@ -417,7 +425,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal(string(got))
 		}
 		w.request(t, "GET", prefix+"directory?path=/../", nil, 400)
-		if got := chatTool(w, "remote_exec", `{"host_ids":["server"],"commands":["uptime"]}`); !strings.Contains(got, "up 2 days") {
+		if got := chatTool(w, "remote_host/diagnose", `{"host_ids":["server"],"commands":["uptime"]}`); !strings.Contains(got, "up 2 days") {
 			t.Fatal(got)
 		}
 		if got := w.request(t, "GET", prefix+"terminal", nil, 200); !bytes.Contains(got, []byte("up 2 days")) {
@@ -428,7 +436,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		other.client = &http.Client{Jar: jar}
 		other.request(t, "POST", "login", login, 200)
 		other.request(t, "GET", prefix+"file?path="+url.QueryEscape(file), nil, 428)
-		if got := chatTool(&other, "remote_read", string(args)); !strings.Contains(got, "error_message") {
+		if got := chatTool(&other, "remote_file/read", string(args)); !strings.Contains(got, "error_message") {
 			t.Fatal("host was readable from another browser")
 		}
 	})
@@ -459,7 +467,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			}
 			observed <- false
 		}()
-		if out := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["hostname"]}`); !strings.Contains(out, "live-host-output") {
+		if out := chatTool(w, "remote_host/diagnose", `{"workspace_ids":["docs"],"commands":["hostname"]}`); !strings.Contains(out, "live-host-output") {
 			t.Fatal(out)
 		}
 		if !<-observed {
@@ -474,16 +482,16 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal("resent unchanged output")
 		}
 	})
-	if got := chatTool(w, "remote_workspaces", "{}"); !strings.Contains(got, `"id":"docs"`) {
+	if got := chatTool(w, "remote_host/workspaces", "{}"); !strings.Contains(got, `"id":"docs"`) {
 		t.Fatalf("assistant cannot see connected workspace: %s", got)
 	}
-	if got := chatTool(w, "remote_list_dir", `{"workspace_id":"docs"}`); !strings.Contains(got, `"name":"note"`) {
+	if got := chatTool(w, "remote_file/list", `{"workspace_id":"docs"}`); !strings.Contains(got, `"name":"note"`) {
 		t.Fatalf("cannot list connected workspace: %s", got)
 	}
-	if got := chatTool(w, "remote_read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, `"text":"initial"`) {
+	if got := chatTool(w, "remote_file/read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, `"text":"initial"`) {
 		t.Fatalf("cannot read connected workspace: %s", got)
 	}
-	if got := chatTool(w, "remote_read", `{"workspace_id":"docs","path":"../outside"}`); !strings.Contains(got, "error_message") {
+	if got := chatTool(w, "remote_file/read", `{"workspace_id":"docs","path":"../outside"}`); !strings.Contains(got, "error_message") {
 		t.Fatal("invalid path accepted")
 	}
 	var listing domain.DirectoryPage
@@ -495,7 +503,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		const browse = "remote/workspaces/missing/directory"
 		const create = "remote/admin/workspaces/missing/root"
 		w.request(t, "POST", "remote/admin/workspaces", space, 200)
-		if out := chatTool(w, "remote_exec", `{"workspace_ids":["missing"],"commands":["uptime"]}`); !strings.Contains(out, "up 2 days") {
+		if out := chatTool(w, "remote_host/diagnose", `{"workspace_ids":["missing"],"commands":["uptime"]}`); !strings.Contains(out, "up 2 days") {
 			t.Fatal("host operation depended on the default directory", out)
 		}
 		var confirmed appremote.MissingWorkspaceRoot
@@ -594,7 +602,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 	other.client = &http.Client{Jar: jar}
 	other.request(t, "POST", "login", login, 200)
 	other.request(t, "GET", directory, nil, 428)
-	if got := chatTool(&other, "remote_read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, "error_message") {
+	if got := chatTool(&other, "remote_file/read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, "error_message") {
 		t.Fatal("another browser inherited SSH connection")
 	}
 	save := map[string]string{"path": "note", "expected_version": snapshot.Version, "content": "updated"}
@@ -609,7 +617,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			Created bool
 			Error   string `json:"error_message"`
 		}
-		output := chatTool(browser, "remote_create_text", string(args))
+		output := chatTool(browser, "remote_file/create", string(args))
 		if err := json.Unmarshal([]byte(output), &result); err != nil || result.Created != expected || (result.Error == "") != expected {
 			t.Fatalf("create %q: %s", path, output)
 		}
@@ -663,34 +671,34 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		}
 		input := map[string]string{"workspace_id": "docs", "path": "another.txt"}
 		var file struct{ Text, Version string }
-		if err := json.Unmarshal([]byte(call("remote_read", input)), &file); err != nil || file.Text != "next" || file.Version == "" {
+		if err := json.Unmarshal([]byte(call("remote_file/read", input)), &file); err != nil || file.Text != "next" || file.Version == "" {
 			t.Fatal("missing version")
 		}
-		if got := call("remote_stat", input); !strings.Contains(got, `"size":4`) || !strings.Contains(got, `"name":"another.txt"`) {
+		if got := call("remote_file/stat", input); !strings.Contains(got, `"size":4`) || !strings.Contains(got, `"name":"another.txt"`) {
 			t.Fatal(got)
 		}
 		for _, name := range []string{"../escape", "outside/escaped", "/tmp", "missing-file"} {
-			if got := call("remote_stat", map[string]string{"workspace_id": "docs", "path": name}); !strings.Contains(got, "error_message") {
+			if got := call("remote_file/stat", map[string]string{"workspace_id": "docs", "path": name}); !strings.Contains(got, "error_message") {
 				t.Fatalf("unexpected stat for %q: %s", name, got)
 			}
 		}
-		if got := chatTool(&other, "remote_stat", `{"workspace_id":"docs","path":"another.txt"}`); !strings.Contains(got, "error_message") {
+		if got := chatTool(&other, "remote_file/stat", `{"workspace_id":"docs","path":"another.txt"}`); !strings.Contains(got, "error_message") {
 			t.Fatal("another browser inherited stat access")
 		}
 		input["expected_version"] = file.Version
 		input["content"] = "changed"
-		if got := call("remote_edit", input); !strings.Contains(got, `"saved":true`) {
+		if got := call("remote_file/edit", input); !strings.Contains(got, `"saved":true`) {
 			t.Fatal(got)
 		}
 		<-prompts
-		if got := call("remote_edit", input); !strings.Contains(got, "文件版本不匹配") {
+		if got := call("remote_file/edit", input); !strings.Contains(got, "文件版本不匹配") {
 			t.Fatal(got)
 		}
 		<-prompts
-		if got := call("remote_read_many", map[string]any{"workspace_id": "docs", "paths": []string{"another.txt", "../escape"}}); !strings.Contains(got, "changed") || !strings.Contains(got, "error_message") {
+		if got := call("remote_file/read_many", map[string]any{"workspace_id": "docs", "paths": []string{"another.txt", "../escape"}}); !strings.Contains(got, "changed") || !strings.Contains(got, "error_message") {
 			t.Fatal(got)
 		}
-		if got := call("remote_find", map[string]string{"workspace_id": "docs", "pattern": "*.txt", "text": "changed"}); !strings.Contains(got, `"path":"another.txt"`) || !strings.Contains(got, `"line":1`) {
+		if got := call("remote_file/find", map[string]string{"workspace_id": "docs", "pattern": "*.txt", "text": "changed"}); !strings.Contains(got, `"path":"another.txt"`) || !strings.Contains(got, `"line":1`) {
 			t.Fatal(got)
 		}
 		if err := os.WriteFile(filepath.Join(root, "matches.txt"), []byte(strings.Repeat("match match\n", 34)), 0600); err != nil {
@@ -703,7 +711,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 				LinesTruncated bool `json:"lines_truncated"`
 			}
 		}
-		got := call("remote_find", map[string]string{"workspace_id": "docs", "pattern": "matches.txt", "text": "match"})
+		got := call("remote_file/find", map[string]string{"workspace_id": "docs", "pattern": "matches.txt", "text": "match"})
 		if err := json.Unmarshal([]byte(got), &matches); err != nil || len(matches.Entries) != 1 {
 			t.Fatal(got)
 		}
@@ -711,23 +719,23 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		if hit.Line != 1 || len(hit.Lines) != 32 || hit.Lines[31] != 32 || !hit.LinesTruncated {
 			t.Fatal(got)
 		}
-		if got := call("remote_find", map[string]string{"workspace_id": "docs", "path": "../escape"}); !strings.Contains(got, "error_message") {
+		if got := call("remote_file/find", map[string]string{"workspace_id": "docs", "path": "../escape"}); !strings.Contains(got, "error_message") {
 			t.Fatal("escaped root")
 		}
-		if got := call("remote_capabilities", input); !strings.Contains(got, `"text_edit_granted":true`) || !strings.Contains(got, `"build_profiles":["release"]`) || !strings.Contains(got, `"interactive_pty":false`) {
+		if got := call("remote_host/capabilities", map[string]string{"workspace_id": "docs"}); !strings.Contains(got, `"text_edit_granted":true`) || !strings.Contains(got, `"build_profiles":["release"]`) || !strings.Contains(got, `"interactive_pty":false`) {
 			t.Fatal(got)
 		}
 		transfer := map[string]string{"workspace_id": "docs", "remote_path": "another.txt", "local_path": "copy.txt"}
-		if got := call("remote_download", transfer); !strings.Contains(got, `"completed":true`) {
+		if got := call("remote_transfer/download", transfer); !strings.Contains(got, `"completed":true`) {
 			t.Fatal(got)
 		}
 		<-prompts
-		if got := call("remote_download", transfer); !strings.Contains(got, "已存在") {
+		if got := call("remote_transfer/download", transfer); !strings.Contains(got, "已存在") {
 			t.Fatal(got)
 		}
 		<-prompts
 		transfer["remote_path"] = "uploaded.txt"
-		if got := call("remote_upload", transfer); !strings.Contains(got, `"completed":true`) {
+		if got := call("remote_transfer/upload", transfer); !strings.Contains(got, `"completed":true`) {
 			t.Fatal(got)
 		}
 		<-prompts
@@ -740,7 +748,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		}
 		transfer["local_path"] = "archive.bin"
 		transfer["remote_path"] = "archive.bin"
-		if got := call("remote_upload", transfer); !strings.Contains(got, `"completed":true`) {
+		if got := call("remote_transfer/upload", transfer); !strings.Contains(got, `"completed":true`) {
 			t.Fatal(got)
 		}
 		<-prompts
@@ -748,7 +756,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal("binary upload mismatch")
 		}
 		transfer["local_path"] = "../outside"
-		if got := call("remote_upload", transfer); !strings.Contains(got, "error_message") {
+		if got := call("remote_transfer/upload", transfer); !strings.Contains(got, "error_message") {
 			t.Fatal("local path escaped")
 		}
 		job, err := w.db.AddJob(context.Background(), "operator", "from-web", "fixture", domain.CheckSpec{Workspace: "docs", Path: "note", Timeout: 15})
@@ -756,22 +764,22 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		jobArgs := map[string]string{"workspace_id": "docs", "job_id": job.ID}
-		for _, name := range []string{"remote_task_list", "remote_task_get", "remote_task_output", "remote_task_cancel"} {
+		for _, name := range []string{"remote_check/list", "remote_check/get", "remote_check/output", "remote_check/cancel"} {
 			if got := call(name, jobArgs); !strings.Contains(got, job.ID) {
 				t.Fatal(name, got)
 			}
-			if name == "remote_task_cancel" {
+			if name == "remote_check/cancel" {
 				<-prompts
 			}
 		}
 		jobArgs["workspace_id"] = "missing"
-		if got := call("remote_task_get", jobArgs); !strings.Contains(got, "error_message") || strings.Contains(got, job.ID) {
+		if got := call("remote_check/get", jobArgs); !strings.Contains(got, "error_message") || strings.Contains(got, job.ID) {
 			t.Fatal("cross-workspace job access")
 		}
-		if got := call("remote_task_list", input); strings.Contains(got, "error_message") {
+		if got := call("remote_check/list", map[string]string{"workspace_id": "docs"}); strings.Contains(got, "error_message") {
 			t.Fatal(got)
 		}
-		if got := call("remote_task_get", map[string]string{"workspace_id": "docs", "job_id": "unknown"}); !strings.Contains(got, "error_message") {
+		if got := call("remote_check/get", map[string]string{"workspace_id": "docs", "job_id": "unknown"}); !strings.Contains(got, "error_message") {
 			t.Fatal("unknown job disclosed")
 		}
 	})
@@ -806,14 +814,14 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		}
 		w.request(t, "POST", "remote/admin/workspaces", domain.Workspace{ID: "second-docs", HostID: "second", Root: secondRoot}, 200)
 		w.request(t, "POST", "remote/admin/hosts/second/password-login", map[string]any{"username": "reader", "password": []byte(password), "host_key": pin, "connect_files": true}, 200)
-		visible := chatTool(w, "remote_workspaces", "{}")
+		visible := chatTool(w, "remote_host/workspaces", "{}")
 		if !strings.Contains(visible, `"id":"docs"`) || !strings.Contains(visible, `"id":"second-docs"`) {
 			t.Fatal("both workspaces must be accessible to the same turn")
 		}
 		status := func(id, host string) {
 			t.Helper()
 			var info domain.HostInfo
-			output := chatTool(w, "remote_info", `{"workspace_id":"`+id+`"}`)
+			output := chatTool(w, "remote_host/info", `{"workspace_id":"`+id+`"}`)
 			if err := json.Unmarshal([]byte(output), &info); err != nil || info.Workspace.HostID != host || info.User != "reader" || info.Uptime != "up 2 days" {
 				t.Fatalf("incorrect status for %s: %s", id, output)
 			}
@@ -823,7 +831,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		}
 		batch := func(failed bool) {
 			t.Helper()
-			got := runTool(w, "remote", "remote_info_many", `{"workspace_ids":["docs","second-docs"]}`)
+			got := runTool(w, "remote", "remote_host/info_many", `{"workspace_ids":["docs","second-docs"]}`)
 			var response struct {
 				Targets []struct {
 					WorkspaceID string `json:"workspace_id"`
@@ -836,30 +844,30 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			}
 		}
 		batch(false)
-		hosts := chatTool(w, "remote_hosts", "{}")
+		hosts := chatTool(w, "remote_host/list", "{}")
 		if !strings.Contains(hosts, `"host_id":"second"`) || !strings.Contains(hosts, `"host_id":"server"`) {
 			t.Fatal(hosts)
 		}
-		if got := chatTool(w, "remote_info_many", `{"workspace_ids":["docs","second-docs"],"detail":"system"}`); strings.Count(got, "fixture system") != 2 {
+		if got := chatTool(w, "remote_host/info_many", `{"workspace_ids":["docs","second-docs"],"detail":"system"}`); strings.Count(got, "fixture system") != 2 {
 			t.Fatal(got)
 		}
-		if got := chatTool(w, "remote_info", `{"workspace_id":"docs","detail":"arbitrary"}`); !strings.Contains(got, "error_message") {
+		if got := chatTool(w, "remote_host/info", `{"workspace_id":"docs","detail":"arbitrary"}`); !strings.Contains(got, "error_message") {
 			t.Fatal("accepted unknown detail")
 		}
-		if got := chatTool(w, "remote_info", `{"workspace_id":"docs","detail":"metrics"}`); !strings.Contains(got, `"available_bytes":524`) || !strings.Contains(got, `"load_average":[0.01,0.1,0.2]`) {
+		if got := chatTool(w, "remote_host/info", `{"workspace_id":"docs","detail":"metrics"}`); !strings.Contains(got, `"available_bytes":524`) || !strings.Contains(got, `"load_average":[0.01,0.1,0.2]`) {
 			t.Fatal(got)
 		}
 		const execArgs = `{"workspace_ids":["docs","second-docs"],"commands":["uptime","uname -srm"]}`
-		if got := chatTool(w, "remote_exec", execArgs); strings.Count(got, "fixture system") != 2 || strings.Count(got, `"exit_code":0`) != 4 {
+		if got := chatTool(w, "remote_host/diagnose", execArgs); strings.Count(got, "fixture system") != 2 || strings.Count(got, `"exit_code":0`) != 4 {
 			t.Fatal(got)
 		}
 		var batchOutput struct{ Results []domain.CommandResult }
-		got := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["date -u"]}`)
+		got := chatTool(w, "remote_host/diagnose", `{"workspace_ids":["docs"],"commands":["date -u"]}`)
 		if err := json.Unmarshal([]byte(got), &batchOutput); err != nil || len(batchOutput.Results) != 1 {
 			t.Fatal("missing diagnostic result", err)
 		}
 		first := batchOutput.Results[0]
-		if first.ExitCode != 7 || !first.Truncated || first.NextPage == nil || first.NextTool != event.ActionRemoteOutputRead || first.Output != strings.Repeat("x", outputPageBytes) {
+		if first.ExitCode != 7 || !first.Truncated || first.NextPage == nil || first.NextTool != "remote_host" || first.NextAction != "output" || first.Output != strings.Repeat("x", outputPageBytes) {
 			t.Fatal("missing exit status, preview or continuation")
 		}
 		readPage := func(w *probeWeb, cursor domain.OutputCursor) string {
@@ -868,7 +876,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return chatTool(w, event.ActionRemoteOutputRead, string(args))
+			return chatTool(w, first.NextTool+"/"+first.NextAction, string(args))
 		}
 		cursor := *first.NextPage
 		var last domain.OutputPage
@@ -884,32 +892,32 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal("snapshot available from another workspace")
 		}
 		var processes domain.HostInfo
-		got = chatTool(w, "remote_info", `{"workspace_id":"docs","detail":"processes"}`)
+		got = chatTool(w, "remote_host/info", `{"workspace_id":"docs","detail":"processes"}`)
 		if err := json.Unmarshal([]byte(got), &processes); err != nil || processes.NextPage == nil || !processes.DetailTruncated || len(processes.Processes) == 0 {
 			t.Fatal("missing process continuation", err)
 		}
 		if !strings.Contains(readPage(w, *processes.NextPage), "last-process") {
 			t.Fatal("missing process list tail")
 		}
-		if got := chatTool(w, "remote_exec", `{"workspace_ids":["docs"],"commands":["uptime","uptime; whoami"]}`); !strings.Contains(got, "error_message") || strings.Contains(got, "up 2 days") {
+		if got := chatTool(w, "remote_host/diagnose", `{"workspace_ids":["docs"],"commands":["uptime","uptime; whoami"]}`); !strings.Contains(got, "error_message") || strings.Contains(got, "up 2 days") {
 			t.Fatal("invalid batch partially executed")
 		}
-		if got := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"*.service","signal":"HUP"}`); !strings.Contains(got, "error_message") {
+		if got := chatTool(w, "remote_service/signal", `{"workspace_id":"docs","unit":"*.service","signal":"HUP"}`); !strings.Contains(got, "error_message") {
 			t.Fatal("accepted wildcard signal target")
 		}
-		if got := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"web.service","signal":"KILL"}`); !strings.Contains(got, "error_message") {
+		if got := chatTool(w, "remote_service/signal", `{"workspace_id":"docs","unit":"web.service","signal":"KILL"}`); !strings.Contains(got, "error_message") {
 			t.Fatal("accepted unlisted signal")
 		}
 		const serviceArgs = `{"workspace_id":"docs","action":"restart","unit":"web.service"}`
 		t.Run("normal changes and protected host power", func(t *testing.T) {
-			if got := chatTool(w, "remote_exec", `{"host_ids":["server"],"commands":["systemctl is-active web.service"]}`); !strings.Contains(got, "active") {
+			if got := chatTool(w, "remote_host/diagnose", `{"host_ids":["server"],"commands":["systemctl is-active web.service"]}`); !strings.Contains(got, "active") {
 				t.Fatal(got)
 			}
-			if got := chatTool(w, "remote_service_control", `{"host_id":"server","unit":"site.service","action":"reload"}`); !strings.Contains(got, "fixture reload") || !strings.Contains(got, "-- web.service") {
+			if got := chatTool(w, "remote_service/control", `{"host_id":"server","unit":"site.service","action":"reload"}`); !strings.Contains(got, "fixture reload") || !strings.Contains(got, "-- web.service") {
 				t.Fatal(got)
 			}
 			for _, unit := range []string{"systemd-poweroff.service", "maintenance.service"} {
-				if got := chatTool(w, "remote_service_control", `{"host_id":"server","unit":"`+unit+`","action":"start"}`); !strings.Contains(got, "管理员亲自") {
+				if got := chatTool(w, "remote_service/control", `{"host_id":"server","unit":"`+unit+`","action":"start"}`); !strings.Contains(got, "管理员亲自") {
 					t.Fatal(got)
 				}
 			}
@@ -920,14 +928,14 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			}
 		})
 
-		if got := chatTool(&other, "remote_service_control", serviceArgs); !strings.Contains(got, "error_message") {
+		if got := chatTool(&other, "remote_service/control", serviceArgs); !strings.Contains(got, "error_message") {
 			t.Fatal("foreign session controlled service")
 		}
-		if got := chatTool(w, "remote_service_control", `{"workspace_id":"docs","action":"reload","unit":"*.service"}`); !strings.Contains(got, "error_message") {
+		if got := chatTool(w, "remote_service/control", `{"workspace_id":"docs","action":"reload","unit":"*.service"}`); !strings.Contains(got, "error_message") {
 			t.Fatal("wildcard accepted")
 		}
 		allow.Store(false)
-		if got := chatTool(w, "remote_service_control", serviceArgs); !strings.Contains(got, "未确认") {
+		if got := chatTool(w, "remote_service/control", serviceArgs); !strings.Contains(got, "未确认") {
 			t.Fatal(got)
 		}
 		select {
@@ -936,7 +944,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal("missing confirmation")
 		}
 		allow.Store(true)
-		if got := runTool(w, "remote", "remote_service_control", serviceArgs); !strings.Contains(got, "fixture restart") {
+		if got := runTool(w, "remote", "remote_service/control", serviceArgs); !strings.Contains(got, "fixture restart") {
 			t.Fatal(got)
 		}
 		select {
@@ -970,7 +978,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := serviceArgs
-			if out := chatTool(w, "remote_service_control", args); !strings.Contains(out, "fixture restart") {
+			if out := chatTool(w, "remote_service/control", args); !strings.Contains(out, "fixture restart") {
 				t.Fatal(out)
 			}
 			select {
@@ -978,10 +986,10 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			default:
 				t.Fatal("missing approval for service restart")
 			}
-			if out := chatTool(&other, "remote_service_control", args); !strings.Contains(out, "error_message") {
+			if out := chatTool(&other, "remote_service/control", args); !strings.Contains(out, "error_message") {
 				t.Fatal("auto approval crossed login boundary")
 			}
-			if out := chatTool(w, "remote_process_signal", `{"workspace_id":"docs","unit":"web.service","signal":"HUP"}`); !strings.Contains(out, "fixture signal") {
+			if out := chatTool(w, "remote_service/signal", `{"workspace_id":"docs","unit":"web.service","signal":"HUP"}`); !strings.Contains(out, "fixture signal") {
 				t.Fatal(out)
 			}
 			select {
@@ -996,7 +1004,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 				}
 				allow.Store(false)
 				args := `{"host_id":"server","unit":"site.service","action":"reload"}`
-				if got := chatTool(w, "remote_service_control", args); !strings.Contains(got, "未确认") {
+				if got := chatTool(w, "remote_service/control", args); !strings.Contains(got, "未确认") {
 					t.Fatal(got)
 				}
 				select {
@@ -1009,7 +1017,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 				if err := config.Save(policy); err != nil {
 					t.Fatal(err)
 				}
-				if got := chatTool(w, "remote_service_control", args); !strings.Contains(got, "亲自执行") {
+				if got := chatTool(w, "remote_service/control", args); !strings.Contains(got, "亲自执行") {
 					t.Fatal(got)
 				}
 				select {
@@ -1028,45 +1036,45 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 					return runTool(browser, "remote", name, string(raw))
 				}
 				args := map[string]string{"workspace_id": "docs", "request_key": "weekly", "profile": "release"}
-				if got := call(w, "remote_build_profiles", args); !strings.Contains(got, "fkteams-build-release@.service") {
+				if got := call(w, "remote_build/profiles", args); !strings.Contains(got, "fkteams-build-release@.service") {
 					t.Fatal(got)
 				}
 				var submitted struct{ Job domain.BuildJob }
-				res := call(w, "remote_build_start", args)
+				res := call(w, "remote_build/start", args)
 				if err := json.Unmarshal([]byte(res), &submitted); err != nil || submitted.Job.ID == "" || submitted.Job.Dispatch != "accepted" {
 					t.Fatal(res)
 				}
 				args["job_id"] = submitted.Job.ID
-				if got := call(w, "remote_build_start", args); !strings.Contains(got, submitted.Job.ID) || strings.Contains(got, "exit_code") {
+				if got := call(w, "remote_build/start", args); !strings.Contains(got, submitted.Job.ID) || strings.Contains(got, "exit_code") {
 					t.Fatal("retried dispatch", got)
 				}
-				if got := call(w, "remote_build_list", args); !strings.Contains(got, submitted.Job.ID) {
+				if got := call(w, "remote_build/list", args); !strings.Contains(got, submitted.Job.ID) {
 					t.Fatal(got)
 				}
-				if got := call(w, "remote_build_get", args); !strings.Contains(got, "ActiveState=active") {
+				if got := call(w, "remote_build/get", args); !strings.Contains(got, "ActiveState=active") {
 					t.Fatal(got)
 				}
-				if got := call(w, "remote_build_output", args); !strings.Contains(got, "build output") {
+				if got := call(w, "remote_build/output", args); !strings.Contains(got, "build output") {
 					t.Fatal(got)
 				}
 				args["after"] = "s=ab;i=10"
-				if got := call(w, "remote_build_output", args); !strings.Contains(got, "build output") {
+				if got := call(w, "remote_build/output", args); !strings.Contains(got, "build output") {
 					t.Fatal(got)
 				}
 				args["after"] = "invalid'cursor"
-				if got := call(w, "remote_build_output", args); !strings.Contains(got, "error_message") {
+				if got := call(w, "remote_build/output", args); !strings.Contains(got, "error_message") {
 					t.Fatal("invalid journal cursor accepted", got)
 				}
 				delete(args, "after")
-				if got := call(&other, "remote_build_output", args); !strings.Contains(got, "error_message") {
+				if got := call(&other, "remote_build/output", args); !strings.Contains(got, "error_message") {
 					t.Fatal("cross-login read", got)
 				}
 				args["workspace_id"] = "second-docs"
-				if got := call(w, "remote_build_cancel", args); !strings.Contains(got, "error_message") {
+				if got := call(w, "remote_build/cancel", args); !strings.Contains(got, "error_message") {
 					t.Fatal("cross-workspace cancel", got)
 				}
 				args["workspace_id"] = "docs"
-				if got := call(w, "remote_build_cancel", args); !strings.Contains(got, "stop_requested") {
+				if got := call(w, "remote_build/cancel", args); !strings.Contains(got, "stop_requested") {
 					t.Fatal(got)
 				}
 				select {
@@ -1079,16 +1087,16 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 					t.Fatal(err)
 				}
 				args["request_key"] = "manual-template"
-				if got := call(w, "remote_build_start", args); !strings.Contains(got, "error_message") {
+				if got := call(w, "remote_build/start", args); !strings.Contains(got, "error_message") {
 					t.Fatal("build start bypassed service rule", got)
 				}
 				args["request_key"] = "weekly"
 				args["profile"] = "release; whoami"
-				if got := call(w, "remote_build_start", args); !strings.Contains(got, "error_message") {
+				if got := call(w, "remote_build/start", args); !strings.Contains(got, "error_message") {
 					t.Fatal("rebound key", got)
 				}
 				args["request_key"] = "second-submit"
-				if got := call(w, "remote_build_start", args); !strings.Contains(got, "error_message") {
+				if got := call(w, "remote_build/start", args); !strings.Contains(got, "error_message") {
 					t.Fatal("accepted invalid template", got)
 				}
 			})
@@ -1109,7 +1117,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return runTool(w, "remote", "remote_sync", string(args))
+			return runTool(w, "remote", "remote_transfer/sync_file", string(args))
 		}
 		var preview struct {
 			Source string `json:"source_version"`
@@ -1147,7 +1155,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			args := map[string]string{"source_workspace": "docs", "source_path": "tree-src", "target_workspace": "second-docs", "target_path": "new-tree"}
 			invoke := func() string {
 				raw, _ := json.Marshal(args)
-				return runTool(w, "remote", "remote_sync_tree", string(raw))
+				return runTool(w, "remote", "remote_transfer/sync_tree", string(raw))
 			}
 			preview := func() string {
 				delete(args, "apply_version")
@@ -1199,11 +1207,11 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		})
 		status("docs", "server")
 		status("second-docs", "second")
-		if output := chatTool(&other, "remote_info", `{"workspace_id":"docs"}`); !strings.Contains(output, "error_message") {
+		if output := chatTool(&other, "remote_host/info", `{"workspace_id":"docs"}`); !strings.Contains(output, "error_message") {
 			t.Fatal("another browser obtained host status")
 		}
 		disconnectOnConfirm.Store(true)
-		if got := chatTool(w, "remote_service_control", strings.Replace(serviceArgs, "docs", "second-docs", 1)); !strings.Contains(got, "error_message") || strings.Contains(got, "fixture restart") {
+		if got := chatTool(w, "remote_service/control", strings.Replace(serviceArgs, "docs", "second-docs", 1)); !strings.Contains(got, "error_message") || strings.Contains(got, "fixture restart") {
 			t.Fatal("disconnected lease dispatched", got)
 		}
 		select {
@@ -1212,10 +1220,10 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 			t.Fatal("missing confirmation before disconnect")
 		}
 		batch(true)
-		if got := chatTool(w, "remote_exec", execArgs); strings.Count(got, `"exit_code":0`) != 2 || strings.Count(got, "error_message") != 2 {
+		if got := chatTool(w, "remote_host/diagnose", execArgs); strings.Count(got, `"exit_code":0`) != 2 || strings.Count(got, "error_message") != 2 {
 			t.Fatal(got)
 		}
-		if output := chatTool(w, "remote_info", `{"workspace_id":"second-docs"}`); !strings.Contains(output, "error_message") {
+		if output := chatTool(w, "remote_host/info", `{"workspace_id":"second-docs"}`); !strings.Contains(output, "error_message") {
 			t.Fatal("disconnected host returned status")
 		}
 		status("docs", "server")
@@ -1228,7 +1236,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 		w.request(t, "PUT", "remote/admin/workspaces/docs/grants", map[string]any{"subject": subject, "allow": allow}, 200)
 		if !allow {
 			w.request(t, "GET", directory, nil, 403)
-			if got := chatTool(w, "remote_read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, "error_message") {
+			if got := chatTool(w, "remote_file/read", `{"workspace_id":"docs","path":"note"}`); !strings.Contains(got, "error_message") {
 				t.Fatal("revoked user retained delegated read")
 			}
 		}

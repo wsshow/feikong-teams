@@ -160,7 +160,7 @@ function ToolOutput({ tool, open, sessionID }: { tool: ToolCallDTO; open: boolea
 }
 
 function CaptureNotice({ name, raw }: { name: string; raw: string }) {
-  if (!["remote_read", "remote_read_many", "remote_info", "remote_info_many", "remote_exec", "remote_service_control", "remote_output_read"].includes(name)) return null;
+  if (!["remote_file", "remote_host", "remote_build", "remote_service", "remote_read", "remote_read_many", "remote_info", "remote_info_many", "remote_exec", "remote_service_control", "remote_output_read"].includes(name)) return null;
   const result = parseObject(raw);
   if (!result) return null;
   const entries: Record<string, unknown>[] = (Array.isArray(result.targets) ? result.targets : Array.isArray(result.results) ? result.results : Array.isArray(result.files) ? result.files : [result]);
@@ -170,7 +170,7 @@ function CaptureNotice({ name, raw }: { name: string; raw: string }) {
   for (const item of entries) {
     if (!item || typeof item !== "object") continue;
     pending ||= Boolean(item.next_page);
-    snapshot ||= Boolean(item.next_page && item.next_tool === "remote_output_read");
+    snapshot ||= Boolean(item.next_page && (item.next_tool === "remote_output_read" || (item.next_tool === "remote_host" && item.next_action === "output")));
     lost ||= Boolean(item.capture_truncated || ((item.detail_truncated || item.truncated) && !item.next_page));
   }
   if (!pending && !lost) return null;

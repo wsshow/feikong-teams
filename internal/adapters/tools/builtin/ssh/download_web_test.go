@@ -38,7 +38,7 @@ func checkResumableDownloads(t *testing.T, remoteRoot, localRoot string, call fu
 	}
 	start := func(name string) map[string]any {
 		t.Helper()
-		result := run(session.AssistantAgent, "remote_download_start", map[string]any{"workspace_id": "docs", "remote_path": "blocks.bin", "local_path": name})
+		result := run(session.AssistantAgent, "remote_transfer/start_download", map[string]any{"workspace_id": "docs", "remote_path": "blocks.bin", "local_path": name})
 		var task struct {
 			ID    string `json:"transfer_id"`
 			State string
@@ -57,25 +57,25 @@ func checkResumableDownloads(t *testing.T, remoteRoot, localRoot string, call fu
 	}
 	args := start("complete.bin")
 	args["max_blocks"] = 1
-	expect(session.AssistantAgent, "remote_transfer_resume", args, `"received_bytes":1048576`)
+	expect(session.AssistantAgent, "remote_transfer/resume", args, `"received_bytes":1048576`)
 	delete(args, "max_blocks")
-	expect(session.AssistantAgent, "remote_transfer_pause", args, `"state":"paused"`)
+	expect(session.AssistantAgent, "remote_transfer/pause", args, `"state":"paused"`)
 	if _, err := os.Stat(filepath.Join(localRoot, "complete.bin")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("partial download published")
 	}
-	expect("remote", "remote_transfer_status", args, `"received_bytes":1048576`)
+	expect("remote", "remote_transfer/status", args, `"received_bytes":1048576`)
 	args["workspace_id"] = "other"
-	expect("remote", "remote_transfer_resume", args, "error_message")
+	expect("remote", "remote_transfer/resume", args, "error_message")
 	args["workspace_id"] = "docs"
-	expect("remote", "remote_transfer_resume", args, `"state":"completed"`)
-	expect("remote", "remote_transfer_resume", args, `"state":"completed"`)
+	expect("remote", "remote_transfer/resume", args, `"state":"completed"`)
+	expect("remote", "remote_transfer/resume", args, `"state":"completed"`)
 	if got, err := os.ReadFile(filepath.Join(localRoot, "complete.bin")); err != nil || !bytes.Equal(data, got) {
 		t.Fatal("published file differs")
 	}
 
 	upload := func(path string) map[string]any {
 		t.Helper()
-		out := run("remote", "remote_upload_start", map[string]any{"workspace_id": "docs", "remote_path": path, "local_path": "complete.bin"})
+		out := run("remote", "remote_transfer/start_upload", map[string]any{"workspace_id": "docs", "remote_path": path, "local_path": "complete.bin"})
 		var task struct {
 			ID string `json:"transfer_id"`
 		}
@@ -85,45 +85,48 @@ func checkResumableDownloads(t *testing.T, remoteRoot, localRoot string, call fu
 		confirmed()
 		return map[string]any{"workspace_id": "docs", "transfer_id": task.ID, "max_blocks": 1}
 	}
-	expect("remote", "remote_upload_start", map[string]any{"workspace_id": "docs", "remote_path": "../escape", "local_path": "complete.bin"}, "error_message")
+	expect("remote", "remote_transfer/start_upload", map[string]any{"workspace_id": "docs", "remote_path": "../escape", "local_path": "complete.bin"}, "error_message")
 	up := upload("uploaded-large.bin")
-	expect("remote", "remote_transfer_resume", up, `"received_bytes":1048576`)
-	expect("remote", "remote_transfer_pause", up, `"state":"paused"`)
+	expect("remote", "remote_transfer/resume", up, `"received_bytes":1048576`)
+	delete(up, "max_blocks")
+	expect("remote", "remote_transfer/pause", up, `"state":"paused"`)
 	if _, err := os.Stat(filepath.Join(remoteRoot, "uploaded-large.bin")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("published partial upload")
 	}
 	up["workspace_id"] = "wrong"
-	expect("remote", "remote_transfer_resume", up, "error_message")
+	expect("remote", "remote_transfer/resume", up, "error_message")
 	up["workspace_id"] = "docs"
 	delete(up, "max_blocks")
-	expect("remote", "remote_transfer_resume", up, `"state":"completed"`)
-	expect("remote", "remote_transfer_resume", up, `"state":"completed"`)
+	expect("remote", "remote_transfer/resume", up, `"state":"completed"`)
+	expect("remote", "remote_transfer/resume", up, `"state":"completed"`)
 	if got, err := os.ReadFile(filepath.Join(remoteRoot, "uploaded-large.bin")); err != nil || !bytes.Equal(got, data) {
 		t.Fatal("binary upload differs")
 	}
 	up = upload("tampered.bin")
-	expect("remote", "remote_transfer_resume", up, `"received_bytes":1048576`)
-	expect("remote", "remote_transfer_resume", up, `"received_bytes":1048703`)
+	expect("remote", "remote_transfer/resume", up, `"received_bytes":1048576`)
+	expect("remote", "remote_transfer/resume", up, `"received_bytes":1048703`)
 	part := filepath.Join(remoteRoot, ".fkteams-upload-"+strings.TrimPrefix(up["transfer_id"].(string), "up-")+"-00")
 	if err := os.WriteFile(part, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	expect("remote", "remote_transfer_resume", up, "error_message")
-	expect("remote", "remote_transfer_cancel", up, `"state":"cancelled"`)
+	expect("remote", "remote_transfer/resume", up, "error_message")
+	delete(up, "max_blocks")
+	expect("remote", "remote_transfer/cancel", up, `"state":"cancelled"`)
 	confirmed()
 	if _, err := os.Stat(filepath.Join(remoteRoot, "tampered.bin")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("published tampered upload")
 	}
 	up = upload("cancel-upload.bin")
-	expect("remote", "remote_transfer_resume", up, `"received_bytes":1048576`)
-	expect("remote", "remote_transfer_cancel", up, `"state":"cancelled"`)
+	expect("remote", "remote_transfer/resume", up, `"received_bytes":1048576`)
+	delete(up, "max_blocks")
+	expect("remote", "remote_transfer/cancel", up, `"state":"cancelled"`)
 	confirmed()
 	if parts, err := filepath.Glob(filepath.Join(remoteRoot, ".fkteams-upload-*")); err != nil || len(parts) != 0 {
 		t.Fatal("upload staging remains", parts, err)
 	}
 	args = start("changed.bin")
 	args["max_blocks"] = 1
-	expect(session.AssistantAgent, "remote_transfer_resume", args, `"received_bytes":1048576`)
+	expect(session.AssistantAgent, "remote_transfer/resume", args, `"received_bytes":1048576`)
 	delete(args, "max_blocks")
 	before, err := os.Stat(source)
 	if err != nil {
@@ -136,10 +139,10 @@ func checkResumableDownloads(t *testing.T, remoteRoot, localRoot string, call fu
 	if err := os.Chtimes(source, before.ModTime(), before.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	expect("remote", "remote_transfer_resume", args, "源文件内容已改变")
-	expect("remote", "remote_transfer_cancel", args, `"state":"cancelled"`)
+	expect("remote", "remote_transfer/resume", args, "源文件内容已改变")
+	expect("remote", "remote_transfer/cancel", args, `"state":"cancelled"`)
 	confirmed()
-	expect("remote", "remote_transfer_resume", args, `"state":"cancelled"`)
+	expect("remote", "remote_transfer/resume", args, `"state":"cancelled"`)
 	if _, err := os.Stat(filepath.Join(localRoot, "changed.bin")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("changed file published")
 	}
@@ -148,10 +151,10 @@ func checkResumableDownloads(t *testing.T, remoteRoot, localRoot string, call fu
 	if err := os.WriteFile(target, []byte("existing"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	expect("remote", "remote_transfer_resume", args, "error_message")
+	expect("remote", "remote_transfer/resume", args, "error_message")
 	if got, err := os.ReadFile(target); err != nil || string(got) != "existing" {
 		t.Fatal("overwrote existing file")
 	}
-	expect("remote", "remote_transfer_cancel", args, `"state":"cancelled"`)
+	expect("remote", "remote_transfer/cancel", args, `"state":"cancelled"`)
 	confirmed()
 }
