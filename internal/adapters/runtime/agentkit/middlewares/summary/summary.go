@@ -35,7 +35,8 @@ func New(ctx context.Context, cfg *Config) (runtimeport.AgentMiddleware, error) 
 	}
 
 	handler, err := summarization.New(ctx, &summarization.Config{
-		Model: chatModel,
+		Model:         chatModel,
+		GenModelInput: summaryModelInput,
 		Trigger: &summarization.TriggerCondition{
 			ContextTokens: maxBefore,
 		},
@@ -47,6 +48,19 @@ func New(ctx context.Context, cfg *Config) (runtimeport.AgentMiddleware, error) 
 		return nil, err
 	}
 	return kitruntime.WrapAgentMiddleware("summary", handler), nil
+}
+
+// 沿用 Eino 的摘要指令与对话窗口，只补充多智能体会话的归属要求。
+func summaryModelInput(_ context.Context, system, task *schema.Message, history []*schema.Message) ([]*schema.Message, error) {
+	for len(history) > 0 && history[0] != nil && history[0].Role == schema.System {
+		history = history[1:]
+	}
+	instruction := *task
+	instruction.Content += "\n涉及不同智能体的能力、结论或未完成工作时，保留相应的发言者名称。"
+	input := make([]*schema.Message, 0, len(history)+2)
+	input = append(input, system)
+	input = append(input, history...)
+	return append(input, &instruction), nil
 }
 
 func handleSummaryCallback(ctx context.Context, after adk.ChatModelAgentState) error {

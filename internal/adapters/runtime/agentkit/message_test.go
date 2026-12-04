@@ -94,3 +94,53 @@ func TestAdaptMediaReferencesRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryAuthorLabelsAreStableAcrossRetriesAndSwitches(t *testing.T) {
+	original := []*schema.Message{
+		{Role: schema.Assistant, Name: "coordinator", Content: "first"},
+		schema.UserMessage("again"),
+		{Role: schema.Assistant, Name: "coordinator", Content: "second"},
+		{Role: schema.Assistant, Name: "remote", ToolCalls: []schema.ToolCall{{ID: "lookup"}}},
+		schema.ToolMessage("result", "lookup"),
+		{Role: schema.Assistant, Name: "remote", AssistantGenMultiContent: []schema.MessageOutputPart{{Type: schema.ChatMessagePartTypeText, Text: "third", Extra: map[string]any{"signature": "original"}}}},
+		{Role: schema.Assistant, Name: "remote", Content: "fourth"},
+		{Role: schema.Assistant, Name: "coordinator", Content: "fifth"},
+	}
+	got := AuthorTextLabel.messages(original)
+	if got[0].Content != "【coordinator】\nfirst" || got[2].Content != "second" || got[3].Content != "" || got[4] != original[4] || !reflect.DeepEqual(got[3].ToolCalls, original[3].ToolCalls) ||
+		got[6].Content != "fourth" || got[7].Content != "【coordinator】\nfifth" {
+		t.Fatalf("unexpected author transitions: %+v", got)
+	}
+	parts := got[5].AssistantGenMultiContent
+	if len(parts) != 2 || parts[0].Text != "【remote】\n" || !reflect.DeepEqual(parts[1:], original[5].AssistantGenMultiContent) {
+		t.Fatalf("labeled content parts = %+v", parts)
+	}
+	for i := range original {
+		if !reflect.DeepEqual(AuthorTextLabel.messages(original[:i+1]), got[:i+1]) {
+			t.Fatalf("appending after message %d changed the prefix", i)
+		}
+	}
+	if original[0].Content != "first" || original[0].Name != "coordinator" || !reflect.DeepEqual(AuthorTextLabel.messages(got), got) {
+		t.Fatal("replay accumulated labels or changed canonical history")
+	}
+	if !reflect.DeepEqual(AuthorNameField.messages(original), original) {
+		t.Fatal("native participant names changed the original content")
+	}
+	custom := AuthorNameField.messages([]*schema.Message{{Role: schema.Assistant, Name: "远程助手", Content: "answer"}})
+	if custom[0].Name != "" || custom[0].Content != "【远程助手】\nanswer" {
+		t.Fatalf("custom author = %+v", custom[0])
+	}
+	afterSummary := AuthorTextLabel.messages([]*schema.Message{schema.SystemMessage("summary"), original[6]})
+	if afterSummary[1].Content != "【remote】\nfourth" {
+		t.Fatal("first assistant after compaction lost its author")
+	}
+}
+
+func TestHistoryAuthorKeepsSignedTextIntact(t *testing.T) {
+	original := &schema.Message{Role: schema.Assistant, Name: "writer", Content: "signed text", Extra: map[string]any{"gemini_thought_signature": []byte("signature")}}
+	result := AuthorTextLabel.messages([]*schema.Message{original})[0]
+	parts := result.AssistantGenMultiContent
+	if len(parts) != 2 || parts[0].Text != "【writer】\n" || parts[1].Text != original.Content || !reflect.DeepEqual(parts[1].Extra, original.Extra) || len(original.AssistantGenMultiContent) != 0 {
+		t.Fatalf("signed text changed: %+v", result)
+	}
+}

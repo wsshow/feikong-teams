@@ -52,7 +52,7 @@ func TestRunnerKeepsConcurrentSessionsIsolated(t *testing.T) {
 		t.Fatalf("model calls = %d", len(calls))
 	}
 	for _, call := range calls {
-		if len(call.Input) != 1 {
+		if len(call.Input) != 2 || call.Input[0].Role != domainmessage.RoleSystem || call.Input[0].Content != `当前智能体名称为 "shared"。` || call.Input[1].Role != domainmessage.RoleUser {
 			t.Fatalf("unexpected shared history: %#v", call.Input)
 		}
 	}
@@ -161,9 +161,12 @@ func TestLoopSharesDiscussionInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	runAgentForTest(t, context.Background(), loop, true)
-	if !messagesContain(second.StreamCalls()[0].Input, "first view") {
-		t.Fatal("second member did not receive first member's response")
+	for _, msg := range second.StreamCalls()[0].Input {
+		if msg.Role == domainmessage.RoleAssistant && msg.Content == "first view" && msg.Name == "first" {
+			return
+		}
 	}
+	t.Fatalf("second member did not receive attributed discussion history: %+v", second.StreamCalls()[0].Input)
 }
 
 func toolMessage(id, name, args string) domainmessage.Message {

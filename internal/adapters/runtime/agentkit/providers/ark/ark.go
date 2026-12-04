@@ -21,5 +21,5 @@ func New(ctx context.Context, cfg *providerkit.Config) (runtimeport.ChatModel, e
 	if err != nil {
 		return nil, err
 	}
-	return kitruntime.WrapChatModel(chatModel), nil
+	return kitruntime.WrapProviderModel(chatModel, kitruntime.AuthorNameField), nil
 }

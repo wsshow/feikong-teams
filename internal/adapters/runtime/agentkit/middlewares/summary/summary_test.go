@@ -97,3 +97,14 @@ func TestHandleSummaryCallbackPersistsAndDispatchesEvent(t *testing.T) {
 		t.Fatalf("event detail = %q, want compressed summary", dispatched.Detail)
 	}
 }
+
+func TestSummaryInputKeepsAuthorsAndOriginalInstructions(t *testing.T) {
+	system := schema.SystemMessage("summarizer")
+	task := schema.UserMessage("default summary format")
+	reply := &schema.Message{Role: schema.Assistant, Name: "remote", Content: "observation"}
+	input, err := summaryModelInput(t.Context(), system, task, []*schema.Message{schema.SystemMessage("agent prompt"), reply})
+	if err != nil || len(input) != 3 || input[0] != system || input[1] != reply ||
+		!strings.HasPrefix(input[2].Content, task.Content) || !strings.Contains(input[2].Content, "发言者") || task.Content != "default summary format" {
+		t.Fatalf("unexpected summary input: %+v, %v", input, err)
+	}
+}

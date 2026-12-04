@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,6 +92,7 @@ func (r *Runner) execute(ctx context.Context, definition *agent, history []*sche
 		return history, err
 	}
 	cfg := definition.config
+	cfg.SystemPrompt = strings.TrimSpace(cfg.SystemPrompt + fmt.Sprintf("\n当前智能体名称为 %q。", cfg.Name))
 	cfg.History = history
 	cfg.CheckPointStore = r.store
 	observation := c.observeModel(cfg.Model, cfg.Name, r.streaming)
@@ -149,7 +151,18 @@ func (r *Runner) execute(ctx context.Context, definition *agent, history []*sche
 		}
 		err = a.Resume(ctx, decisions)
 	}
-	return a.History(), err
+	if len(r.agent.loop) == 0 {
+		return nil, err
+	}
+	// AgentKit 重组流式历史时省略 Name，只补本成员新追加的消息。
+	output = a.History()
+	for i := len(history); i < len(output); i++ {
+		msg := output[i]
+		if msg != nil && msg.Role == schema.Assistant && msg.Name == "" {
+			msg.Name = cfg.Name
+		}
+	}
+	return output, err
 }
 
 // converter 串行输出模型观察与 AgentKit 工具事件，状态只属于当前 Run。

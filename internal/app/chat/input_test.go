@@ -18,7 +18,9 @@ func TestContextProjectionUsesCanonicalMessagesInsteadOfDisplayFields(t *testing
 		{Type: domainhistory.MsgTypeText, MessageID: "source", Content: "display text", Message: &source},
 		{Type: domainhistory.MsgTypeToolCall, ToolCall: &domainhistory.ToolCallRecord{ID: "display-id", Name: "display-name", Arguments: "display args", Result: "display result"}, Message: &result},
 	}}})
-	if !reflect.DeepEqual(got, []domainmessage.Message{source, result}) {
+	want := source
+	want.Name = "assistant"
+	if source.Name != "" || !reflect.DeepEqual(got, []domainmessage.Message{want, result}) {
 		t.Fatalf("display fields affected model history: %#v", got)
 	}
 	got[0].Extra["provider"] = "changed"

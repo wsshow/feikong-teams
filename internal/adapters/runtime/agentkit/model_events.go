@@ -181,7 +181,16 @@ func (m *observedModel) AfterModelRewriteState(ctx context.Context, state *adk.C
 	if observation == nil || len(state.Messages) == 0 {
 		return ctx, state, nil
 	}
-	return ctx, state, observation.finishLocked(state.Messages[len(state.Messages)-1])
+	last := len(state.Messages) - 1
+	output := state.Messages[last]
+	err := observation.finishLocked(output)
+	// 同一回合的后续工具步骤、摘要和圆桌成员也能读取作者。供应商原消息仍用于事件记录。
+	if err == nil && output != nil && output.Role == schema.Assistant && output.Name == "" {
+		named := *output
+		named.Name = m.name
+		state.Messages[last] = &named
+	}
+	return ctx, state, err
 }
 
 func (o *modelObservation) finishLocked(output *schema.Message) error {

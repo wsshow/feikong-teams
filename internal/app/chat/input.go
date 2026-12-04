@@ -302,6 +302,9 @@ func agentMessageToCoreMessages(msg domainhistory.AgentMessage, messageIndex int
 			flushText()
 			flushPendingCalls()
 			source := event.Message.Clone()
+			if source.Name == "" {
+				source.Name = msg.AgentName
+			}
 			if event.Incomplete {
 				source.ToolCalls = nil
 			}
@@ -331,7 +334,7 @@ func agentMessageToCoreMessages(msg domainhistory.AgentMessage, messageIndex int
 				continue
 			}
 			if !sourceCalls[tc.ID] {
-				messages = append(messages, domainmessage.Message{Role: domainmessage.RoleAssistant, ToolCalls: []domainmessage.ToolCall{{
+				messages = append(messages, domainmessage.Message{Role: domainmessage.RoleAssistant, Name: msg.AgentName, ToolCalls: []domainmessage.ToolCall{{
 					ID: tc.ID, Index: tc.Index, Type: "function", Extra: domainmessage.CloneMetadata(tc.Extra),
 					Function: domainmessage.FunctionCall{Name: tc.Name, Arguments: tc.Arguments},
 				}}})
