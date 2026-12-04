@@ -4,16 +4,18 @@ import "@xterm/xterm/css/xterm.css";
 import { ArrowDown } from "lucide-react";
 import { APIError, get } from "@/api/client";
 import { errorMessage } from "@/lib/errors";
+import { terminalContext } from "./terminal-context";
 import { terminalPath, type TerminalInfo } from "./terminal-api";
 
 interface Props {
   info: TerminalInfo;
   focused: boolean;
+  fullscreen: boolean;
   onInfo: (info: TerminalInfo) => void;
   readScreen: { current: () => string };
 }
 
-export function ShellViewport({ info, focused, onInfo, readScreen }: Props) {
+export function ShellViewport({ info, focused, fullscreen, onInfo, readScreen }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   const callbacks = useRef({ onInfo, readScreen, focused });
@@ -80,14 +82,12 @@ export function ShellViewport({ info, focused, onInfo, readScreen }: Props) {
       term.onData((input) => send(encoder.encode(input)));
       term.onBinary((input) => send(Uint8Array.from(input, (char) => char.charCodeAt(0))));
       readScreen.current = () => {
-        const selected = term.getSelection();
-        if (selected) return selected.slice(0, 8192);
         const buffer = term.buffer.active;
         const lines = [];
         const end = buffer.baseY + buffer.cursorY;
         for (let i = Math.max(0, end - 19); i <= end; i++)
           lines.push(buffer.getLine(i)?.translateToString(true) || "");
-        return lines.join("\n").trim().slice(-8192);
+        return terminalContext(lines.join("\n"));
       };
       term.onScroll(() => setScrolled(term.buffer.active.viewportY < term.buffer.active.baseY));
       function connect() {
@@ -114,7 +114,7 @@ export function ShellViewport({ info, focused, onInfo, readScreen }: Props) {
           const initializing = term.options.disableStdin;
           latest = frame.terminal;
           ended = frame.terminal.ended;
-          writable = !ended && !frame.terminal.task;
+          writable = !ended && !frame.terminal.task && !frame.terminal.control;
           term.options.disableStdin = !writable;
           retry = 0;
           offset = frame.offset;
@@ -139,7 +139,13 @@ export function ShellViewport({ info, focused, onInfo, readScreen }: Props) {
             if (signal.aborted) return;
             if (cause instanceof APIError && [401, 403, 404, 428].includes(cause.status)) {
               setStatus("连接已结束，可在此服务器新建终端");
-              callbacks.current.onInfo({ ...latest, ended: true, task: undefined, ready: false });
+              callbacks.current.onInfo({
+                ...latest,
+                ended: true,
+                control: undefined,
+                task: undefined,
+                ready: false,
+              });
               return;
             }
           }
@@ -167,15 +173,16 @@ export function ShellViewport({ info, focused, onInfo, readScreen }: Props) {
 
   useEffect(() => {
     const owner = document.activeElement?.closest("[data-terminal-id]");
-    if (focused && !info.task && (!owner || owner.contains(container.current))) terminal.current?.focus();
-  }, [focused, info.task]);
+    if (focused && !info.task && !info.control && (!owner || owner.contains(container.current)))
+      terminal.current?.focus();
+  }, [focused, info.task, info.control]);
 
   return (
-    <div className="relative min-w-0 bg-[#101820] p-3 sm:p-4">
+    <div className="relative min-h-0 min-w-0 flex-1 bg-[#101820] p-3 sm:p-4">
       <div
         ref={container}
         aria-label={info.host + " 交互终端"}
-        className="h-[clamp(18rem,52vh,46rem)] min-w-0"
+        className={fullscreen ? "h-full min-w-0" : "h-[clamp(18rem,55vh,48rem)] min-w-0"}
       />
       {status && (
         <span

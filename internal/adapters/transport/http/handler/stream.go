@@ -32,8 +32,9 @@ import (
 type StreamStartRequest struct {
 	ChatRequest
 	Terminal *struct {
-		Host string `json:"host"`
-		ID   string `json:"id"`
+		Control string `json:"control,omitempty"`
+		Host    string `json:"host"`
+		ID      string `json:"id"`
 	} `json:"terminal,omitempty"`
 }
 
@@ -112,14 +113,14 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 		taskCtx, taskCancel := rt.newTaskContext(rt.withBrowserRemoteCaller(ctx, c, req.AgentName))
 		var releaseTerminal func()
 		if req.Terminal != nil {
-			taskCtx, releaseTerminal, err = rt.RemoteCatalog.BindTerminalTask(taskCtx, req.Terminal.Host, req.Terminal.ID, sessionID, taskCancel)
+			taskCtx, releaseTerminal, err = rt.RemoteCatalog.BindTerminalTask(taskCtx, req.Terminal.Host, req.Terminal.ID, req.Terminal.Control, sessionID, taskCancel)
 			if err != nil {
 				taskCancel()
 				if errors.Is(err, remoteport.ErrTerminalBusy) {
 					Fail(c, 409, "请先回到当前 Bash 的空提示符")
 					return
 				}
-				Fail(c, 409, "终端已结束或已有助手任务")
+				Fail(c, 409, "终端状态已变更，请确认当前控制权")
 				return
 			}
 			defer func() {

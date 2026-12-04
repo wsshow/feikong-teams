@@ -78,6 +78,30 @@ func (rt *Runtime) registerTerminalRoutes(routes *gin.RouterGroup) {
 		}
 		OK(c, t.Info())
 	})
+	group.PUT("/:terminal/control", func(c *gin.Context) {
+		t, err := rt.RemoteCatalog.BrowserTerminal(terminalContext(c), c.Param("id"), c.Param("terminal"), true)
+		if err != nil {
+			remoteDirectoryError(c, err, "无法切换终端控制权")
+			return
+		}
+		var body struct {
+			Assistant *bool  `json:"assistant"`
+			Control   string `json:"control"`
+		}
+		if c.ShouldBindJSON(&body) != nil || body.Assistant == nil {
+			Fail(c, 400, "请选择终端控制方式")
+			return
+		}
+		if err := t.SetAssistantControl(*body.Assistant, body.Control); err != nil {
+			if errors.Is(err, port.ErrTerminalBusy) {
+				Fail(c, 409, "接管需要 Bash 4.4 或更高版本，请先回到空提示符")
+			} else {
+				Fail(c, 409, "终端控制权已变更")
+			}
+			return
+		}
+		OK(c, t.Info())
+	})
 	group.DELETE("/:terminal", func(c *gin.Context) {
 		if err := rt.RemoteCatalog.RemoveTerminal(terminalContext(c), c.Param("id"), c.Param("terminal")); err != nil {
 			remoteDirectoryError(c, err, "无法关闭终端")

@@ -3,7 +3,6 @@ import { ClipboardList, Download, FileText, FolderOpen, RefreshCcw, Server, Term
 import { DirectoryBrowser } from "./DirectoryBrowser";
 import { Choice, Disclosure } from "./RemoteControls";
 import { TerminalDesk } from "./TerminalDesk";
-import { RemoteTerminal } from "./RemoteTerminal";
 import { WorkspaceJobs } from "./WorkspaceJobs";
 import { RemoteTextEditor } from "./RemoteTextEditor";
 import { OwnerManager } from "./OwnerManager";
@@ -186,11 +185,7 @@ export function RemotePanel() {
               </div>}
         {result && "items" in result && <GrantManager onChanged={() => setRevision((value) => value + 1)} />}
           </>}
-        {authenticated && visitedTerminal && <TerminalDesk hosts={connected} preferred={activeHost} visible={view === "terminal"} connect={() => setView("hosts")}/>}
-        {authenticated && view === "terminal" && activeSpace && <Disclosure title="工作空间命令记录">
-          <Choice label="工作空间" options={spaces.map(w => w.id)} value={activeSpace.id} onChange={setSelected}/>
-          <RemoteTerminal key={activeSpace.id} workspace={activeSpace}/>
-        </Disclosure>}
+        {authenticated && visitedTerminal && <TerminalDesk spaces={spaces} hosts={connected} preferred={activeHost} visible={view === "terminal"} connect={() => setView("hosts")}/>}
         {authenticated && view === "jobs" && <WorkspaceJobs refreshKey={jobsRevision} />}
         </PanelBody>
       </Panel>

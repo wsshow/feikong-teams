@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, ChevronDown, Columns2, Monitor, Pencil, Plus, Terminal, X } from "lucide-react";
+import {
+  Bot,
+  ChevronDown,
+  Columns2,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  Pencil,
+  Plus,
+  Terminal,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { APIError, del, get, post, put } from "@/api/client";
-import { stopStream } from "@/api/chat";
 import { errorMessage } from "@/lib/errors";
 import { ShellViewport } from "./ShellViewport";
-import { RemoteTerminal } from "./RemoteTerminal";
+import { TerminalHistory, type HistoryWorkspace } from "./TerminalHistory";
 import { TerminalAssistant } from "./TerminalAssistant";
 import { terminalPath, type TerminalInfo } from "./terminal-api";
 
@@ -15,22 +25,54 @@ function TerminalPane({
   onInfo,
   onPending,
   onClose,
-  onRename,
+  spaces,
 }: {
   info: TerminalInfo;
   focused: boolean;
   onInfo: (info: TerminalInfo) => void;
   onPending: (waiting: boolean) => void;
   onClose: () => void;
-  onRename: () => void;
+  spaces: HistoryWorkspace[];
 }) {
-  const [assistant, setAssistant] = useState(Boolean(info.task));
+  const assistant = Boolean(info.control || info.task);
   const readScreen = useRef<() => string>(() => "");
-  const [contextText, setContextText] = useState("");
-  const [reclaiming, setReclaiming] = useState(false);
+  const pane = useRef<HTMLDialogElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [error, setError] = useState("");
   const [closing, setClosing] = useState(false);
+  const focusInput =
+    !confirmClose &&
+    !renaming &&
+    (fullscreen || focused || Boolean(pane.current?.contains(document.activeElement)));
+  function expand(value: boolean) {
+    const dialog = pane.current;
+    if (!dialog) return;
+    dialog.close();
+    if (value) dialog.showModal();
+    else dialog.setAttribute("open", "");
+    setFullscreen(value);
+    expandButton.current?.focus({ preventScroll: true });
+  }
+  async function switchControl() {
+    setChanging(true);
+    setError("");
+    try {
+      onInfo(
+        await put<TerminalInfo>(terminalPath(info.host, info.id) + "/control", {
+          assistant: !assistant,
+          control: info.control || "",
+        }),
+      );
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setChanging(false);
+    }
+  }
   async function end() {
     setClosing(true);
     try {
@@ -44,44 +86,64 @@ function TerminalPane({
     }
   }
   return (
-    <section data-terminal-id={info.id} className="min-w-0 overflow-hidden rounded-lg border bg-card">
+    <dialog
+      ref={pane}
+      open
+      role={fullscreen ? "dialog" : "region"}
+      aria-label={info.host + " · " + info.name}
+      data-terminal-id={info.id}
+      onCancel={(event) => {
+        if (event.target === event.currentTarget && fullscreen) {
+          event.preventDefault();
+          expand(false);
+        }
+      }}
+      className={
+        (fullscreen
+          ? "fixed inset-0 m-0 h-[var(--app-viewport-height,100dvh)] max-h-none max-w-none"
+          : "static m-0 rounded-lg border") +
+        " flex w-full min-w-0 flex-col overflow-hidden bg-card p-0 text-foreground"
+      }
+    >
       <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <Monitor className="size-4 shrink-0 text-muted-foreground" />
           <span className="break-all font-mono text-sm">
             {info.user}@{info.host}
+            {fullscreen && " · " + info.name}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex max-w-full flex-wrap items-center gap-1">
           <span className="mr-1 text-xs text-muted-foreground">
-            {info.ended ? "已结束" : info.task ? "助手操作中" : "你在操作"}
+            {info.ended ? "已结束" : info.task ? "助手执行中" : assistant ? "等待指令" : "你在操作"}
           </span>
           <Button
             size="sm"
             variant="outline"
-            disabled={reclaiming || (info.ended && !info.last_task)}
-            onClick={async () => {
-              if (info.task) {
-                setReclaiming(true);
-                setError("");
-                try {
-                  await stopStream(info.task);
-                  setAssistant(false);
-                } catch (cause) {
-                  setError(errorMessage(cause));
-                } finally {
-                  setReclaiming(false);
-                }
-              } else {
-                setContextText(readScreen.current());
-                setAssistant((value) => !value);
-              }
-            }}
+            disabled={changing || info.ended}
+            onClick={() => void switchControl()}
           >
             <Bot className="size-4" />
-            {info.task ? "收回控制" : assistant ? "收起助手" : info.ended ? "查看记录" : "交给助手"}
+            {assistant ? "收回控制" : "交给助手"}
           </Button>
-          <Button size="sm" variant="ghost" title="重命名终端" aria-label="重命名终端" onClick={onRename}>
+          <TerminalHistory host={info.host} spaces={spaces} />
+          <Button
+            ref={expandButton}
+            size="sm"
+            variant="ghost"
+            title={fullscreen ? "退出网页全屏" : "网页全屏"}
+            aria-label={fullscreen ? "退出网页全屏" : "网页全屏"}
+            onClick={() => expand(!fullscreen)}
+          >
+            {fullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            title="重命名终端"
+            aria-label="重命名终端"
+            onClick={() => setRenaming(true)}
+          >
             <Pencil className="size-3.5" />
           </Button>
           <Button
@@ -95,23 +157,46 @@ function TerminalPane({
           </Button>
         </div>
       </header>
-      <div
-        className={
-          assistant || info.task
-            ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,25rem),1fr))] gap-px bg-border"
-            : ""
-        }
-      >
-        <ShellViewport
-          info={info}
-          focused={focused && !confirmClose}
-          onInfo={onInfo}
-          readScreen={readScreen}
-        />
-        {(assistant || info.task) && (
-          <TerminalAssistant info={info} screen={contextText} onPending={onPending} />
-        )}
-      </div>
+      {renaming && (
+        <form
+          className="flex flex-wrap items-center gap-2 px-3 pb-2"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const name = String(new FormData(event.currentTarget).get("name") || "").trim();
+            try {
+              onInfo(await put<TerminalInfo>(terminalPath(info.host, info.id), { name }));
+              setRenaming(false);
+            } catch (cause) {
+              setError(errorMessage(cause));
+            }
+          }}
+        >
+          <input
+            name="name"
+            aria-label="终端名称"
+            autoFocus
+            maxLength={32}
+            required
+            defaultValue={info.name}
+            placeholder="例如，应用日志"
+            className="rounded-md border bg-background p-2 text-sm"
+          />
+          <Button size="sm">保存名称</Button>
+          <Button size="sm" type="button" variant="ghost" onClick={() => setRenaming(false)}>
+            取消
+          </Button>
+        </form>
+      )}
+      <ShellViewport
+        info={info}
+        focused={focusInput && !assistant}
+        fullscreen={fullscreen}
+        onInfo={onInfo}
+        readScreen={readScreen}
+      />
+      {(assistant || (info.ended && info.last_task)) && (
+        <TerminalAssistant info={info} readScreen={readScreen} focused={focusInput} onPending={onPending} />
+      )}
       {confirmClose && (
         <div
           className="flex flex-wrap items-center gap-2 border-t px-3 py-2"
@@ -134,18 +219,20 @@ function TerminalPane({
           {error}
         </p>
       )}
-    </section>
+    </dialog>
   );
 }
 
 export function TerminalDesk({
   hosts,
   preferred,
+  spaces,
   visible,
   connect,
 }: {
   hosts: string[];
   preferred: string;
+  spaces: HistoryWorkspace[];
   visible: boolean;
   connect: () => void;
 }) {
@@ -153,8 +240,6 @@ export function TerminalDesk({
   const [active, setActive] = useState("");
   const [split, setSplit] = useState("");
   const [menu, setMenu] = useState<"hosts" | "split">();
-  const [history, setHistory] = useState(false);
-  const [renaming, setRenaming] = useState("");
   const [waiting, setWaiting] = useState<Record<string, boolean>>({});
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
@@ -273,6 +358,9 @@ export function TerminalDesk({
           >
             <ChevronDown className="size-4" />
           </Button>
+          {!sessions.length && (spaces.length > 0 || newHost) && (
+            <TerminalHistory host={newHost} spaces={spaces} />
+          )}
           {sessions.length > 1 && (
             <Button
               size="sm"
@@ -327,39 +415,6 @@ export function TerminalDesk({
           )}
         </div>
       )}
-      {renaming && (
-        <form
-          className="flex items-center gap-2"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            const name = String(new FormData(event.currentTarget).get("name") || "").trim();
-            const item = sessions.find((entry) => entry.id === renaming);
-            if (!item) return;
-            try {
-              update(await put<TerminalInfo>(terminalPath(item.host, item.id), { name }));
-              setRenaming("");
-            } catch (cause) {
-              setError(errorMessage(cause));
-            }
-          }}
-        >
-          <input
-            key={renaming}
-            name="name"
-            aria-label="终端名称"
-            autoFocus
-            maxLength={32}
-            required
-            defaultValue={sessions.find((entry) => entry.id === renaming)?.name}
-            placeholder="例如，应用日志"
-            className="rounded-md border bg-background p-2 text-sm"
-          />
-          <Button size="sm">保存名称</Button>
-          <Button size="sm" type="button" variant="ghost" onClick={() => setRenaming("")}>
-            取消
-          </Button>
-        </form>
-      )}
       {error && (
         <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
           {error}
@@ -405,26 +460,11 @@ export function TerminalDesk({
                 setWaiting((prev) => (prev[item.id] === value ? prev : { ...prev, [item.id]: value }))
               }
               onClose={() => remove(item.id)}
-              onRename={() => setRenaming(item.id)}
+              spaces={spaces}
             />
           </div>
         ))}
       </div>
-      {current && (
-        <div>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-expanded={history}
-            onClick={() => setHistory((value) => !value)}
-          >
-            主机命令记录
-          </Button>
-          {history && (
-            <RemoteTerminal key={current.host} workspace={{ id: "", host_id: current.host, root: "/" }} />
-          )}
-        </div>
-      )}
     </div>
   );
 }

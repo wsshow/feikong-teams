@@ -33,7 +33,7 @@ func TestTerminalTaskIsolationAndHandback(t *testing.T) {
 	base := WithBrowserScope(context.Background(), key.scope)
 	ctx, cancel := context.WithCancel(WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }), nil))
 	defer cancel()
-	task, release, err := c.BindTerminalTask(ctx, key.host, "id", "task", cancel)
+	task, release, err := c.BindTerminalTask(ctx, key.host, "id", "", "task", cancel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestTerminalTaskIsolationAndHandback(t *testing.T) {
 	if err := terminal.Send([]byte("typed")); !errors.Is(err, port.ErrDenied) {
 		t.Fatal("concurrent writers allowed")
 	}
-	if _, _, err := c.BindTerminalTask(ctx, key.host, "id", "second", cancel); !errors.Is(err, port.ErrDenied) {
+	if _, _, err := c.BindTerminalTask(ctx, key.host, "id", "", "second", cancel); !errors.Is(err, port.ErrDenied) {
 		t.Fatal("duplicate handoff allowed")
 	}
 	wrong := port.WithAdminAuditActor(WithBrowserScope(context.Background(), "different"), d.Principal{Kind: "user", ID: "owner"})
@@ -80,5 +80,55 @@ func TestTerminalOutputReplay(t *testing.T) {
 	_, start, output, _ = term.ReadAfter(terminalBufferSize)
 	if start != terminalBufferSize || string(output) != "end" {
 		t.Fatal("incorrect resume cursor")
+	}
+}
+
+func TestTerminalControlAcrossTasksAndReclaim(t *testing.T) {
+	c := NewCatalog(nil, nil)
+	key := browserKey{"browser", "host"}
+	term := &Terminal{info: TerminalInfo{ID: "id", User: "ops"}, shell: &memoryShell{}, changed: make(chan struct{})}
+	c.browsers[key] = &browserLease{touched: time.Now(), terminals: map[string]*Terminal{"id": term}}
+	base := WithBrowserScope(context.Background(), key.scope)
+	caller := WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }), nil)
+	if err := term.SetAssistantControl(true, ""); err != nil {
+		t.Fatal(err)
+	}
+	control := term.Info().Control
+	ctx, cancel := context.WithCancel(caller)
+	defer cancel()
+	if control == "" || !errors.Is(term.Send([]byte("typed")), port.ErrDenied) {
+		t.Fatal("terminal accepts manual input during composition")
+	}
+	if _, _, err := c.BindTerminalTask(ctx, key.host, "id", "", "stale", cancel); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("unreserved submission took control", err)
+	}
+	_, release, err := c.BindTerminalTask(ctx, key.host, "id", control, "first", cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if term.Info().Control != control || !errors.Is(term.Send([]byte("typed")), port.ErrDenied) {
+		t.Fatal("control lost between instructions")
+	}
+	_, release, err = c.BindTerminalTask(ctx, key.host, "id", control, "second", cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := term.SetAssistantControl(false, control); err != nil || ctx.Err() == nil {
+		t.Fatal("reclaim did not cancel task", err)
+	}
+	release()
+	if err := term.Send([]byte("pwd")); err != nil {
+		t.Fatal(err)
+	}
+	if err := term.SetAssistantControl(true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := term.SetAssistantControl(false, control); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("stale reclaim succeeded")
+	}
+	if _, _, err := c.BindTerminalTask(caller, key.host, "id", control, "stale", cancel); !errors.Is(err, port.ErrDenied) {
+		t.Fatal("stale submission succeeded", err)
 	}
 }

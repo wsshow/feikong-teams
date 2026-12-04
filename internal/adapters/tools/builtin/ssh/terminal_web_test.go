@@ -111,11 +111,14 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 	waitReady()
 	send(a, "echo half")
 	read(a, "echo half")
+	controlPath := path + "/" + first.ID + "/control"
+	var reserved appremote.TerminalInfo
 	req := func(cmd string) map[string]any {
 		args, _ := json.Marshal(map[string]any{"diagnose": map[string]any{"host_ids": []string{"server"}, "commands": []string{cmd}}})
 		invocation, _ := json.Marshal(rt.ToolInvocation{Name: "remote_host", Arguments: string(args)})
-		return map[string]any{"message": string(invocation), "terminal": map[string]string{"host": "server", "id": first.ID}}
+		return map[string]any{"message": string(invocation), "terminal": map[string]string{"host": "server", "id": first.ID, "control": reserved.Control}}
 	}
+	w.request(t, "PUT", controlPath, map[string]any{"assistant": true}, 409)
 	w.request(t, "POST", "stream/start", req("pwd"), 409)
 	send(a, "-line\r")
 	read(a, "half-line")
@@ -132,10 +135,17 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 			t.Fatal("assistant did not finish")
 		}
 	}
+	waitReady()
+	if err := json.Unmarshal(w.request(t, "PUT", controlPath, map[string]any{"assistant": true}, 200), &reserved); err != nil || reserved.Control == "" {
+		t.Fatal("missing terminal reservation", err)
+	}
+	send(a, "cd /\r")
 	assistant("pwd", "/work dir")
 	read(a, "/work dir")
 	assistant("cd ..", `"exit_code":0`)
 	waitReady()
+	w.request(t, "PUT", controlPath, map[string]any{"assistant": false, "control": reserved.Control}, 200)
+	w.request(t, "POST", "stream/start", req("pwd"), 409)
 	send(a, "test \"${PWD##*/}\" != 'work dir' && printf 'returned:%s\\n' \"$FK_SHARED_TEST\"\r")
 	read(a, "returned:first")
 	var log struct {

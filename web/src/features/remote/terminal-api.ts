@@ -7,6 +7,7 @@ export interface TerminalInfo {
   ready: boolean;
   integrated: boolean;
   ended: boolean;
+  control?: string;
   task?: string;
   last_task?: string;
 }

@@ -31,6 +31,7 @@ type TerminalInfo struct {
 	User       string `json:"user"`
 	Started    int64  `json:"started"`
 	Ended      bool   `json:"ended"`
+	Control    string `json:"control,omitempty"`
 	Task       string `json:"task,omitempty"`
 	LastTask   string `json:"last_task,omitempty"`
 }
@@ -93,7 +94,7 @@ func (t *Terminal) Send(data []byte) error {
 	t.input.Lock()
 	defer t.input.Unlock()
 	t.mu.Lock()
-	shell, allowed := t.shell, !t.info.Ended && t.info.Task == ""
+	shell, allowed := t.shell, !t.info.Ended && t.info.Control == "" && t.info.Task == ""
 	t.mu.Unlock()
 	if !allowed || shell == nil {
 		return port.ErrDenied
@@ -103,6 +104,32 @@ func (t *Terminal) Send(data []byte) error {
 	t.notify()
 	t.mu.Unlock()
 	return err
+}
+
+// SetAssistantControl 在同一输入锁内切换控制权，过期页面不能修改后续接管。
+func (t *Terminal) SetAssistantControl(assistant bool, control string) error {
+	t.input.Lock()
+	defer t.input.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.info.Ended || t.shell == nil || t.info.Control != control {
+		return port.ErrDenied
+	}
+	if assistant {
+		if t.info.Task != "" || !t.shell.Ready() {
+			return port.ErrTerminalBusy
+		}
+		if t.info.Control == "" {
+			t.info.Control = rand.Text()
+		}
+	} else {
+		t.info.Control = ""
+		if t.cancelTask != nil {
+			t.cancelTask()
+		}
+	}
+	t.notify()
+	return nil
 }
 
 // Resize 更新远端伪终端的行列数。
@@ -126,6 +153,7 @@ func (t *Terminal) finish() {
 		t.cancelTask()
 		t.cancelTask = nil
 	}
+	t.info.Control = ""
 	t.info.Ended = true
 	t.info.Task = ""
 	t.notify()
@@ -253,7 +281,7 @@ func (c *Catalog) RemoveTerminal(ctx context.Context, host, id string) error {
 }
 
 // BindTerminalTask 将一次远程助手任务固定到该终端的原始主机租约。
-func (c *Catalog) BindTerminalTask(ctx context.Context, host, id, task string, cancel context.CancelFunc) (context.Context, func(), error) {
+func (c *Catalog) BindTerminalTask(ctx context.Context, host, id, control, task string, cancel context.CancelFunc) (context.Context, func(), error) {
 	a, ok := ctx.Value(callerKey{}).(callerAccess)
 	scope, _ := ctx.Value(browserScopeKey{}).(string)
 	key := browserKey{scope, host}
@@ -274,7 +302,7 @@ func (c *Catalog) BindTerminalTask(ctx context.Context, host, id, task string, c
 	defer t.input.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.info.Ended || t.shell == nil || t.info.Task != "" || ctx.Err() != nil {
+	if t.info.Ended || t.shell == nil || t.info.Control != control || t.info.Task != "" || ctx.Err() != nil {
 		return ctx, nil, port.ErrDenied
 	}
 	if !t.shell.Ready() {
