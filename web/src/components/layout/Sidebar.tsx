@@ -31,7 +31,7 @@ import { cn } from "@/lib/cn";
 import { chatPath, panelPath, pushAppPath } from "@/lib/navigation";
 import { deleteSession, favoriteSession, renameSession } from "@/api/sessions";
 import { assistantDisplayName, assistantSessionID } from "@/lib/assistant";
-import { saveDesktopSidebarOpen } from "@/lib/storage";
+import { readDesktopSidebarOpen, saveDesktopSidebarOpen } from "@/lib/storage";
 import { SessionShareDialog } from "./SessionShareDialog";
 import { useSidebarResize } from "./useSidebarResize";
 
@@ -118,6 +118,13 @@ export function Sidebar() {
     setSessionMenuPosition({ top, left });
     setOpenMenuID(sessionID);
   }
+
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const sync = () => dispatch(appActions.setSidebarOpen(desktop.matches && readDesktopSidebarOpen()));
+    desktop.addEventListener?.("change", sync);
+    return () => desktop.removeEventListener?.("change", sync);
+  }, [dispatch]);
 
   function closeMobileSidebar() {
     if (window.matchMedia("(max-width: 767px)").matches) {
@@ -229,7 +236,7 @@ export function Sidebar() {
           isResizing ? "transition-none" : "transition-[transform,width]",
           sidebarOpen
             ? "w-[min(292px,calc(100vw-3rem))] translate-x-0 shadow-dialog md:w-[var(--sidebar-width)] md:shadow-none"
-            : "w-[min(292px,calc(100vw-3rem))] -translate-x-full md:w-16 md:translate-x-0",
+            : "hidden md:flex md:w-16",
         )}
       >
       <div
