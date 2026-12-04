@@ -54,6 +54,8 @@ enabled = true
 
 `id` 是引用标识，应保持稳定；`name` 只是展示名称，可以按需要调整。
 
+自定义角色的 `prompt` 可引用 `{workspace_dir}`、`{os_type}` 和 `{os_arch}`。创建角色时按 fkteams 本机环境展开一次，保存的配置仍保留原模板。远程主机的目录与系统信息应从对应连接取得。
+
 ## 运行方式
 
 ```bash

@@ -2,6 +2,10 @@ package agents
 
 import (
 	"context"
+	"fmt"
+	"runtime"
+	"sync"
+
 	"fkteams/internal/app/agent/catalog/analyst"
 	assistantagent "fkteams/internal/app/agent/catalog/assistant"
 	"fkteams/internal/app/agent/catalog/coder"
@@ -15,8 +19,6 @@ import (
 	apptools "fkteams/internal/app/tools"
 	domainsession "fkteams/internal/domain/session"
 	runtimeport "fkteams/internal/ports/runtime"
-	"fmt"
-	"sync"
 )
 
 // AgentInfo 智能体信息。
@@ -460,6 +462,10 @@ func customAgentInfo(cfg *config.Config, agentCfg config.AgentConfig) AgentInfo 
 			return buildConfiguredDefinition(ctx, cfg, common.Definition{
 				Name: agentID, Description: agentCfg.Description, Instruction: agentCfg.Prompt,
 				Profile: common.ProfileFull, ToolNames: agentCfg.Tools,
+				TemplateVars: map[string]any{
+					"os_type": runtime.GOOS, "os_arch": runtime.GOARCH,
+					"workspace_dir": cfg.WorkspaceDir(),
+				},
 			}, agentCfg)
 		},
 	}
