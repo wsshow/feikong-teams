@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ConversationItems } from "@/features/chat/MessageList";
-import { startStream } from "@/api/chat";
+import { sendSteering, startStream, stopStream } from "@/api/chat";
 import { streamSnapshot } from "@/api/stream";
-import { ArrowUp, Bot, PanelRightClose, Terminal } from "lucide-react";
+import { ArrowUp, Bot, PanelRightClose, Square, Terminal } from "lucide-react";
 import { errorMessage } from "@/lib/errors";
 import type { MessageRenderPart, TimelineItem } from "@/types/presentation";
 import { post } from "@/api/client";
@@ -36,7 +36,11 @@ export function TerminalAssistant({
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ task: string; items: TimelineItem[] }>();
   const [submitted, setSubmitted] = useState("");
-  const task = info.task || info.last_task || "";
+  const activeTask = info.task || (submitted !== info.last_task ? submitted : "");
+  const task = activeTask || info.last_task || "";
+  const [stopping, setStopping] = useState("");
+  const [composerError, setComposerError] = useState("");
+  const [steeredTask, setSteeredTask] = useState("");
   const sending = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -47,7 +51,7 @@ export function TerminalAssistant({
     if (field && (focused || field.closest("[data-terminal-id]")?.contains(document.activeElement))) {
       field.focus({ preventScroll: true });
     }
-  }, [focused, info.task, info.control]);
+  }, [focused, info.control]);
   const viewport = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [deciding, setDeciding] = useState("");
@@ -134,34 +138,45 @@ export function TerminalAssistant({
       pending.current(false);
     };
   }, [task, info.task]);
+  const canSend = Boolean(
+    info.control && !info.ended && goal.trim() && !busy &&
+    (activeTask ? stopping !== activeTask : info.ready),
+  );
   async function submit() {
-    if (
-      sending.current ||
-      submitted ||
-      !info.control ||
-      info.task ||
-      info.ended ||
-      !info.ready ||
-      !goal.trim()
-    )
-      return;
+    if (sending.current || !canSend) return;
     sending.current = true;
-    setError("");
     setBusy(true);
+    setComposerError("");
+    const message = goal.trim();
     try {
-      const screen = readScreen.current();
-      const response = await startStream({
-        message: goal.trim(),
-        terminal: { host: info.host, id: info.id, control: info.control, screen },
-      });
+      if (activeTask) {
+        await sendSteering(activeTask, message);
+        setSteeredTask(activeTask);
+      } else {
+        const response = await startStream({
+          message,
+          terminal: { host: info.host, id: info.id, control: info.control, screen: readScreen.current() },
+        });
+        setSubmitted(response.session_id);
+      }
       following.current = true;
-      setSubmitted(response.session_id);
-      setGoal("");
+      setGoal((draft) => draft === goal ? "" : draft);
     } catch (cause) {
-      setError(errorMessage(cause));
+      setComposerError(errorMessage(cause));
     } finally {
       sending.current = false;
       setBusy(false);
+    }
+  }
+  async function stop() {
+    if (!activeTask || stopping === activeTask) return;
+    setStopping(activeTask);
+    setComposerError("");
+    try {
+      await stopStream(activeTask);
+    } catch (cause) {
+      setStopping("");
+      setComposerError(errorMessage(cause));
     }
   }
   return (
@@ -220,7 +235,7 @@ export function TerminalAssistant({
           {reviewError && <p role="alert">{reviewError}</p>}
         </section>
       )}
-      {info.control && !info.task && !info.ended && (
+      {info.control && !info.ended && (
         <form
           className="terminal-composer"
           onSubmit={(event) => {
@@ -239,7 +254,6 @@ export function TerminalAssistant({
             rows={1}
             maxLength={12000}
             value={goal}
-            readOnly={busy || Boolean(submitted)}
             onChange={(event) => setGoal(event.target.value)}
             onKeyDown={(event) => {
               if (
@@ -252,23 +266,40 @@ export function TerminalAssistant({
               event.preventDefault();
               void submit();
             }}
-            placeholder="向助手发送指令…"
+            placeholder={activeTask ? "补充或纠正当前指令…" : "向助手发送指令…"}
             className="max-h-28 min-h-8 min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-1.5 text-sm text-white outline-none placeholder:text-slate-400 [field-sizing:content]"
           />
+          {activeTask && (
+            <button
+              type="button"
+              aria-label="停止助手"
+              title="停止当前助手任务"
+              disabled={stopping === activeTask}
+              onClick={() => void stop()}
+              className="flex size-8 shrink-0 items-center justify-center rounded bg-muted hover:bg-accent disabled:opacity-40"
+            >
+              <Square size={14} />
+            </button>
+          )}
           <button
             type="submit"
             aria-label="发送指令"
             title="回车发送，Shift+回车换行"
-            disabled={busy || Boolean(submitted) || !goal.trim() || !info.ready}
+            disabled={!canSend}
             className="flex size-8 shrink-0 items-center justify-center rounded-md bg-[#9de1d0] text-[#101820] disabled:opacity-40"
           >
             <ArrowUp size={16} />
           </button>
         </form>
       )}
-      {error && (
+      {activeTask && (stopping === activeTask || steeredTask === activeTask) && (
+        <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">
+          {stopping === activeTask ? "正在停止助手…" : "补充指令已发送，助手会在下一次模型调用前读取。"}
+        </p>
+      )}
+      {(composerError || error) && (
         <p role="alert" className="px-3 py-2 text-sm text-red-200">
-          {error}
+          {composerError || error}
         </p>
       )}
     </aside>

@@ -2,12 +2,11 @@ import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { TerminalAssistant } from "./TerminalAssistant";
 import { terminalContext } from "./terminal-context";
 import type { TerminalInfo } from "./terminal-api";
 
 test("assistant mode opens the conversation composer without collecting the screen in advance", async () => {
-  const dom = new JSDOM("<div id='root'></div>");
+  const dom = new JSDOM("<!doctype html><div id='root'></div>");
   const previous = Object.fromEntries(
     ["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [
       key,
@@ -18,6 +17,7 @@ test("assistant mode opens the conversation composer without collecting the scre
   Object.assign(globalThis, {
     fetch: async (path: string, init: RequestInit) => {
       if (init.method === "POST") decisions.push({ path, body: String(init.body) });
+      if (path.endsWith("/stream/start")) return Response.json({ code: 0, data: { session_id: "task" } });
       return Response.json({ code: 0, data: { view: { items: [] }, status: "processing" } });
     },
     window: dom.window,
@@ -37,6 +37,7 @@ test("assistant mode opens the conversation composer without collecting the scre
     ready: false,
   };
   try {
+    const { TerminalAssistant } = await import("./TerminalAssistant");
     let captures = 0;
     const screen = {
       current: () => {
@@ -63,8 +64,33 @@ test("assistant mode opens the conversation composer without collecting the scre
     expect(node.querySelector("input[type=checkbox]")).toBeNull();
     expect(node.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled).toBe(true);
     expect(captures).toBe(0);
+    const field = node.querySelector("textarea")!;
+    Object.assign(field, { attachEvent() {}, detachEvent() {} });
+    async function type(value: string) {
+      await act(async () => {
+        field.focus();
+        Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        field.dispatchEvent(new dom.window.KeyboardEvent("keyup", { key: "t", bubbles: true }));
+      });
+    }
+    const send = () => act(async () => node.querySelector<HTMLButtonElement>("button[type=submit]")!.click());
+    await type("检查状态");
+    await send();
+    expect(decisions.shift()?.path).toBe("/api/fkteams/stream/start");
+    expect(captures).toBe(1);
+    expect(node.querySelector("textarea")).toBe(field);
+    await type("只看服务");
     const command = "pwd\nprintf '<sample>'";
     await render({ ...terminal, control: "handoff", task: "task", proposal: { id: "proposal-1", command } });
+    expect(node.querySelector("textarea")).toBe(field);
+    expect(field.value).toBe("只看服务");
+    await send();
+    expect(decisions.shift()).toEqual({
+      path: "/api/fkteams/stream/steer", body: JSON.stringify({ session_id: "task", message: "只看服务" }),
+    });
+    expect(field.value).toBe("");
+    expect(captures).toBe(1);
     const review = node.querySelector("[aria-label='待执行命令']")!;
     expect(review.querySelector("pre")?.textContent).toBe(command);
     expect(review.querySelector("code")?.textContent).toBe("ops@app");
@@ -77,6 +103,13 @@ test("assistant mode opens the conversation composer without collecting the scre
         body: '{"execute":true}',
       },
     ]);
+    await type("下一条草稿");
+    await act(async () => node.querySelector<HTMLButtonElement>("[aria-label='停止助手']")!.click());
+    expect(decisions.at(-1)?.path).toBe("/api/fkteams/stream/stop/task");
+    await render({ ...terminal, ready: true, control: "handoff", last_task: "task" });
+    expect(node.querySelector("textarea")).toBe(field);
+    expect(field.value).toBe("下一条草稿");
+    expect(node.querySelector("[aria-label='停止助手']")).toBeNull();
     await render(terminal);
     expect(node.querySelector("textarea")).toBeNull();
   } finally {
