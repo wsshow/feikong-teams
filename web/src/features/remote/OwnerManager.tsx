@@ -224,9 +224,9 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
         onAdd={()=>open("新建 SSH 连接")} onSettings={()=>open("工作空间","",true)}/> : loading}
       {!section && feedback}
     </fieldset>}
-    <Dialog open={!!section} title={title} className={showNav ? "max-w-5xl" : "max-w-xl"}
+    <Dialog open={!!section} title={title} className={showNav ? "h-[44rem] max-w-6xl" : "max-w-xl"}
       closeDisabled={busy && !showNav} onOpenChange={close}>
-      {!inventory ? loading : <fieldset disabled={busy} className={showNav ? "grid min-w-0 gap-5 md:grid-cols-[10rem_minmax(0,1fr)]" : "min-w-0"} aria-busy={busy}>
+      {!inventory ? loading : <fieldset disabled={busy} className={showNav ? "grid min-w-0 gap-5 md:grid-cols-[12rem_minmax(0,1fr)]" : "min-w-0"} aria-busy={busy}>
         {showNav && <SettingsNav section={section} change={name=>open(name,"",true)}/>}
         <div className="min-w-0 space-y-4">
         {showNav && <header className="flex justify-between gap-2"><div><h3 className="font-semibold">{section}</h3><p className="text-sm text-muted-foreground">{sectionHint(section)}</p></div>
