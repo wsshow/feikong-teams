@@ -73,6 +73,7 @@ func registerAPIRoutesWithRuntime(r *gin.Engine, _ bool, state *appstate.State, 
 		apiV1.POST("/logout", controlBody, runtime.RemoteLogoutHandler())
 		apiV1.GET("/version", handler.VersionHandler())
 		runtime.RegisterRemoteOwnerRoutes(apiV1.Group("/remote/admin", controlBody))
+		apiV1.POST("/remote/admin/hosts/:id/password-login", smallJSONBody, runtime.RequireRemoteOwner, runtime.RemoteLoginHandler)
 		apiV1.POST("/remote/admin/hosts/:id/file/upload", middleware.MaxBodySize(2<<20), runtime.RequireRemoteOwner, runtime.RemoteHostUploadHandler)
 		apiV1.POST("/remote/admin/hosts/:id/file/sync", standardJSONBody, runtime.RequireRemoteOwner, runtime.RemoteHostSyncHandler)
 		apiV1.POST("/remote/admin/hosts/:id/terminals/:terminal/follow-up", standardJSONBody, runtime.RequireRemoteOwner, runtime.TerminalFollowUpHandler())

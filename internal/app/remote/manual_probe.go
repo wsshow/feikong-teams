@@ -37,7 +37,9 @@ type activeProbe struct {
 
 func (c *Catalog) invalidateProbe(host, credential string) {
 	for key, lease := range c.browsers {
-		if key.host == host || credential != "" && lease.credential == credential {
+		if slices.ContainsFunc(lease.nodes, func(n domain.RouteNodeFacts) bool {
+			return n.ID == host || credential != "" && n.CredentialID == credential
+		}) {
 			c.dropBrowser(key, port.ErrDenied)
 		}
 	}
@@ -78,30 +80,51 @@ type passwordLogin struct {
 }
 
 // VerifyPassword 对已登记的单台主机执行一次 SSH 密码认证，认证材料仅用于当前请求。
-func (p *ManualProbe) VerifyPassword(ctx context.Context, host, username, hostKey string, password []byte) (domain.ProbeResult, error) {
-	return p.password(ctx, "", host, username, hostKey, password)
-}
-
-// ConnectBrowser 通过密码打开只属于当前 Web 登录会话的文件连接。
-func (p *ManualProbe) ConnectBrowser(ctx context.Context, scope, host, username, hostKey string, password []byte) (domain.ProbeResult, error) {
-	if scope == "" {
-		return domain.ProbeResult{}, port.ErrDenied
-	}
-	return p.password(ctx, scope, host, username, hostKey, password)
-}
-func (p *ManualProbe) password(ctx context.Context, browser, host, username, hostKey string, password []byte) (domain.ProbeResult, error) {
-	if !validLoginName(username) || len(password) == 0 || len(password) > 4096 || (hostKey != "" && !validFingerprint(hostKey)) {
+func (p *ManualProbe) VerifyPassword(ctx context.Context, host, username, hostKey string, password, vaultKey []byte) (domain.ProbeResult, error) {
+	if !validLoginName(username) || len(password) == 0 || len(password) > 4096 || hostKey != "" && !validFingerprint(hostKey) {
 		return domain.ProbeResult{}, ErrRouteInput
 	}
-	return p.verify(ctx, probeRequest{browser: browser, targets: []string{host}, direct: &passwordLogin{username: username, hostKey: hostKey, password: password}})
+	return p.verify(ctx, probeRequest{targets: []string{host}, vaultKey: vaultKey, direct: &passwordLogin{username, hostKey, password}})
 }
 
-// ConnectSavedBrowser 使用当前管理员已保存的密码重新认证。
-func (p *ManualProbe) ConnectSavedBrowser(ctx context.Context, scope, host string) (domain.ProbeResult, error) {
+// JumpLogin 用于本次连接中尚无保存身份的跳板，凭据绑定主机和地址。
+type JumpLogin struct {
+	Address  string `json:"address"`
+	Username string `json:"username"`
+	HostKey  string `json:"host_key"`
+	Password []byte `json:"password"`
+}
+
+// BrowserLogin 包含当前目标的交互登录选择。解锁材料仅在本次拨号中使用。
+type BrowserLogin struct {
+	Username, HostKey, Mode string
+	Password, VaultKey      []byte
+	Remember                bool
+	Jumps                   map[string]JumpLogin
+}
+
+// ConnectBrowser 按目标保存的路线建立交互连接，并在最终认证完成后按需记住登录。
+func (p *ManualProbe) ConnectBrowser(ctx context.Context, scope, host string, input BrowserLogin) (domain.ProbeResult, error) {
 	if scope == "" {
 		return domain.ProbeResult{}, port.ErrDenied
 	}
-	return p.verify(ctx, probeRequest{browser: scope, targets: []string{host}, saved: true})
+	req := probeRequest{browser: scope, targets: []string{host}, vaultKey: input.VaultKey, jumps: input.Jumps}
+	switch input.Mode {
+	case "":
+		if !validLoginName(input.Username) || len(input.Password) == 0 || len(input.Password) > 4096 || input.HostKey != "" && !validFingerprint(input.HostKey) {
+			return domain.ProbeResult{}, ErrRouteInput
+		}
+		req.direct = &passwordLogin{input.Username, input.HostKey, input.Password}
+		req.remember = input.Remember
+	case "agent", "saved", "vault":
+		if input.Username != "" || input.HostKey != "" || len(input.Password) > 0 || input.Remember {
+			return domain.ProbeResult{}, ErrRouteInput
+		}
+		req.mode = input.Mode
+	default:
+		return domain.ProbeResult{}, ErrRouteInput
+	}
+	return p.verify(ctx, req)
 }
 
 // ForgetBrowserLogin 删除保存的密码并中止对此主机的在途登录。
@@ -116,24 +139,10 @@ func (p *ManualProbe) ForgetBrowserLogin(ctx context.Context, host string) error
 	return nil
 }
 
-// ConnectAndRemember 仅在主机身份、密码和 SFTP 均验证成功后保存登录。
-func (p *ManualProbe) ConnectAndRemember(ctx context.Context, scope, host, user, pin string, password []byte) (domain.ProbeResult, error) {
-	if scope == "" || !validLoginName(user) || len(password) == 0 || len(password) > 4096 || pin != "" && !validFingerprint(pin) {
-		return domain.ProbeResult{}, ErrRouteInput
-	}
-	return p.verify(ctx, probeRequest{browser: scope, targets: []string{host}, direct: &passwordLogin{username: user, hostKey: pin, password: password}, remember: true})
-}
-
-// ConnectAgentBrowser 使用已配置的 SSH Agent 身份建立浏览器文件连接。
-func (p *ManualProbe) ConnectAgentBrowser(ctx context.Context, scope, host string) (domain.ProbeResult, error) {
-	if scope == "" {
-		return domain.ProbeResult{}, port.ErrDenied
-	}
-	return p.verify(ctx, probeRequest{browser: scope, targets: []string{host}})
-}
-
 type probeRequest struct {
-	saved, remember        bool
+	jumps                  map[string]JumpLogin
+	mode                   string
+	remember               bool
 	browser                string
 	scope, route, revision string
 	prefix, targets        []string
@@ -156,7 +165,7 @@ func (c *Catalog) canStartProbe(req probeRequest) bool {
 		if probe.browser == "" {
 			continue
 		}
-		other := browserKey{probe.browser, probe.nodes[0].ID}
+		other := browserKey{probe.browser, probe.nodes[len(probe.nodes)-1].ID}
 		if other == key {
 			return false
 		}
@@ -205,24 +214,6 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 		}
 		seen[id] = true
 	}
-	nodes, err := c.store.RouteNodeFacts(ctx, ids)
-	if err == nil && req.saved {
-		if len(nodes) != 1 {
-			err = ErrRouteInput
-		} else {
-			var login passwordLogin
-			login.username, login.hostKey, login.password, err = p.vault.BrowserPassword(ctx, domain.Host{ID: ids[0], Address: nodes[0].Address})
-			defer clear(login.password)
-			req.direct = &login
-		}
-	}
-	if err == nil {
-		err = req.prepareNodes(ids, nodes)
-	}
-	if err != nil {
-		c.mu.Unlock()
-		return result, err
-	}
 	logins := map[string]port.ProbeLogin{}
 	defer func() {
 		for _, login := range logins {
@@ -230,17 +221,11 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 			clear(login.Passphrase)
 		}
 	}()
-	for _, n := range nodes {
-		if req.direct != nil {
-			logins[n.ID] = port.ProbeLogin{Kind: "password", Secret: req.direct.password}
-		} else if n.VaultRevision != "" {
-			login, err := p.unlockLogin(ctx, n, req.vaultKey)
-			if err != nil {
-				c.mu.Unlock()
-				return result, err
-			}
-			logins[n.ID] = login
-		}
+	nodes, err := p.prepareLogins(ctx, req, ids, logins)
+	prefixCount := len(nodes) - len(targets)
+	if err != nil {
+		c.mu.Unlock()
+		return result, err
 	}
 	active := &activeProbe{browser: req.browser, route: req.route, scope: req.scope, nodes: nodes, cancel: cancel}
 	c.probes[active] = struct{}{}
@@ -252,13 +237,11 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 		if !ok {
 			return result, errors.New("interactive SFTP unavailable")
 		}
-		var step domain.ProbeStep
-		files, step = connector.ConnectFiles(ctx, nodes[0], logins[nodes[0].ID])
-		result.Targets = []domain.ProbeStep{step}
+		files, result = connector.ConnectFiles(ctx, nodes, logins)
 	} else if pool, ok := p.transport.(port.SharedHandshakeProbe); ok && req.scope != "" {
-		result = pool.CheckSession(ctx, req.scope, nodes, len(prefix), logins)
+		result = pool.CheckSession(ctx, req.scope, nodes, prefixCount, logins)
 	} else {
-		result = p.transport.Check(ctx, nodes, len(prefix), logins)
+		result = p.transport.Check(ctx, nodes, prefixCount, logins)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -279,7 +262,7 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 		return domain.ProbeResult{}, err
 	}
 	if files != nil {
-		host := domain.Host{ID: targets[0], Address: nodes[0].Address}
+		host := domain.Host{ID: targets[0], Address: nodes[len(nodes)-1].Address}
 		pin := result.Targets[0].VerifiedHostKey
 		if !validFingerprint(pin) {
 			files.Close()
@@ -292,50 +275,52 @@ func (p *ManualProbe) verify(ctx context.Context, req probeRequest) (result doma
 			files.Close()
 			return domain.ProbeResult{}, err
 		}
-		c.installBrowser(browserKey{req.browser, host.ID}, nodes[0], files)
+		key := browserKey{req.browser, host.ID}
+		c.installBrowser(key, nodes, files)
 	}
 
 	return result, nil
 }
-func (req probeRequest) prepareNodes(ids []string, nodes []domain.RouteNodeFacts) error {
-	if req.browser != "" {
-		if len(nodes) != 1 || nodes[0].Address == "" || nodes[0].Revoked {
-			return ErrRouteInput
+
+// 调用者持有目录锁。根据当前绑定解析完整路线，并按节点装配凭据。
+func (p *ManualProbe) prepareLogins(ctx context.Context, req probeRequest, ids []string, logins map[string]port.ProbeLogin) ([]domain.RouteNodeFacts, error) {
+	c := p.catalog
+	nodes, err := c.store.RouteNodeFacts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if req.browser != "" || req.direct != nil {
+		if len(nodes) != 1 || nodes[0].Address == "" {
+			return nil, ErrRouteInput
 		}
 		if nodes[0].FileRoute != "" {
-			return ErrBrowserRoute
+			inv, err := c.store.OwnerInventory(ctx)
+			if err != nil {
+				return nil, err
+			}
+			ids, err = connectionPath(nodes[0].ID, inv)
+			if err != nil {
+				return nil, err
+			}
+			nodes, err = c.store.RouteNodeFacts(ctx, ids)
+			if err != nil {
+				return nil, err
+			}
 		}
-		if req.direct == nil && nodes[0].VaultRevision != "" {
-			return ErrRouteInput
+		return nodes, p.browserLogins(ctx, req, ids, nodes, logins)
+	}
+	if err := checkProbeNodes(ids, nodes); err != nil {
+		return nil, err
+	}
+	for _, n := range nodes {
+		if n.VaultRevision != "" {
+			logins[n.ID], err = p.unlockLogin(ctx, n, req.vaultKey)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
-	if req.browser != "" && nodes[0].BrowserHostKey != "" {
-		node := &nodes[0]
-		if node.HostKey != "" && node.HostKey != node.BrowserHostKey {
-			return port.ErrDenied
-		}
-		node.HostKey = node.BrowserHostKey
-	}
-	if req.direct == nil {
-		return checkProbeNodes(ids, nodes)
-	}
-	if len(nodes) != 1 || nodes[0].ID != ids[0] || nodes[0].Address == "" || nodes[0].Revoked {
-		return ErrRouteInput
-	}
-	node := &nodes[0]
-	if req.browser != "" {
-		if node.ReadHostKey != "" && node.HostKey != node.ReadHostKey {
-			return port.ErrDenied
-		}
-	}
-	if node.HostKey != "" && req.direct.hostKey != "" && node.HostKey != req.direct.hostKey {
-		return port.ErrDenied
-	}
-	node.Username = req.direct.username
-	if node.HostKey == "" {
-		node.HostKey = req.direct.hostKey
-	}
-	return nil
+	return nodes, nil
 }
 
 func checkProbeNodes(ids []string, nodes []domain.RouteNodeFacts) error {

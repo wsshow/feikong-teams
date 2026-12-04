@@ -44,15 +44,13 @@ export function VaultKey({ unlocked, select }: { unlocked: boolean; select: (key
 
 interface Props {
   confirm: ConfirmAction;
-  hosts: {id:string}[]; profiles: VaultProfile[]; vaultKey?: Uint8Array;
+  host: string; profile?: VaultProfile; vaultKey?: Uint8Array;
   mutate: (path:string,method:string,body:unknown, prepare?: (signal: AbortSignal) => Promise<unknown>) => Promise<boolean>;
 }
-export function ProbeVault({hosts,profiles,vaultKey,mutate,confirm}:Props) {
-  const [host,setHost]=useState("");
-  const [algorithm,setAlgorithm]=useState("");
-  const [kind,setKind]=useState("password");
+export function ProbeVault({host,profile,vaultKey,mutate,confirm}:Props) {
+  const [algorithm,setAlgorithm]=useState(profile?.host_algorithm || "");
+  const [kind,setKind]=useState(profile?.kind || "password");
   const [error,setError]=useState("");
-  const profile=profiles.find(p => p.host_id===host);
   const generation = useRef(0);
   useLayoutEffect(() => () => { generation.current++; }, [vaultKey, host, profile?.revision]);
   async function save(e:FormEvent<HTMLFormElement>) {
@@ -84,8 +82,6 @@ export function ProbeVault({hosts,profiles,vaultKey,mutate,confirm}:Props) {
   }
   return <div className="space-y-3">
     <h3 className="font-medium">主机实连凭证</h3>
-    <Choice label="选择托管主机" value={host} options={["", ...hosts.map(h => h.id)]} labels={{"": "选择主机", ...Object.fromEntries(hosts.map(h => [h.id, h.id + (profiles.some(p => p.host_id === h.id) ? " · 已托管" : "")]))}}
-      onChange={id => { setHost(id);setAlgorithm(profiles.find(p=>p.host_id===id)?.host_algorithm || ""); setError(""); setKind(profiles.find(p => p.host_id === id)?.kind || "password"); }}/>
     {host && <form key={host+String(profile?.revision)} onSubmit={save} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
       <label className="grid gap-1 text-sm">实连登录名<Input required name="username" defaultValue={profile?.username} autoComplete="off"/></label>
       <HostFingerprint key={host+":"+algorithm} host={host} known={algorithm===(profile?.host_algorithm || "") ? profile?.host_key : undefined} algorithm={algorithm}/>

@@ -75,7 +75,6 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	})
 	routes.GET("/hosts/:id/directory", rt.RemoteDirectoryHandler())
 	routes.GET("/hosts/:id/file", rt.RemoteFileHandler())
-	routes.POST("/hosts/:id/password-login", rt.passwordLogin)
 	routes.DELETE("/hosts/:id/saved-login", func(c *gin.Context) {
 		if rt.ManualProbe == nil {
 			Fail(c, 503, "连接服务不可用")
@@ -128,7 +127,7 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 			Fail(c, 400, "无效的审计游标")
 			return
 		}
-		data, err := rt.RemoteCatalog.AuditBefore(c.Request.Context(), cursor)
+		data, err := rt.RemoteCatalog.HostAuditBefore(c.Request.Context(), c.Query("host"), cursor)
 		if err != nil {
 			Fail(c, 500, "读取审计失败")
 			return
@@ -191,12 +190,27 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.POST("/credentials/:id/revoke", ownerMutation(func(ctx context.Context, id string, p credentialChange) error {
 		return rt.RemoteCatalog.RevokeAgentCredential(ctx, id, p.Version)
 	}))
-	routes.POST("/hosts", ownerMutation(func(ctx context.Context, _ string, h remote.Host) error { return rt.RemoteCatalog.CreateHost(ctx, h) }))
-	routes.PUT("/hosts/:id", ownerMutation(func(ctx context.Context, id string, req struct {
-		Address  string `json:"address"`
-		Previous string `json:"previous_address"`
-	}) error {
-		return rt.RemoteCatalog.UpdateHostAddress(ctx, id, req.Previous, req.Address)
+	type connectionInput struct {
+		remote.Host
+		Jumps    *[]string `json:"jumps"`
+		Revision string    `json:"route_revision"`
+		Previous string    `json:"previous_address"`
+	}
+	routes.POST("/hosts", ownerMutation(func(ctx context.Context, _ string, req connectionInput) error {
+		if req.Jumps == nil {
+			return rt.RemoteCatalog.CreateHost(ctx, req.Host)
+		}
+		return rt.RemoteCatalog.SaveHostConnection(ctx, req.Host, "", *req.Jumps, "")
+	}))
+	routes.PUT("/hosts/:id", ownerMutation(func(ctx context.Context, id string, req connectionInput) error {
+		if req.Jumps == nil {
+			return rt.RemoteCatalog.UpdateHostAddress(ctx, id, req.Previous, req.Address)
+		}
+		if req.Previous == "" {
+			return appremote.ErrRouteInput
+		}
+		req.ID = id
+		return rt.RemoteCatalog.SaveHostConnection(ctx, req.Host, req.Previous, *req.Jumps, req.Revision)
 	}))
 	routes.PUT("/hosts/:id/profile", ownerMutation(func(ctx context.Context, id string, p remote.ReadProfile) error {
 		return rt.RemoteCatalog.SetReadProfile(ctx, id, p)
@@ -294,20 +308,29 @@ func (rt *Runtime) RemoteLogoutHandler() gin.HandlerFunc {
 	}
 }
 
-func (rt *Runtime) passwordLogin(c *gin.Context) {
+// RemoteLoginHandler 为当前主机及已配置跳板处理一次 SSH 认证。
+func (rt *Runtime) RemoteLoginHandler(c *gin.Context) {
 	if !origin.AllowsCredentialInput(c.Request) {
 		Fail(c, 400, "请通过 HTTPS 或本机回环地址打开页面后再输入 SSH 密码")
 		return
 	}
 	var input struct {
-		Username     string `json:"username"`
-		Password     []byte `json:"password"`
-		ConnectFiles bool   `json:"connect_files"`
-		Remember     bool   `json:"remember"`
-		Mode         string `json:"mode"`
-		HostKey      string `json:"host_key"`
+		Jumps        map[string]appremote.JumpLogin `json:"jump_logins"`
+		Username     string                         `json:"username"`
+		Password     []byte                         `json:"password"`
+		VaultKey     []byte                         `json:"vault_key"`
+		ConnectFiles bool                           `json:"connect_files"`
+		Remember     bool                           `json:"remember"`
+		Mode         string                         `json:"mode"`
+		HostKey      string                         `json:"host_key"`
 	}
-	defer func() { clear(input.Password) }()
+	defer func() {
+		clear(input.Password)
+		clear(input.VaultKey)
+		for _, login := range input.Jumps {
+			clear(login.Password)
+		}
+	}()
 	if err := c.ShouldBindJSON(&input); err != nil {
 		Fail(c, 400, "密码登录参数无效")
 		return
@@ -326,7 +349,7 @@ func (rt *Runtime) passwordLogin(c *gin.Context) {
 	defer cancel()
 	var result remote.ProbeResult
 	var err error
-	if !input.ConnectFiles && (input.Remember || input.Mode != "") {
+	if !input.ConnectFiles && (input.Remember || input.Mode != "" || len(input.Jumps) > 0) {
 		Fail(c, 400, "请选择交互连接以保存或复用登录")
 		return
 	}
@@ -341,40 +364,12 @@ func (rt *Runtime) passwordLogin(c *gin.Context) {
 			Fail(c, 403, "请在登录后的页面中连接服务器")
 			return
 		}
-		switch input.Mode {
-		case "saved", "agent":
-			if input.Remember || len(input.Password) != 0 || input.Username != "" || input.HostKey != "" {
-				Fail(c, 400, "连接参数不匹配")
-				return
-			}
-			if input.Mode == "saved" {
-				result, err = rt.ManualProbe.ConnectSavedBrowser(ctx, scope, c.Param("id"))
-			} else {
-				result, err = rt.ManualProbe.ConnectAgentBrowser(ctx, scope, c.Param("id"))
-			}
-		case "":
-			if input.Remember {
-				result, err = rt.ManualProbe.ConnectAndRemember(ctx, scope, c.Param("id"), input.Username, input.HostKey, input.Password)
-			} else {
-				result, err = rt.ManualProbe.ConnectBrowser(ctx, scope, c.Param("id"), input.Username, input.HostKey, input.Password)
-			}
-		default:
-			Fail(c, 400, "未知的登录方式")
-			return
-		}
+		result, err = rt.ManualProbe.ConnectBrowser(ctx, scope, c.Param("id"), appremote.BrowserLogin{Username: input.Username, Password: input.Password, HostKey: input.HostKey, Mode: input.Mode, Remember: input.Remember, VaultKey: input.VaultKey, Jumps: input.Jumps})
 		if err == nil && fresh && len(result.Targets) == 1 && result.Targets[0].Status == "verified" {
 			setBrowserCookie(c, nonce, 0)
 		}
 	} else {
-		result, err = rt.ManualProbe.VerifyPassword(ctx, c.Param("id"), input.Username, input.HostKey, input.Password)
-	}
-	if errors.Is(err, appremote.ErrBrowserRoute) {
-		Fail(c, 409, "此主机已绑定跳板路线，请在 SSH 密钥设置中配置路线的登录身份")
-		return
-	}
-	if errors.Is(err, appremote.ErrRouteInput) {
-		Fail(c, 400, "请检查已登记的主机、用户名、密码长度和主机指纹")
-		return
+		result, err = rt.ManualProbe.VerifyPassword(ctx, c.Param("id"), input.Username, input.HostKey, input.Password, input.VaultKey)
 	}
 	writeProbeResult(c, result, err)
 }

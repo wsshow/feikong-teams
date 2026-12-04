@@ -284,3 +284,14 @@ func (c *Catalog) ManagedGrants(ctx context.Context, actor domain.Principal) ([]
 func (c *Catalog) OwnerInventory(ctx context.Context) (domain.OwnerInventory, error) {
 	return c.store.OwnerInventory(ctx)
 }
+
+// HostAuditBefore 按主机筛选操作记录；空标识保留实例审计入口。
+func (c *Catalog) HostAuditBefore(ctx context.Context, host string, before int64) ([]domain.AuditEntry, error) {
+	if host == "" {
+		return c.AuditBefore(ctx, before)
+	}
+	if !resourceID.MatchString(host) || before < 0 {
+		return nil, ErrRouteInput
+	}
+	return c.store.HostAuditBefore(ctx, host, before)
+}

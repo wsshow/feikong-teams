@@ -149,3 +149,48 @@ func TestRoutedReadDropsBytesAfterChangingJumpIdentity(t *testing.T) {
 		t.Fatal("read survived jump replacement")
 	}
 }
+
+func TestHostConnectionDetachesOneSharedTargetAtomically(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "hosts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := app.NewCatalog(db, nil)
+	for _, id := range []string{"first", "second", "one", "two"} {
+		if err := c.CreateHost(ctx, domain.Host{ID: id, Address: id + ":22"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SaveRoute(ctx, domain.Route{ID: "shared", Prefix: []string{"first"}, MaxJumps: 1, Targets: []string{"one", "two"}}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := db.Route(ctx, "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := domain.Host{ID: "one", Address: "new-one:22"}
+	if err := db.SaveHostConnection(ctx, one, "one:22", []string{"missing"}, old.Revision); err == nil {
+		t.Fatal("invalid jump accepted")
+	}
+	if err := c.SaveHostConnection(ctx, one, "one:22", []string{"second"}, old.Revision); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := c.OwnerInventory(ctx)
+	if err != nil || len(inv.Routes) != 2 {
+		t.Fatal("expected separate routes", err)
+	}
+	for _, r := range inv.Routes {
+		if r.Revision == old.Revision {
+			t.Fatal("stale revision")
+		}
+		if r.ID == "shared" {
+			if !slices.Equal(r.Targets, []string{"two"}) || !slices.Equal(r.Prefix, []string{"first"}) {
+				t.Fatal("other target route changed")
+			}
+		} else if !slices.Equal(r.Targets, []string{"one"}) || !slices.Equal(r.Prefix, []string{"second"}) {
+			t.Fatal("edited target missing its own route")
+		}
+	}
+}

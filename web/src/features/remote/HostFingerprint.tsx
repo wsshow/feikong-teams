@@ -33,7 +33,7 @@ export function HostFingerprint({ host, known, algorithm = "" }: Props) {
       <code className="break-all">{value}</code>
       {!known && <label className="flex items-center gap-2"><input type="checkbox" required/>已核对服务器指纹</label>}
     </>}
-    {error && <><p role="alert">{error}</p><Button type="button" variant="outline" onClick={() => setRevision(n => n + 1)}>重新获取</Button></>}
+    {error && <><p role="alert">{error}</p><label>手动输入已核对的主机指纹<input className="w-full rounded border p-2" required aria-label="手动输入已核对的主机指纹" onChange={e=>setValue(e.target.value.trim())}/></label><Button type="button" variant="outline" onClick={() => setRevision(n => n + 1)}>重新获取</Button></>}
     {!value && !error && <p role="status">正在获取主机指纹…</p>}
   </div>;
 }

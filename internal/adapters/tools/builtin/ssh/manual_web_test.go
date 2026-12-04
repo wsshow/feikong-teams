@@ -25,6 +25,7 @@ import (
 	"fkteams/internal/domain/message"
 	domain "fkteams/internal/domain/remote"
 	domainsession "fkteams/internal/domain/session"
+	remoteport "fkteams/internal/ports/remote"
 	rtport "fkteams/internal/ports/runtime"
 	gossh "golang.org/x/crypto/ssh"
 	"net/http"
@@ -752,7 +753,7 @@ func TestWebPasswordHostSession(t *testing.T) {
 	tryConnect(pin, "verified")
 	w.request(t, "PUT", "remote/admin/routes/via", domain.Route{ID: "via", Targets: []string{"server"}}, 200)
 	w.request(t, "GET", directory, nil, 428)
-	w.request(t, "POST", connect, map[string]any{"username": "reader", "password": []byte(password), "host_key": pin, "connect_files": true}, 409)
+	tryConnect(pin, "verified")
 
 }
 
@@ -864,4 +865,125 @@ func TestRememberedSSHLoginPinsHostBeforeSendingPassword(t *testing.T) {
 	if bytes.Contains(w.request(t, "GET", "remote/admin/catalog", nil, 200), []byte("saved_user")) {
 		t.Fatal("password was not forgotten")
 	}
+}
+
+// 目标名称仅由跳板夹具解析，误走直连时文件和终端均无法打开。
+func TestWebRoutedHostFilesAndTerminal(t *testing.T) {
+	w := startProbeWeb(t)
+	const admin = "remote/admin/"
+	login := map[string]any{"username": "operator", "password": w.password, "cookie_only": true}
+	w.request(t, "POST", "login", login, 200)
+	password := rand.Text()
+	var targetLogins atomic.Int32
+	cfg := &gossh.ServerConfig{PasswordCallback: func(m gossh.ConnMetadata, p []byte) (*gossh.Permissions, error) {
+		targetLogins.Add(1)
+		if m.User() != "reader" || string(p) != password {
+			return nil, os.ErrPermission
+		}
+		return nil, nil
+	}}
+	_, signer := testReadIdentity(t)
+	cfg.AddHostKey(signer)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveFixtureSession(conn, cfg)
+		}
+	}()
+	const endpoint = "routed-target.invalid:22"
+	jumpPassword := rand.Text()
+	jump := startMappedProbeHost(t, "gateway", signer, []string{endpoint}, nil, map[string]string{endpoint: ln.Addr().String()}, jumpPassword)
+	w.request(t, "POST", admin+"hosts", domain.Host{ID: "gateway", Address: jump.node.Address}, 200)
+	key := make([]byte, 32)
+	rand.Read(key)
+	w.request(t, "PUT", admin+"vault/gateway", map[string]any{"kind": "password", "secret": []byte(jumpPassword), "vault_key": key, "username": jump.node.Username, "host_key": jump.node.HostKey}, 200)
+	create := map[string]any{"id": "target", "address": endpoint, "jumps": []string{"missing"}}
+	w.request(t, "POST", admin+"hosts", create, 409)
+	create["jumps"] = []string{"gateway"}
+	w.request(t, "POST", admin+"hosts", create, 200)
+	path := admin + "hosts/target/"
+	var result domain.ProbeResult
+	connect := func(args map[string]any, status string) {
+		t.Helper()
+		data := w.request(t, "POST", path+"password-login", args, 200)
+		if err := json.Unmarshal(data, &result); err != nil || len(result.Prefix) != 1 || result.Prefix[0].Status != "verified" || result.Targets[0].Status != status {
+			t.Fatalf("unexpected route result: %s", data)
+		}
+	}
+	args := map[string]any{"connect_files": true, "username": "reader", "password": []byte(password), "remember": true, "vault_key": key}
+	connect(args, "host_key_required")
+	if targetLogins.Load() != 0 {
+		t.Fatal("target received password before host confirmation")
+	}
+	args["host_key"] = result.Targets[0].OfferedHostKey
+	connect(args, "verified")
+	w.request(t, "GET", path+"directory?path=/", nil, 200)
+	terminal := w.request(t, "POST", path+"terminals", nil, 200)
+	if !bytes.Contains(terminal, []byte(`"id":`)) {
+		t.Fatal("target PTY missing")
+	}
+	if targetLogins.Load() != 1 || jump.passwordAttempts.Load() != 2 {
+		t.Fatal("target session not shared across file and terminal requests")
+	}
+	var entries []domain.AuditEntry
+	if err := json.Unmarshal(w.request(t, "GET", admin+"audit?host=target", nil, 200), &entries); err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, e := range entries {
+		if e.Resource != "target" && e.Resource != "host:target" {
+			t.Fatal("unrelated host record")
+		}
+		found[e.Action] = true
+	}
+	if !found[event.ActionRemoteListDirectory] || !found[event.ActionRemoteTerminalOpen] {
+		t.Fatal("missing host activity")
+	}
+	var inv domain.OwnerInventory
+	if err := json.Unmarshal(w.request(t, "GET", admin+"catalog", nil, 200), &inv); err != nil {
+		t.Fatal(err)
+	}
+	rev := inv.Routes[0].Revision
+	w.request(t, "PUT", admin+"hosts/target", map[string]any{"address": endpoint, "previous_address": endpoint, "route_revision": "stale", "jumps": []string{}}, 409)
+	w.request(t, "GET", path+"directory?path=/", nil, 200)
+	w.request(t, "POST", path+"disconnect", nil, 200)
+	connect(map[string]any{"mode": "saved", "connect_files": true, "vault_key": key}, "verified")
+	// 跳板没有保存登录时，先确认这台跳板的指纹，再使用本次密码。
+	w.request(t, "POST", admin+"vault/gateway/remove", map[string]string{"revision": inv.VaultProfiles[0].Revision}, 200)
+	w.request(t, "GET", path+"directory?path=/", nil, 428)
+	ephemeral := map[string]appremote.JumpLogin{"gateway": {Address: jump.node.Address, Username: "probe", Password: []byte(jumpPassword)}}
+	args = map[string]any{"mode": "saved", "connect_files": true, "jump_logins": ephemeral}
+	attempts := jump.passwordAttempts.Load()
+	data := w.request(t, "POST", path+"password-login", args, 200)
+	if err := json.Unmarshal(data, &result); err != nil || result.Prefix[0].Status != "host_key_required" || result.Prefix[0].OfferedHostKey != jump.node.HostKey || jump.passwordAttempts.Load() != attempts {
+		t.Fatal("jump credentials must wait for its host key")
+	}
+	hop := ephemeral["gateway"]
+	hop.HostKey = jump.node.HostKey
+	ephemeral["gateway"] = hop
+	connect(args, "verified")
+	ephemeral["not-on-route"] = hop
+	w.request(t, "POST", path+"password-login", args, 400)
+	// 已记住的跳板登录与目标登录分别按所有者、地址和指纹读取。
+	ctx := remoteport.WithAdminAuditActor(context.Background(), domain.Principal{Kind: "user", ID: "operator"})
+	gateway := domain.Host{ID: "gateway", Address: jump.node.Address}
+	if err := w.db.TrustBrowserHost(ctx, gateway, jump.node.HostKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.db.SaveBrowserPassword(ctx, gateway, "probe", jump.node.HostKey, []byte(jumpPassword)); err != nil {
+		t.Fatal(err)
+	}
+	w.request(t, "POST", path+"disconnect", nil, 200)
+	connect(map[string]any{"mode": "saved", "connect_files": true}, "verified")
+	w.request(t, "PUT", admin+"hosts/gateway", map[string]any{"address": jump.node.Address, "previous_address": jump.node.Address, "jumps": []string{"target"}}, 409)
+	w.request(t, "PUT", admin+"hosts/target", map[string]any{"address": endpoint, "previous_address": endpoint, "route_revision": rev, "jumps": []string{}}, 200)
+	w.request(t, "GET", path+"directory?path=/", nil, 428)
 }

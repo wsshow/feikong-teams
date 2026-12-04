@@ -5,7 +5,10 @@ import { createRoot } from "react-dom/client";
 import { authExpiredEvent } from "@/lib/auth-session";
 import { installDialogStub } from "@/test/dialog";
 import { RemoteTerminal } from "./RemoteTerminal";
-import { RemotePanel } from "./RemotePanel";
+async function remotePanel() {
+  const { RemotePanel } = await import("./RemotePanel");
+  return <RemotePanel />;
+}
 
 test("expired authentication clears SSH connections and discards pending responses", async () => {
   const dom = new JSDOM("<main></main>", { url: "http://localhost/remote" });
@@ -21,7 +24,7 @@ test("expired authentication clears SSH connections and discards pending respons
   const view = dom.window.document.querySelector("main")!;
   const root = createRoot(view);
   try {
-    await act(async () => root.render(<RemotePanel />));
+    await act(async () => root.render(await remotePanel()));
     await act(async () => answer(Response.json({ code: 0, data: ["server"] })));
     expect(view.textContent).toContain("SSH 连接");
     await act(async () => view.querySelector("button")!.click());
@@ -45,13 +48,11 @@ test("signed-in owner manages hosts without a file and leaving management cancel
   const password = crypto.randomUUID();
   let vaultWrites=0;
   let route: {id:string;revision:string;prefix:string[];targets:string[];max_jumps:number} | undefined;
-  let usedSavedRoute=false;
-  let probeSession="";
-  let releasedSession="";
+  let auditedHost="";
   const vaultProfiles: {host_id:string;username:string;host_key:string;kind:string;revision:string}[] = [];
   Object.defineProperty(dom.window,"isSecureContext",{value:true});
   let savedLogins=0;
-  const hosts: {id:string;address:string;profile?:unknown;saved_user?:string}[] = [];
+  const hosts: {id:string;address:string;jumps?:string[];profile?:unknown;saved_user?:string}[] = [];
   const credentials: {id:string;fingerprint:string;version:number;revoked:boolean}[] = [];
   Object.assign(globalThis, { window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true,
     fetch: async (path:string, init:RequestInit) => {
@@ -73,7 +74,11 @@ test("signed-in owner manages hosts without a file and leaving management cancel
           if(input.remember && input.host_key==="verified-pin")hosts[0].saved_user="reader";
           }
         }
-        if (path.endsWith("/hosts")) hosts.push(JSON.parse(String(init.body)));
+        if (path.endsWith("/hosts")) {
+          const input=JSON.parse(String(init.body));
+          hosts.push(input);
+          if(input.jumps.length) route={id:"via",revision:crypto.randomUUID(),prefix:input.jumps,targets:[input.id],max_jumps:input.jumps.length};
+        }
         if (path.endsWith("/credentials")) credentials.push({...JSON.parse(String(init.body)),version:1,revoked:false});
         if (path.endsWith("/profile")) hosts[0].profile = JSON.parse(String(init.body));
         if (path.endsWith("/credentials/signer/status")) data={version:1,loaded:true,algorithm:"ssh-ed25519"};
@@ -86,17 +91,11 @@ test("signed-in owner manages hosts without a file and leaving management cancel
           expect(JSON.parse(String(init.body)).version).toBe(2);
           Object.assign(credentials[0], {version:3, revoked:true});
         }
-        if (path.endsWith("/probe-session/close")) releasedSession=new Headers(init.headers).get("X-Fkteams-Probe-Session") || "";
-        if (path.endsWith("/route-probe")) {
-          probeSession=new Headers(init.headers).get("X-Fkteams-Probe-Session") || "";
-          const args=JSON.parse(String(init.body));
-          if (args.route) {expect(args).toEqual({route:"direct",revision:route?.revision,targets:["build"]});usedSavedRoute=true;}
-          else expect(args).toEqual({prefix:[],targets:["build"],max_jumps:3});
-          data={prefix:[],targets:[{id:"build",status:"verified"}]};
-        }
-        if (path.endsWith("/route-review")) {
-          expect(JSON.parse(String(init.body))).toEqual({nodes:["build","build"],max_jumps:3});
-          data={valid:false,over_limit:false,steps:[{id:"build",issues:[]},{id:"build",issues:["repeated_node"]}]};
+        if(path.includes("/audit?")) auditedHost=new URL(path,"http://localhost").searchParams.get("host") || "";
+        if(path.endsWith("/hosts/internal") && init.method==="PUT"){
+          const input=JSON.parse(String(init.body));
+          expect(input.route_revision).toBe(route?.revision || "");
+          route=input.jumps.length ? {id:"via",revision:crypto.randomUUID(),prefix:input.jumps,targets:["internal"],max_jumps:input.jumps.length} : undefined;
         }
         if (path.endsWith("/vault/build")) {
           vaultWrites++;
@@ -109,8 +108,6 @@ test("signed-in owner manages hosts without a file and leaving management cancel
           expect(JSON.parse(String(init.body)).revision===vaultProfiles[0].revision).toBe(true);
           vaultProfiles.splice(0,1);
         }
-        if(path.endsWith("/routes/direct")) route={...JSON.parse(String(init.body)),revision:crypto.randomUUID()};
-        if(path.endsWith("/routes/direct/remove")) route=undefined;
         if (path.endsWith("/catalog")) data={routes:route?[route]:[],hosts, credentials, vault_profiles:vaultProfiles,workspaces:[],keys:[],managers:[]};
       }
       return Response.json({code:0,data});
@@ -119,7 +116,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
   const container = dom.window.document.getElementById("app")!;
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<RemotePanel/>));
+    await act(async () => root.render(await remotePanel()));
     expect(catalogReads).toBe(1);
     expect(container.querySelector("input[type=file]")).toBeNull();
     await press("新建连接");
@@ -142,7 +139,7 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     }
     (container.querySelector('input[name="remember"]') as HTMLInputElement).checked=true;
     await submit("保存并连接", {address: "localhost", id: "build", username: "reader", password});
-    expect(hosts).toEqual([{id:"build",address:"localhost:22"}]);
+    expect(hosts).toEqual([{id:"build",address:"localhost:22",jumps:[]}]);
     expect(container.textContent).toContain("localhost:22");
     expect(container.textContent).toContain("首次连接，请核对主机指纹");
     await submit("已核对指纹，连接服务器", {});
@@ -153,24 +150,24 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     expect(savedLogins).toBe(1);
     expect(container.querySelector("[aria-label='目录浏览']")).not.toBeNull();
     await press("SSH 连接");
-    await press("远程设置");
-    await press("SSH 密钥");
-    await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
-    await press("关闭");
+    expect(container.textContent).not.toContain("远程设置");
     await press("编辑");
+    await press("登录方式");
+    await press("管理签名身份");
+    await submit("登记 SSH 凭证",{id:"signer",fingerprint:"first"});
     await press("SSH 密钥登录");
     await pick("签名身份", "signer · v1");
     await submit("保存读取身份",{username:"reader"});
     expect(hosts[0].profile).toEqual({username:"reader",host_key:"pin",credential_id:"signer"});
-    await press("远程设置");
-    await press("SSH 密钥");
+    await press("编辑");
+    await press("登录方式");
+    await press("管理签名身份");
     await press("signer · v1 · 可用");
     expect(container.textContent).toContain("绑定主机：build");
     await press("保存的登录方式");
     const choose=container.querySelector<HTMLInputElement>("input[type=file]")!;
     Object.defineProperty(choose,"files",{value:[new File([vaultKey],"vault.key")]});
     await act(async()=>choose.dispatchEvent(new dom.window.Event("change",{bubbles:true})));
-    await pick("选择托管主机", "build");
     await submit("加密保存凭证",{username:"reader",password});
     expect(vaultProfiles).toHaveLength(1);
     expect(container.textContent?.includes(password)).toBe(false);
@@ -180,8 +177,6 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     await press("移除托管凭证");
     await press("确认移除托管凭证");
     expect(vaultProfiles).toHaveLength(0);
-    await press("SSH 密钥");
-    await press("signer · v1 · 可用");
     await press("检查 Agent 加载状态");
     expect(container.textContent).toContain("已加载 · ssh-ed25519");
     await submit("轮换公钥",{fingerprint:"second"});
@@ -190,31 +185,38 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     await press("撤销 SSH 凭证");
     await press("确认撤销 SSH 凭证");
     expect(container.textContent).toContain("已撤销");
-    await press("跳板与路线");
-    await press("添加跳板");
-    await pick("跳板 1", "build");
-    await pick("目标主机", "build");
-    await press("检查路线配置");
-    expect(container.textContent).toContain("节点或登记地址重复");
-    await press("移除");
-    await press("高级连接选项");
-    await press("复用本次会话的跳板连接（空闲 30 秒后释放）");
-    await press("测试连接");
-    expect(probeSession).toMatch(/^[0-9a-f]{32}$/);
-    expect(container.textContent).toContain("指纹和登录均已验证");
-    await press("保存与管理路线");
-    const routeID=container.querySelector<HTMLInputElement>("input[name=routeName]")!;
-    await act(async()=>{
-      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,"value")!.set!.call(routeID,"direct");
-      routeID.dispatchEvent(new dom.window.Event("input",{bubbles:true}));
-    });
-    await press("保存路线");
-    expect(route?.id).toBe("direct");
-    await pick("已保存路线", "direct");
-    await press("测试连接");expect(usedSavedRoute).toBe(true);
-    await press("删除路线");await press("确认删除路线");expect(route).toBeUndefined();
+    await press("操作记录");
+    expect(auditedHost).toBe("build");
+    await press("关闭");
+    await press("新建连接");
+    await press("添加跳板机");
+    await pick("跳板机 1","build");
+    const form=container.querySelector("dialog[open] form")!;
+    form.querySelector<HTMLInputElement>("input[name=address]")!.value="private.test";
+    form.querySelector<HTMLInputElement>("input[name=id]")!.value="internal";
+    const saveOnly=form.querySelector<HTMLButtonElement>("button[value=save]")!;
+    await act(async()=>form.dispatchEvent(new dom.window.SubmitEvent("submit",{bubbles:true,cancelable:true,submitter:saveOnly})));
+    expect(hosts.at(-1)).toEqual({id:"internal",address:"private.test:22",jumps:["build"]});
+    const editInternal=async()=>{
+      const row=container.querySelector('li[aria-label="internal"]')!;
+      await act(async()=>[...row.querySelectorAll("button")].find(b=>b.textContent==="编辑")!.click());
+    };
+    await editInternal();
+    expect(container.querySelector('[role=combobox][aria-label="跳板机 1"]')?.textContent).toContain("build");
+    await press("移除跳板机 1");
+    await submit("保存连接",{});
+    expect(route).toBeUndefined();
+    await editInternal();
+    await press("添加跳板机");
+    await pick("跳板机 1","build");
+    await submit("保存连接",{});
+    expect(route?.prefix).toEqual(["build"]);
+    await press("编辑");
+    await press("登录方式");
     await press("保存的登录方式");
-    await pick("选择托管主机", "build");
+    const reloadKey=container.querySelector<HTMLInputElement>("input[type=file]")!;
+    Object.defineProperty(reloadKey,"files",{value:[new File([vaultKey],"vault.key")]});
+    await act(async()=>reloadKey.dispatchEvent(new dom.window.Event("change",{bubbles:true})));
     await pick("认证方式", "私钥文件");
     const saving = [...container.querySelectorAll("form")].find(f=>f.querySelector("[name=private_key]"))!;
     // jsdom 的文件输入使用 FormData 构造时的 File 对象。
@@ -230,7 +232,6 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     await press("关闭");
     await act(async()=>finish(new ArrayBuffer(32)));
     expect(vaultWrites).toBe(1);
-    expect(releasedSession===probeSession).toBe(true);
     expect(vaultProfiles).toHaveLength(0);
     expect(container.textContent).toContain("localhost:22");
     expect(container.querySelector("input[type=file]")).toBeNull();
@@ -245,7 +246,7 @@ test("saving an address alone works without a secure context and keeps existing 
   const dom = new JSDOM("<!doctype html><main></main>", { url: "http://localhost/remote" });
   installDialogStub(dom);
   const originals = Object.fromEntries(["window", "document", "fetch", "FormData", "IS_REACT_ACT_ENVIRONMENT"].map(k => [k, Reflect.get(globalThis, k)]));
-  const hosts = [{id: "server", address: "example.org:2222"}];
+  const hosts: {id:string;address:string;jumps?:string[]}[] = [{id: "server", address: "example.org:2222"}];
   const writes: string[] = [];
   Object.assign(globalThis, {
     window: dom.window, document: dom.window.document, FormData: dom.window.FormData, IS_REACT_ACT_ENVIRONMENT: true,
@@ -270,7 +271,7 @@ test("saving an address alone works without a secure context and keeps existing 
     await act(async () => button.click());
   }
   try {
-    await act(async () => root.render(<RemotePanel/>));
+    await act(async () => root.render(await remotePanel()));
     await click("新建连接");
     const address = container.querySelector<HTMLInputElement>("input[name=address]")!;
     address.value = "server:2222";
@@ -279,11 +280,11 @@ test("saving an address alone works without a secure context and keeps existing 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("端口单独填写");
     address.value = "server";
     await click("仅保存连接");
-    expect(hosts[1]).toEqual({id: "server-2", address: "server:22"});
+    expect(hosts[1]).toEqual({id: "server-2", address: "server:22",jumps:[]});
     await click("新建连接");
     container.querySelector<HTMLInputElement>("input[name=address]")!.value = "2001:db8::2";
     await click("仅保存连接");
-    expect(hosts[2]).toEqual({id: "2001-db8-2", address: "[2001:db8::2]:22"});
+    expect(hosts[2]).toEqual({id: "2001-db8-2", address: "[2001:db8::2]:22",jumps:[]});
     expect(writes).toEqual(Array(2).fill("/api/fkteams/remote/admin/hosts"));
     const row = () => container.querySelector('li[aria-label="server-2"]')!;
     const inRow = async (name:string) => {
@@ -377,7 +378,7 @@ test("server file rows open previews and distinguish unsupported files from acce
     await act(async () => button.click());
   }
   try {
-    await act(async () => root.render(<RemotePanel />));
+    await act(async () => root.render(await remotePanel()));
     await click("文件浏览");
     expect(view.textContent).not.toContain("服务器文件");
     expect(view.textContent).not.toContain("作业记录");
@@ -441,7 +442,7 @@ test("file browsing uploads into the current directory and syncs a file after co
     await act(async () => button.click());
   }
   try {
-    await act(async () => root.render(<RemotePanel />));
+    await act(async () => root.render(await remotePanel()));
     await click("文件浏览");
     await click("进入目录 docs");
     const input = view.querySelector("input[type=file]")!;

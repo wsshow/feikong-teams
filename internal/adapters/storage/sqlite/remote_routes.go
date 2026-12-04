@@ -2,7 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"errors"
+	"slices"
 
 	"fkteams/internal/domain/event"
 	"fkteams/internal/domain/remote"
@@ -69,6 +72,14 @@ func (d *Database) SaveRoute(ctx context.Context, r remote.Route, expected strin
 		return err
 	}
 	defer tx.Rollback()
+	if err := saveRouteTx(ctx, tx, r, expected); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func saveRouteTx(ctx context.Context, tx *sql.Tx, r remote.Route, expected string) error {
+	var err error
 	if expected == "" {
 		_, err = tx.ExecContext(ctx, "INSERT INTO remote_routes VALUES(?,?,?)", r.ID, r.Revision, r.MaxJumps)
 	} else {
@@ -98,13 +109,85 @@ func (d *Database) SaveRoute(ctx context.Context, r remote.Route, expected strin
 			}
 		}
 	}
-	if err := writeRemoteAudit(ctx, tx, remote.AuditEntry{Action: event.ActionRemoteSaveRoute, Resource: r.ID, Actors: []remote.Principal{port.AdminAuditActor(ctx)}, Outcome: "ok"}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return writeRemoteAudit(ctx, tx, remote.AuditEntry{Action: event.ActionRemoteSaveRoute, Resource: r.ID, Actors: []remote.Principal{port.AdminAuditActor(ctx)}, Outcome: "ok"})
 }
 
 // DeleteRoute 核对原修订后移除路线及其绑定。
 func (d *Database) DeleteRoute(ctx context.Context, id, revision string) error {
 	return d.changeResource(ctx, event.ActionRemoteDeleteRoute, id, nil, "DELETE FROM remote_routes WHERE id=? AND revision=?", id, revision)
+}
+
+// SaveHostConnection 在同一事务内保存地址、该目标的路线和操作记录。
+func (d *Database) SaveHostConnection(ctx context.Context, h remote.Host, previous string, jumps []string, revision string) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	action := event.ActionRemoteCreateHost
+	if previous == "" {
+		_, err = tx.ExecContext(ctx, "INSERT INTO remote_hosts(id,address) VALUES(?,?)", h.ID, h.Address)
+	} else {
+		action = event.ActionRemoteUpdateHost
+		var result sql.Result
+		result, err = tx.ExecContext(ctx, "UPDATE remote_hosts SET address=? WHERE id=? AND address=?", h.Address, h.ID, previous)
+		if err == nil {
+			var n int64
+			n, err = result.RowsAffected()
+			if err == nil && n != 1 {
+				return port.ErrDenied
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	var routeID string
+	err = tx.QueryRowContext(ctx, "SELECT route_id FROM remote_route_members WHERE host_id=? AND role='target'", h.ID).Scan(&routeID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var old remote.Route
+	if routeID != "" {
+		rows, err := storedRoutes(ctx, tx, routeID)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return port.ErrDenied
+		}
+		old = rows[0]
+	}
+	if old.Revision != revision {
+		return port.ErrDenied
+	}
+	if !slices.Equal(old.Prefix, jumps) || (routeID != "" && len(jumps) == 0) {
+		next := remote.Route{ID: "host-" + rand.Text(), Revision: rand.Text(), Prefix: jumps, Targets: []string{h.ID}, MaxJumps: len(jumps)}
+		expected := ""
+		if routeID != "" {
+			if len(old.Targets) > 1 {
+				old.Targets = slices.DeleteFunc(old.Targets, func(id string) bool { return id == h.ID })
+				old.Revision = rand.Text()
+				if err := saveRouteTx(ctx, tx, old, revision); err != nil {
+					return err
+				}
+			} else if len(jumps) == 0 {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM remote_routes WHERE id=?", routeID); err != nil {
+					return err
+				}
+			} else {
+				next.ID = routeID
+				expected = revision
+			}
+		}
+		if len(jumps) > 0 {
+			if err := saveRouteTx(ctx, tx, next, expected); err != nil {
+				return err
+			}
+		}
+	}
+	if err := writeRemoteAudit(ctx, tx, remote.AuditEntry{Action: action, Resource: h.ID, Actors: []remote.Principal{port.AdminAuditActor(ctx)}, Outcome: "ok"}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

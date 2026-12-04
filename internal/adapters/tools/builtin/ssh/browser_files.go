@@ -15,29 +15,45 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-// ConnectFiles 在主机校验和密码认证完成后打开 SFTP，后续请求只复用连接。
-func (ManualProbe) ConnectFiles(ctx context.Context, n domain.RouteNodeFacts, login port.ProbeLogin) (port.BrowserFiles, domain.ProbeStep) {
-	link, status := authenticateProbeHop(ctx, n, probeLink{}, login)
-	step := domain.ProbeStep{ID: n.ID, Status: status, OfferedHostKey: link.offeredHostKey}
-	if status != "verified" {
-		return nil, step
+// ConnectFiles 逐跳认证，并在目标 SSH 连接上打开文件与终端共用的会话。
+func (p ManualProbe) ConnectFiles(ctx context.Context, nodes []domain.RouteNodeFacts, logins map[string]port.ProbeLogin) (port.BrowserFiles, domain.ProbeResult) {
+	steps := make([]domain.ProbeStep, len(nodes))
+	for i, n := range nodes {
+		steps[i] = domain.ProbeStep{ID: n.ID, Status: "skipped"}
 	}
-	stop := context.AfterFunc(ctx, func() { _ = link.raw.Close() })
+	last := len(nodes) - 1
+	result := domain.ProbeResult{Prefix: steps[:last], Targets: steps[last:]}
+	var link probeLink
+	timeout := p.hopTimeout
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
+	for i, n := range nodes {
+		hop, cancel := context.WithTimeout(ctx, timeout)
+		next, status := authenticateProbeHop(hop, n, link, logins[n.ID])
+		cancel()
+		steps[i].Status = status
+		steps[i].OfferedHostKey = next.offeredHostKey
+		if status != "verified" {
+			if link.root != nil {
+				_ = link.root.conn.Close()
+			}
+			return nil, result
+		}
+		steps[i].VerifiedHostKey = next.verifiedHostKey
+		link = next
+	}
+	stop := context.AfterFunc(ctx, func() { _ = link.root.conn.Close() })
 	files, err := sftp.NewClient(link.client)
 	stop()
 	if err != nil || ctx.Err() != nil {
-		_ = link.raw.Close()
-		step.Status = "sftp_unavailable"
-		return nil, step
+		_ = link.root.conn.Close()
+		steps[last].Status = "sftp_unavailable"
+		return nil, result
 	}
-	step.VerifiedHostKey = link.verifiedHostKey
 	s := &browserFiles{link: link, files: files, done: make(chan struct{})}
-	go func() {
-		_ = files.Wait()
-		s.Close()
-		close(s.done)
-	}()
-	return s, step
+	go func() { _ = files.Wait(); s.Close(); close(s.done) }()
+	return s, result
 }
 
 type browserFiles struct {
@@ -48,7 +64,7 @@ type browserFiles struct {
 	done    chan struct{}
 }
 
-func (s *browserFiles) Close()                { _ = s.link.raw.Close() }
+func (s *browserFiles) Close()                { _ = s.link.root.conn.Close() }
 func (s *browserFiles) Done() <-chan struct{} { return s.done }
 
 // 目录读取支持取消；仍阻塞在不支持取消的 SFTP 操作上时关闭底层连接。

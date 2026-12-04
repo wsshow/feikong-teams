@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Upload } from "lucide-react";
+import { ChevronDown, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
@@ -42,12 +42,6 @@ export function Disclosure({title, children, defaultOpen = false}: {title: strin
     </Button>
     <div id={id} hidden={!open} className="space-y-3 px-3 pb-3">{children}</div>
   </div>;
-}
-
-export function CheckOption({label, checked, onChange}: {label: string; checked: boolean; onChange: (value: boolean) => void}) {
-  return <Button type="button" role="checkbox" aria-checked={checked} variant="ghost" className="h-auto min-h-9 justify-start whitespace-normal px-2 text-left" onClick={() => onChange(!checked)}>
-    <span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center rounded border border-input", checked && "border-primary bg-primary text-primary-foreground")}>{checked && <Check className="size-3"/>}</span>{label}
-  </Button>;
 }
 
 export function FilePicker({label, name, onPick}: {label: string; name?: string; onPick?: (file: File) => void}) {

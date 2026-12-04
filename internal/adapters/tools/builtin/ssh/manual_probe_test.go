@@ -32,6 +32,11 @@ type testProbeHost struct {
 
 func startProbeHost(t *testing.T, id string, identity gossh.Signer, allowed []string, drop *atomic.Bool, password ...string) *testProbeHost {
 	t.Helper()
+	return startMappedProbeHost(t, id, identity, allowed, drop, nil, password...)
+}
+
+func startMappedProbeHost(t *testing.T, id string, identity gossh.Signer, allowed []string, drop *atomic.Bool, aliases map[string]string, password ...string) *testProbeHost {
+	t.Helper()
 	_, host := testReadIdentity(t)
 	h := &testProbeHost{}
 	cfg := &gossh.ServerConfig{PublicKeyCallback: func(m gossh.ConnMetadata, k gossh.PublicKey) (*gossh.Permissions, error) {
@@ -96,6 +101,9 @@ func startProbeHost(t *testing.T, id string, identity gossh.Signer, allowed []st
 					if !found {
 						_ = ch.Reject(gossh.Prohibited, "denied")
 						continue
+					}
+					if actual := aliases[addr]; actual != "" {
+						addr = actual
 					}
 					dst, err := net.DialTimeout("tcp", addr, time.Second)
 					if err != nil {

@@ -88,8 +88,16 @@ func (d *Database) changeResourceAs(ctx context.Context, actor remote.Principal,
 
 // AuditBefore 按倒序游标分页读取审计，零游标表示最新一页。
 func (d *Database) AuditBefore(ctx context.Context, before int64) ([]remote.AuditEntry, error) {
+	return d.HostAuditBefore(ctx, "", before)
+}
+
+// HostAuditBefore 在分页前按主机标识筛选操作记录。
+func (d *Database) HostAuditBefore(ctx context.Context, host string, before int64) ([]remote.AuditEntry, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT sequence,at,action,resource,actors,subject,outcome FROM remote_audit
- WHERE (?=0 OR sequence<?) ORDER BY sequence DESC LIMIT 100`, before, before)
+ WHERE (?=0 OR sequence<?) AND (?='' OR resource=? OR resource GLOB ? OR (resource=? AND action IN (?,?,?,?,?,?,?,?,?)))
+ ORDER BY sequence DESC LIMIT 100`, before, before, host, "host:"+host, "host:"+host+"/*", host,
+		event.ActionRemoteCreateHost, event.ActionRemoteUpdateHost, event.ActionRemoteDeleteHost, event.ActionRemoteBindProfile,
+		event.ActionRemoteSaveVault, event.ActionRemoteDeleteVault, event.ActionRemoteRememberLogin, event.ActionRemoteForgetLogin, event.ActionRemoteProbeRoute)
 	if err != nil {
 		return nil, err
 	}

@@ -28,8 +28,8 @@ func TestIdleBrowserConnectionClosesOnlyItsOwnLease(t *testing.T) {
 	a := &idleTestFiles{closed: make(chan struct{})}
 	b := &idleTestFiles{closed: make(chan struct{})}
 	c.mu.Lock()
-	c.installBrowser(key, domain.RouteNodeFacts{}, a)
-	c.installBrowser(otherKey, domain.RouteNodeFacts{}, b)
+	c.installBrowser(key, []domain.RouteNodeFacts{{ID: key.host}}, a)
+	c.installBrowser(otherKey, []domain.RouteNodeFacts{{ID: otherKey.host}}, b)
 	c.browsers[key].touched = time.Now().Add(-browserIdle)
 	c.browsers[key].timer.Reset(0)
 	c.mu.Unlock()
@@ -51,7 +51,7 @@ func TestAgentBrowserAccessEndsWithOriginalLeaseAndTurn(t *testing.T) {
 	connect := func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		c.installBrowser(key, domain.RouteNodeFacts{Address: "server:22"}, &idleTestFiles{closed: make(chan struct{})})
+		c.installBrowser(key, []domain.RouteNodeFacts{{ID: key.host, Address: "server:22"}}, &idleTestFiles{closed: make(chan struct{})})
 	}
 	connect()
 	defer c.DisconnectBrowser(key.scope, "")

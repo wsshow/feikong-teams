@@ -14,12 +14,13 @@ import (
 
 type browserKey struct{ scope, host string }
 type browserLease struct {
-	terminalCount       uint64
-	terminals           map[string]*Terminal
-	files               port.BrowserFiles
-	address, credential string
-	touched             time.Time
-	timer               *time.Timer
+	terminalCount uint64
+	terminals     map[string]*Terminal
+	files         port.BrowserFiles
+	address       string
+	nodes         []domain.RouteNodeFacts
+	touched       time.Time
+	timer         *time.Timer
 }
 type browserScopeKey struct{}
 
@@ -37,9 +38,9 @@ var ErrBrowserRoute = errors.New("host has a configured route")
 const browserIdle = 15 * time.Minute
 
 // 调用者持有目录锁。到期回调核对租约本身，避免误关同一主机的新连接。
-func (c *Catalog) installBrowser(key browserKey, node domain.RouteNodeFacts, files port.BrowserFiles) {
+func (c *Catalog) installBrowser(key browserKey, nodes []domain.RouteNodeFacts, files port.BrowserFiles) {
 	c.dropBrowser(key, ErrConnectFirst)
-	lease := &browserLease{files: files, address: node.Address, credential: node.CredentialID, touched: time.Now()}
+	lease := &browserLease{files: files, address: nodes[len(nodes)-1].Address, nodes: nodes, touched: time.Now()}
 	c.browsers[key] = lease
 	lease.timer = time.AfterFunc(browserIdle, func() {
 		c.mu.Lock()
@@ -85,13 +86,13 @@ func (c *Catalog) DisconnectBrowser(scope, host string) {
 		}
 	}
 	for probe := range c.probes {
-		if probe.browser == scope && scope != "" && (host == "" || probe.nodes[0].ID == host) {
+		if probe.browser == scope && scope != "" && (host == "" || probe.nodes[len(probe.nodes)-1].ID == host) {
 			probe.cancel(port.ErrDenied)
 		}
 	}
 }
 
-// ConnectedHosts 返回此浏览器当前可复用的直连主机。
+// ConnectedHosts 返回此浏览器当前可复用的主机。
 func (c *Catalog) ConnectedHosts(scope string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()

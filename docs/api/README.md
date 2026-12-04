@@ -40,11 +40,12 @@
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /catalog`、`GET /audit?before=序号` | 查看目录快照、分页读取审计记录 |
+| `GET /catalog`、`GET /audit?before=序号` | 查看目录快照、分页读取审计记录，可传 `host` 按主机筛选 |
 | `POST /credentials`、`GET /credentials/:id/status` | 登记 SSH Agent 签名身份、检查指纹加载状态 |
 | `PUT /credentials/:id`、`POST /credentials/:id/revoke` | 轮换或撤销凭证，提交当前 `version` |
+| `POST /hosts`、`PUT /hosts/:id` | 用 `jumps` 保存有序的主机 ID，空数组表示直连。编辑时传 `previous_address` 和当前 `route_revision`（无绑定时为空）。地址与路线一起保存。 |
 | `POST /route-review` | 按 `nodes` 顺序及中间跳板上限 `max_jumps` 检查路线配置 |
-| `POST /hosts/:id/password-login` | 通过 HTTPS 或回环地址提交 `username` 和按 UTF-8 字节做 Base64 编码的 `password`。收到 `host_key_required` 后独立核对 `offered_host_key`，再以 `host_key` 提交。默认仅验证登录，浏览器传 `connect_files: true` 可保留直连会话。 |
+| `POST /hosts/:id/password-login` | 通过 HTTPS 或回环地址提交 `username` 和按 UTF-8 字节做 Base64 编码的 `password`。收到 `host_key_required` 后独立核对 `offered_host_key`，再以 `host_key` 提交。默认仅验证登录，浏览器传 `connect_files: true` 后，文件和终端复用按主机路线建立的会话。托管凭证需提供 `vault_key`。可按主机 ID 在 `jump_logins` 中传本次跳板的 `address`、`username`、Base64 编码的 `password` 和已确认的 `host_key`。 |
 
 ## 接口导航
 

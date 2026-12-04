@@ -45,6 +45,8 @@ type Catalog interface {
 	ReadKeyPrincipal(context.Context, []byte, int64) (remote.Principal, error)
 	RecordAudit(context.Context, remote.AuditEntry) error
 	AuditBefore(context.Context, int64) ([]remote.AuditEntry, error)
+	SaveHostConnection(context.Context, remote.Host, string, []string, string) error
+	HostAuditBefore(context.Context, string, int64) ([]remote.AuditEntry, error)
 	CreateHost(context.Context, remote.Host) error
 	SetReadProfile(context.Context, string, remote.ReadProfile) error
 	BrowserReadTarget(context.Context, string, remote.Principal) (remote.ReadTarget, error)
@@ -155,5 +157,5 @@ type HostKeyProbe interface {
 
 // BrowserConnector 通过已核对的 SSH 目标和本次密码打开交互文件连接。
 type BrowserConnector interface {
-	ConnectFiles(context.Context, remote.RouteNodeFacts, ProbeLogin) (BrowserFiles, remote.ProbeStep)
+	ConnectFiles(context.Context, []remote.RouteNodeFacts, map[string]ProbeLogin) (BrowserFiles, remote.ProbeResult)
 }
