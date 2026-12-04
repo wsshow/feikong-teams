@@ -177,3 +177,17 @@ func TestTerminalCommandUsesGlobalDiagnosticApproval(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalCommandExplicitAutoApproval(t *testing.T) {
+	policy := config.ToolApprovalSettings{AutoApproveTerminal: true}
+	for _, command := range []string{"whoami", "echo hello > file", "systemctl restart app.service", "pwd\nprintf 'done'"} {
+		if !autoApproveTerminalCommand(command, policy) {
+			t.Errorf("explicit terminal approval did not allow %q", command)
+		}
+	}
+	for _, command := range []string{"", "pwd\rwhoami", "x\x1b[2J"} {
+		if validReviewCommand(command) {
+			t.Errorf("explicit approval must not make invalid command valid: %q", command)
+		}
+	}
+}

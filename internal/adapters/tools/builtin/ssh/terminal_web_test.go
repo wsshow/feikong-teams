@@ -174,7 +174,7 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 	w.request(t, "POST", "stream/start", oversized, 400)
 	send(a, "cd /\r")
 	assistant("touch rejected", "已被拒绝", false)
-	assistant("printf 'shutdown check'", "因风险被拒绝", true)
+	assistant("printf 'shutdown check'", `"exit_code":0`, true)
 	assistant("test ! -e rejected && printf '%s\\n' reviewed > result\ncat result | tr a-z A-Z", "REVIEWED", true)
 	assistant("pwd", "/work dir", true)
 	read(a, prompt+"pwd\r\n", "/work dir\r\ncontext", prompt)
@@ -200,6 +200,26 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 		t.Fatal("global command approval did not dispatch the diagnostic")
 	}
 	assistant("cd ..", `"exit_code":0`, true)
+	waitReady()
+	policy.Tools.Approval.AutoApproveTerminal = true
+	if err := config.Save(policy); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ command, want string }{
+		{"printf 'automatic terminal'", `"exit_code":0`},
+		{"printf 'shutdown check'", `"exit_code":0`},
+	} {
+		waitReady()
+		w.request(t, "POST", "stream/start", req(tc.command), 200)
+		select {
+		case result := <-results:
+			if !strings.Contains(result, tc.want) {
+				t.Fatalf("automatic terminal result %s, want %s", result, tc.want)
+			}
+		case <-time.After(6 * time.Second):
+			t.Fatalf("automatic terminal command %q did not finish", tc.command)
+		}
+	}
 	waitReady()
 	w.request(t, "PUT", controlPath, map[string]any{"assistant": false, "control": reserved.Control}, 200)
 	w.request(t, "POST", "stream/start", req("pwd"), 409)

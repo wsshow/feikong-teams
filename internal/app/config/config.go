@@ -390,8 +390,9 @@ type ToolSettings struct {
 
 // ToolApprovalSettings 工具审批配置。
 type ToolApprovalSettings struct {
-	RemoteServiceRules []domainremote.ServiceRule `toml:"remote_service_rules" json:"remote_service_rules"`
-	AutoApprove        []string                   `toml:"auto_approve" json:"auto_approve"`
+	RemoteServiceRules  []domainremote.ServiceRule `toml:"remote_service_rules" json:"remote_service_rules"`
+	AutoApprove         []string                   `toml:"auto_approve" json:"auto_approve"`
+	AutoApproveTerminal bool                       `toml:"auto_approve_terminal" json:"auto_approve_terminal"`
 }
 
 // AutoApproves 判断全局审批配置是否自动允许指定工具类别。
@@ -1037,8 +1038,9 @@ func GenerateExample() error {
 		Deep: DefaultDeep(),
 		Tools: ToolSettings{
 			Approval: ToolApprovalSettings{
-				AutoApprove:        []string{},
-				RemoteServiceRules: []domainremote.ServiceRule{},
+				AutoApprove:         []string{},
+				AutoApproveTerminal: false,
+				RemoteServiceRules:  []domainremote.ServiceRule{},
 			},
 			MCPServers: []MCPServer{
 				{

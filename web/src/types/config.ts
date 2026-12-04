@@ -166,6 +166,7 @@ export interface RemoteServiceRule {
 export interface ToolApprovalConfig {
   remote_service_rules?: RemoteServiceRule[];
   auto_approve?: string[];
+  auto_approve_terminal?: boolean;
 }
 
 export interface ToolSettingsConfig {

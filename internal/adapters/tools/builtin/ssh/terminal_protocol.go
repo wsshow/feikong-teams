@@ -163,7 +163,7 @@ func (s *terminalShell) Write(data []byte) (int, error) {
 
 // RunApproved 在当前 Readline 空提示符派发管理员确认的原文。
 func (s *terminalShell) RunApproved(ctx context.Context, workspace d.Workspace, line string) (*d.CommandResult, error) {
-	if line == "" || isDangerous(line) || strings.ContainsAny(line, "\r\x1b") {
+	if line == "" || strings.ContainsAny(line, "\r\x1b") {
 		return nil, port.ErrUnsafeTerminalCommand
 	}
 	p := s.protocol

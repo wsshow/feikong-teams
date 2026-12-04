@@ -119,11 +119,12 @@ Web 对话默认会在危险命令、外部文件访问、Git 写操作和任务
 ```toml
 [tools.approval]
 auto_approve = []
+auto_approve_terminal = false
 ```
 
 `auto_approve` 可选值为 `command`、`file`、`git`、`dispatch`。设置为 `["all"]` 时 Web 对话不再弹出工具审批框。CLI 使用 `--approve`；消息通道的自动审批和后台默认拒绝行为见[安全说明](security.md#工具权限)。
 
-终端助手也读取这里的“自动允许命令执行”。开启后，内置的单条只读诊断（如 `whoami`、`uptime`、`systemctl is-active app.service`）可直接执行。自定义 Shell 命令、管道和多步脚本仍在原终端逐次展示全文，由管理员确认。
+终端助手也读取这里的“自动允许命令执行”。开启后，内置的单条只读诊断（如 `whoami`、`uptime`、`systemctl is-active app.service`）可直接执行。其他命令默认需要在原终端逐次确认。可在权限设置中开启“自动允许远程终端助手执行命令”，或设置 `auto_approve_terminal = true`，让已交出控制权的终端助手自动执行自定义 Shell 命令、管道和脚本。交互式终端不对命令做危险命令检测，终端授权和连接归属检查仍然生效。
 
 ## 外部集成
 

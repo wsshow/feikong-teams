@@ -59,6 +59,9 @@ func (t *Terminal) DecideCommand(id string, execute bool) error {
 
 // 终端按原文派发。只接受目录内的单行诊断，避免把换行当作参数分隔符授权。
 func autoApproveTerminalCommand(line string, policy config.ToolApprovalSettings) bool {
+	if policy.AutoApproveTerminal {
+		return true
+	}
 	if !policy.AutoApproves(approval.StoreCommand) || strings.Join(strings.Fields(line), " ") != line {
 		return false
 	}

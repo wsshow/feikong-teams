@@ -230,6 +230,17 @@ test("permission edits retain the confirmation boundary and cancel without writi
   expect(writes[0].tools?.approval?.auto_approve).toEqual(["all"]);
 });
 
+test("remote terminal automatic approval is an independent saved preference", async () => {
+  await click("权限");
+  await click("编辑权限审批");
+  const editor = dialog();
+  expect(button("自动允许远程终端助手执行命令", editor).getAttribute("aria-checked")).toBe("false");
+  await click("自动允许远程终端助手执行命令", editor);
+  await click("确认并保存", editor);
+  expect(writes[0].tools?.approval?.auto_approve_terminal).toBe(true);
+  expect(writes[0].tools?.approval?.auto_approve || []).toEqual([]);
+});
+
 test("invalid extension schema blocks saving until repaired", async () => {
   await click("扩展");
   await click("编辑示例工具");

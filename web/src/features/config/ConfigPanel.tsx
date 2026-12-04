@@ -363,8 +363,11 @@ export function PermissionsTab({ draft, updateDraft, saving }: EditorProps) {
               />
             ))}
           </div>
+          <ToggleField label="自动允许远程终端助手执行命令" checked={draft.tools?.approval?.auto_approve_terminal === true} disabled={saving} onChange={(value) => updateDraft((next) => {
+            next.tools = { ...next.tools, approval: { ...next.tools?.approval, auto_approve_terminal: value } };
+          })} />
           <p className="text-xs leading-5 text-muted-foreground">
-            “自动允许命令执行”也适用于终端助手的内置只读诊断。自定义 Shell 命令仍需在终端中确认。
+            开启远程终端自动允许后，助手可在已交出的终端直接执行 Shell 命令，包括修改文件和服务的命令。关闭时，只有启用“自动允许命令执行”的内置只读诊断可免确认。
           </p>
         </div>
       <Dialog open={disableApprovalConfirmOpen} title="关闭审批框" onOpenChange={() => setDisableApprovalConfirmOpen(false)}
