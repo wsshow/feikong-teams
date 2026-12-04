@@ -11,18 +11,28 @@ __fk_arm() {
     __fk_mark busy
   fi
 }
+__fk_echo_line() {
+  # bind -x 已擦除可编辑行；多行提示符的前几行仍在屏幕上。
+  local __fk_prompt=${PS1@P}
+  __fk_prompt=${__fk_prompt##*$'\n'}
+  __fk_prompt=${__fk_prompt//$'\001'/}
+  __fk_prompt=${__fk_prompt//$'\002'/}
+  builtin printf '%s%s\n' "$__fk_prompt" "$1"
+}
 __fk_run() {
   [[ $__fk_armed == 1 ]] || return
   __fk_armed=
   local line=$READLINE_LINE code
   READLINE_LINE=
   READLINE_POINT=0
-  builtin printf '\r%s\r\n' "$line"
+  __fk_echo_line "$line"
   __fk_mark begin
   if builtin eval -- "$line"; then code=0; else code=$?; fi
   __fk_mark "end-$code"
   builtin history -s "$line"
   __fk_mark ready
+  # 输出占用了新行，请 Readline 完整重绘下一处提示符。
+  return 124
 }
 builtin bind 'set enable-bracketed-paste on'
 for __fk_map in emacs-standard vi-insert vi-command; do

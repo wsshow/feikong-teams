@@ -32,6 +32,7 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 		t.Skip("requires Bash 4.4+")
 	}
 	const path = "remote/admin/hosts/server/terminals"
+	const prompt = "\x1b[32mfixture\x1b[0m$ "
 	open := func() appremote.TerminalInfo {
 		var info appremote.TerminalInfo
 		if err := json.Unmarshal(w.request(t, "POST", path, nil, 200), &info); err != nil || info.ID == "" || info.User != "reader" {
@@ -57,18 +58,26 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		return conn
 	}
-	read := func(ws *websocket.Conn, want string) {
+	read := func(ws *websocket.Conn, wants ...string) {
 		t.Helper()
 		var seen bytes.Buffer
 		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
 		for {
 			kind, data, err := ws.ReadMessage()
 			if err != nil {
-				t.Fatalf("waiting for %q: %v; output %q", want, err, seen.String())
+				t.Fatalf("waiting for %q: %v; output %q", wants, err, seen.String())
 			}
 			if kind == websocket.BinaryMessage {
 				seen.Write(data)
-				if strings.Contains(seen.String(), want) {
+				for len(wants) > 0 {
+					idx := bytes.Index(seen.Bytes(), []byte(wants[0]))
+					if idx < 0 {
+						break
+					}
+					seen.Next(idx + len(wants[0]))
+					wants = wants[1:]
+				}
+				if len(wants) == 0 {
 					return
 				}
 			}
@@ -86,11 +95,11 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 	if err := a.WriteJSON(map[string]int{"cols": 100, "rows": 40}); err != nil {
 		t.Fatal(err)
 	}
-	read(a, "fixture$ ")
+	read(a, prompt)
 	send(a, "cd 'work dir' && export FK_SHARED_TEST=first\r")
-	read(a, "fixture$ ")
+	read(a, prompt)
 	b := dial(second.ID, "0", w.url, 101)
-	read(b, "fixture$ ")
+	read(b, prompt)
 	send(b, "printf 'second-%s\\n' shell\r")
 	read(b, "second-shell")
 	_ = a.Close()
@@ -168,7 +177,7 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 	assistant("printf 'shutdown check'", "因风险被拒绝", true)
 	assistant("test ! -e rejected && printf '%s\\n' reviewed > result\ncat result | tr a-z A-Z", "REVIEWED", true)
 	assistant("pwd", "/work dir", true)
-	read(a, "/work dir")
+	read(a, prompt+"pwd\r\n", "/work dir\r\ncontext", prompt)
 	waitReady()
 	before := config.Snapshot()
 	t.Cleanup(func() {
@@ -208,7 +217,7 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 	}
 	recorded := false
 	for _, item := range log.Items {
-		if item.Command == "pwd" && item.Finished && strings.Contains(item.Output, "/work dir") {
+		if item.Command == "pwd" && item.Finished && strings.Contains(item.Output, "/work dir") && !strings.Contains(item.Output, "fixture") {
 			recorded = true
 		}
 	}
@@ -236,7 +245,8 @@ func serveTerminalFixture(ch gossh.Channel, reqs <-chan *gossh.Request, req *gos
 		return true
 	}
 	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, ".bashrc"), []byte("PS1='fixture$ '\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".bashrc"), []byte(`PS1='context\n\[\e[32m\]fixture\[\e[0m\]$ '
+`), 0600); err != nil {
 		_ = req.Reply(false, nil)
 		return true
 	}
