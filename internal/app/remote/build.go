@@ -8,7 +8,6 @@ import (
 	"fkteams/internal/app/config"
 	"fkteams/internal/runtime/approval"
 	"io/fs"
-	"slices"
 	"time"
 
 	"fkteams/internal/app/workspace"
@@ -118,8 +117,7 @@ func AgentBuild(ctx context.Context, agent, action string, req BuildRequest, con
 			}
 			decision := serviceDecision(host.ID, unit, canonical.unit, operation)
 			// 构建另外沿用通用命令审批偏好，自动批准不能放宽服务规则。
-			auto := config.Get().Tools.Approval.AutoApprove
-			if decision == d.ServiceDirect && !slices.Contains(auto, approval.StoreCommand) && !slices.Contains(auto, "all") {
+			if decision == d.ServiceDirect && !config.Get().Tools.Approval.AutoApproves(approval.StoreCommand) {
 				decision = d.ServiceConfirm
 			}
 			if err := authorizeService(ctx, decision, host, command, confirm); err != nil {

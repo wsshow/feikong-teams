@@ -123,6 +123,8 @@ auto_approve = []
 
 `auto_approve` 可选值为 `command`、`file`、`git`、`dispatch`。设置为 `["all"]` 时 Web 对话不再弹出工具审批框。CLI 使用 `--approve`；消息通道的自动审批和后台默认拒绝行为见[安全说明](security.md#工具权限)。
 
+终端助手也读取这里的“自动允许命令执行”。开启后，内置的单条只读诊断（如 `whoami`、`uptime`、`systemctl is-active app.service`）可直接执行。自定义 Shell 命令、管道和多步脚本仍在原终端逐次展示全文，由管理员确认。
+
 ## 外部集成
 
 - [MCP 服务](mcp.md)：在 `[[tools.mcp_servers]]` 配置 HTTP、SSE 或 stdio 服务，智能体通过 `mcp-<server_id>` 引用工具。

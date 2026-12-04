@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fkteams/internal/app/config"
 	d "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
 )
@@ -153,5 +154,26 @@ func TestTerminalReviewRejectsInvisibleCommandsAndStaleDecisions(t *testing.T) {
 	}
 	if err := term.DecideCommand("old", true); !errors.Is(err, port.ErrDenied) {
 		t.Fatal(err)
+	}
+}
+
+func TestTerminalCommandUsesGlobalDiagnosticApproval(t *testing.T) {
+	for _, tc := range []struct {
+		stores  []string
+		command string
+		want    bool
+	}{
+		{nil, "whoami", false},
+		{[]string{"file", "git"}, "whoami", false},
+		{[]string{"command"}, "whoami", true},
+		{[]string{"all"}, "systemctl is-active app.service", true},
+		{[]string{"all"}, "systemctl is-active\napp.service", false},
+		{[]string{"command"}, "whoami > out", false},
+		{[]string{"all"}, "whoami; date -u", false},
+		{[]string{"all"}, "systemctl restart app.service", false},
+	} {
+		if got := autoApproveTerminalCommand(tc.command, config.ToolApprovalSettings{AutoApprove: tc.stores}); got != tc.want {
+			t.Errorf("auto approval for %q with %v = %v, want %v", tc.command, tc.stores, got, tc.want)
+		}
 	}
 }

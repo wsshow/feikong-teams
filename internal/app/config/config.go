@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -391,6 +392,11 @@ type ToolSettings struct {
 type ToolApprovalSettings struct {
 	RemoteServiceRules []domainremote.ServiceRule `toml:"remote_service_rules" json:"remote_service_rules"`
 	AutoApprove        []string                   `toml:"auto_approve" json:"auto_approve"`
+}
+
+// AutoApproves 判断全局审批配置是否自动允许指定工具类别。
+func (s ToolApprovalSettings) AutoApproves(store string) bool {
+	return slices.Contains(s.AutoApprove, "all") || slices.Contains(s.AutoApprove, store)
 }
 
 // JavaScriptTool 描述一个由 goja 执行的自定义工具。

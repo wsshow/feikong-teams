@@ -8,9 +8,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"fkteams/internal/app/config"
 	"fkteams/internal/domain/event"
 	d "fkteams/internal/domain/remote"
 	port "fkteams/internal/ports/remote"
+	"fkteams/internal/runtime/approval"
 )
 
 // TerminalProposal 是待管理员确认的一条不可变命令，ID 仅可消费一次。
@@ -55,7 +57,16 @@ func (t *Terminal) DecideCommand(id string, execute bool) error {
 	return nil
 }
 
-// RequestTerminalCommand 绑定原始任务和 PTY，收到管理员决定后再次检查租约并收集结果。
+// 终端按原文派发。只接受目录内的单行诊断，避免把换行当作参数分隔符授权。
+func autoApproveTerminalCommand(line string, policy config.ToolApprovalSettings) bool {
+	if !policy.AutoApproves(approval.StoreCommand) || strings.Join(strings.Fields(line), " ") != line {
+		return false
+	}
+	_, ok := d.DiagnosticCommand(line)
+	return ok
+}
+
+// RequestTerminalCommand 在原始任务和 PTY 上取得命令授权，派发前再次检查租约。
 func (c *Catalog) RequestTerminalCommand(ctx context.Context, agent, line string) (*d.CommandResult, error) {
 	if !validReviewCommand(line) {
 		return nil, ErrReviewCommand
@@ -80,11 +91,14 @@ func (c *Catalog) RequestTerminalCommand(ctx context.Context, agent, line string
 		return nil, port.ErrTerminalBusy
 	}
 	host := t.info.Host
-	proposal := &TerminalProposal{ID: rand.Text(), Command: line}
 	decision := make(chan bool, 1)
 	t.decision = decision
-	t.info.Proposal = proposal
-	t.notify()
+	if autoApproveTerminalCommand(line, config.Get().Tools.Approval) {
+		decision <- true
+	} else {
+		t.info.Proposal = &TerminalProposal{ID: rand.Text(), Command: line}
+		t.notify()
+	}
 	t.mu.Unlock()
 	defer func() {
 		t.mu.Lock()
@@ -111,6 +125,6 @@ func (c *Catalog) RequestTerminalCommand(ctx context.Context, agent, line string
 		if !allowed {
 			return nil, port.ErrDenied
 		}
-		return shell.RunApproved(ctx, target.Workspace, proposal.Command)
+		return shell.RunApproved(ctx, target.Workspace, line)
 	})
 }

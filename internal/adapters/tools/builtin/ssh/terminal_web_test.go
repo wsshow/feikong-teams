@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"fkteams/internal/app/config"
 	appremote "fkteams/internal/app/remote"
 	rt "fkteams/internal/ports/runtime"
 	"github.com/gorilla/websocket"
@@ -168,6 +169,27 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 	assistant("test ! -e rejected && printf '%s\\n' reviewed > result\ncat result | tr a-z A-Z", "REVIEWED", true)
 	assistant("pwd", "/work dir", true)
 	read(a, "/work dir")
+	waitReady()
+	before := config.Snapshot()
+	t.Cleanup(func() {
+		if err := config.Save(before); err != nil {
+			t.Error(err)
+		}
+	})
+	policy := config.Snapshot()
+	policy.Tools.Approval.AutoApprove = []string{"command"}
+	if err := config.Save(policy); err != nil {
+		t.Fatal(err)
+	}
+	w.request(t, "POST", "stream/start", req("date -u"), 200)
+	select {
+	case result := <-results:
+		if !strings.Contains(result, `"exit_code":0`) {
+			t.Fatalf("expected approved diagnostic to finish, got %s", result)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("global command approval did not dispatch the diagnostic")
+	}
 	assistant("cd ..", `"exit_code":0`, true)
 	waitReady()
 	w.request(t, "PUT", controlPath, map[string]any{"assistant": false, "control": reserved.Control}, 200)

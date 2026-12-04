@@ -363,6 +363,9 @@ export function PermissionsTab({ draft, updateDraft, saving }: EditorProps) {
               />
             ))}
           </div>
+          <p className="text-xs leading-5 text-muted-foreground">
+            “自动允许命令执行”也适用于终端助手的内置只读诊断。自定义 Shell 命令仍需在终端中确认。
+          </p>
         </div>
       <Dialog open={disableApprovalConfirmOpen} title="关闭审批框" onOpenChange={() => setDisableApprovalConfirmOpen(false)}
         footer={<div className="flex justify-end gap-2">
