@@ -148,7 +148,7 @@ list_agents
 - `@researcher` - 网络研究员，擅长检索、抓取和交叉验证时效信息
 - `@fkteams_helper` - 非空小助手，解答 fkteams 安装、配置、使用、扩展和故障排查问题
 - `@analyst` - 数据分析师，擅长使用 Excel、Python 脚本和文档处理工具
-- `@remote` - 在已登录的 Web 对话中读取用户和智能体共同获准访问的远程工作空间文本。见[远程资源](remote-resources.md)
+- `@remote` - 在已登录的 Web 对话中浏览已连接服务器并读取文本。见[远程资源](remote-resources.md)
 - `@generalist` - 通用执行助手，综合命令、文件、搜索等工具完成任务
 
 配置页可以查看内置智能体完整提示词、工具和描述，并可新增全局智能体。

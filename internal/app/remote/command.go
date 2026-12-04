@@ -11,17 +11,9 @@ import (
 	port "fkteams/internal/ports/remote"
 )
 
-// AgentDiagnostic 在回合绑定的 SSH 连接上执行一条目录内的只读命令。
-func (c *Catalog) AgentDiagnostic(ctx context.Context, agent, id, name string) (*domain.CommandResult, error) {
-	return c.agentDiagnostic(ctx, agent, id, name, false)
-}
-
 // AgentHostDiagnostic 在已连接的主机上执行同一目录内的只读命令。
 func (c *Catalog) AgentHostDiagnostic(ctx context.Context, agent, id, name string) (*domain.CommandResult, error) {
-	return c.agentDiagnostic(ctx, agent, id, name, true)
-}
 
-func (c *Catalog) agentDiagnostic(ctx context.Context, agent, id, name string, host bool) (*domain.CommandResult, error) {
 	catalog, chain, err := DirectAccess(ctx, agent)
 	if err != nil || c != catalog {
 		return nil, port.ErrDenied
@@ -33,7 +25,7 @@ func (c *Catalog) agentDiagnostic(ctx context.Context, agent, id, name string, h
 	if !ok {
 		return nil, errors.New("unsupported diagnostic command")
 	}
-	return withTargetAccess(c, ctx, chain, id, event.ActionRemoteExec, true, interactiveScope(host), nil, func(ctx context.Context, t domain.ReadTarget, reader port.FileReader) (*domain.CommandResult, error) {
+	return withTargetAccess(c, ctx, chain, id, event.ActionRemoteExec, true, connectedServer, nil, func(ctx context.Context, t domain.ReadTarget, reader port.FileReader) (*domain.CommandResult, error) {
 		files, ok := reader.(port.BrowserFiles)
 		if !ok {
 			return nil, ErrConnectFirst
@@ -51,10 +43,9 @@ var ErrOperatorPower = errors.New("host power operations require a manual operat
 // ErrServiceManual 表示管理员的规则要求亲自执行该服务操作。
 var ErrServiceManual = errors.New("service operation reserved for manual execution")
 
-// ServiceTarget 明确选择一台已连接的主机或一个已有共享目录。
+// ServiceTarget 明确选择一台已连接的服务器。
 type ServiceTarget struct {
-	HostID      string `json:"host_id,omitempty" jsonschema:"description=已连接的服务器 ID，与 workspace_id 二选一"`
-	WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"description=共享工作空间 ID，与 host_id 二选一"`
+	HostID string
 }
 
 // ServiceConfirmation 接收即将执行的规范命令及已经认证的服务器地址。
@@ -132,7 +123,7 @@ func (c *Catalog) manageService(ctx context.Context, agent string, target Servic
 		return nil, port.ErrDenied
 	}
 	catalog, chain, err := DirectAccess(ctx, agent)
-	if err != nil || c != catalog || !ctx.Value(callerKey{}).(callerAccess).editOwner || (target.HostID == "") == (target.WorkspaceID == "") {
+	if err != nil || c != catalog || !ctx.Value(callerKey{}).(callerAccess).editOwner || target.HostID == "" {
 		return nil, port.ErrDenied
 	}
 	if domain.OperatorPowerUnit(unit) {
@@ -141,12 +132,8 @@ func (c *Catalog) manageService(ctx context.Context, agent string, target Servic
 	if _, ok := build(unit); !ok {
 		return nil, errors.New("invalid service operation")
 	}
-	id := target.WorkspaceID
-	if target.HostID != "" {
-		id = target.HostID
-	}
-	scope := interactiveScope(target.HostID != "")
-	original, err := withTargetAccess(c, ctx, chain, id, event.ActionRemoteServiceIdentity, true, scope, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (serviceIdentity, error) {
+	id := target.HostID
+	original, err := withTargetAccess(c, ctx, chain, id, event.ActionRemoteServiceIdentity, true, connectedServer, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (serviceIdentity, error) {
 		return resolveService(ctx, t, source, unit)
 	})
 	if err != nil {
@@ -164,7 +151,7 @@ func (c *Catalog) manageService(ctx context.Context, agent string, target Servic
 		return nil, err
 	}
 	dispatched := false
-	result, err := withTargetAccess(c, ctx, chain, id, event.ActionRemoteServiceControl, true, scope, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.CommandResult, error) {
+	result, err := withTargetAccess(c, ctx, chain, id, event.ActionRemoteServiceControl, true, connectedServer, nil, func(ctx context.Context, t domain.ReadTarget, source port.FileReader) (*domain.CommandResult, error) {
 		if source != original.source || t.Address != original.host.Address || t.Workspace.HostID != original.host.ID {
 			return nil, port.ErrDenied
 		}
@@ -181,10 +168,7 @@ func (c *Catalog) manageService(ctx context.Context, agent string, target Servic
 		if current := decision(); current == domain.ServiceManual || current == domain.ServiceConfirm && first != domain.ServiceConfirm {
 			return nil, port.ErrDenied
 		}
-		resource := id
-		if target.HostID != "" {
-			resource = "host:" + id
-		}
+		resource := "host:" + id
 		record := domain.AuditEntry{Action: event.ActionRemoteServiceDispatch, Resource: resource + "/" + action + "/" + original.unit, Actors: chain, Outcome: "dispatching"}
 		if err := c.store.RecordAudit(ctx, record); err != nil {
 			return nil, err

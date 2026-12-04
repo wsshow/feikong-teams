@@ -45,14 +45,11 @@ var toolPolicies = map[string]ToolPolicy{
 	"process_stop":   destructivePolicy(approval.StoreCommand, false),
 	"dispatch_tasks": destructivePolicy(approval.StoreDispatch, false),
 
-	// 远程工作空间与 SSH 工具
+	// 远程 SSH 工具
 	"remote_terminal": destructivePolicy(approval.StoreCommand, false),
 	"remote_host":     readOnlyPolicy("", false),
 	"remote_file":     destructivePolicy(approval.StoreFile, false),
 	"remote_service":  destructivePolicy(approval.StoreCommand, false),
-	"remote_transfer": destructivePolicy(approval.StoreFile, false),
-	"remote_build":    destructivePolicy(approval.StoreCommand, false),
-	"remote_check":    destructivePolicy("", false),
 
 	// Bun 脚本
 	"bun_init_env":        destructivePolicy("", false),

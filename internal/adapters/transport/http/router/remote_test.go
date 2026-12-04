@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"fkteams/internal/adapters/storage/sqlite"
 	"fkteams/internal/adapters/transport/http/handler"
@@ -22,80 +21,29 @@ import (
 	"fkteams/internal/domain/remote"
 )
 
-func TestReadKeysAreIsolatedAndCannotEnterOtherRoutes(t *testing.T) {
-	t.Setenv("FEIKONG_APP_DIR", t.TempDir())
-	previous := config.Get()
-	defer func() {
-		if err := config.Save(previous); err != nil {
-			t.Error(err)
-		}
-	}()
-	if err := config.Save(&config.Config{Server: config.Server{Auth: config.ServerAuth{Enabled: true, Username: "operator", Password: t.TempDir(), Secret: t.TempDir()}}}); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "db"))
+func TestRetiredRemoteWorkspaceRoutesAreUnregistered(t *testing.T) {
+	router, err := InitAPIWithRuntime(nil, handler.NewRuntime())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	c := appremote.NewCatalog(db, nil)
-	rt := handler.NewRuntime(handler.RuntimeOptions{Dependencies: execution.Dependencies{RemoteCatalog: c}})
-	defer rt.Close()
-	router, err := InitAPIWithRuntime(nil, rt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.CreateHost(ctx, remote.Host{ID: "server", Address: "localhost:22"}); err != nil {
-		t.Fatal(err)
-	}
-	keys := make(map[string]string)
-	for _, user := range []string{"alice", "bob"} {
-		p := remote.Principal{Kind: "user", ID: user}
-		if err := c.CreateWorkspace(ctx, remote.Workspace{ID: user, Root: "/srv/" + user, HostID: "server"}); err != nil {
-			t.Fatal(err)
+	routes := routeSet(router.Routes())
+	for route := range routes {
+		if strings.Contains(route, "/remote/workspaces") || strings.Contains(route, "/remote/jobs") ||
+			strings.Contains(route, "/remote/admin/workspaces") || strings.Contains(route, "/remote/admin/keys") ||
+			strings.Contains(route, "/remote/grant-management") || strings.Contains(route, "/job-policy") {
+			t.Errorf("retired route is still registered: %s", route)
 		}
-		if err := c.SetReadGrant(ctx, user, p, true); err != nil {
-			t.Fatal(err)
-		}
-		key, err := c.IssueReadKey(ctx, user, p, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		keys[user] = key
 	}
-	request := func(method, path, key string, code int) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(method, path, nil)
-		if key != "" {
-			req.Header.Set("Authorization", "Bearer "+key)
+	for _, route := range []string{
+		"POST /api/fkteams/remote/admin/hosts/:id/file/upload",
+		"POST /api/fkteams/remote/admin/hosts/:id/file/sync",
+		"GET /api/fkteams/remote/admin/hosts/:id/directory",
+		"GET /api/fkteams/remote/admin/hosts/:id/terminals/:terminal/socket",
+	} {
+		if !routes[route] {
+			t.Errorf("missing SSH route: %s", route)
 		}
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		if rec.Code != code {
-			t.Fatalf("%s %s status %d want %d", method, path, rec.Code, code)
-		}
-		return rec
 	}
-	const list = "/api/fkteams/remote/workspaces"
-	for user, key := range keys {
-		rec := request("GET", list, key, 200)
-		var body struct{ Data []remote.Workspace }
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Data) != 1 || body.Data[0].ID != user {
-			t.Fatalf("workspace isolation for %s", user)
-		}
-		request("PUT", list+"/alice/read-grants", key, 403)
-		request("POST", "/api/fkteams/remote/admin/hosts/server/terminals", key, 403)
-		request("POST", "/api/fkteams/remote/admin/hosts/server/terminals/shell/follow-up", key, 403)
-		request("GET", "/api/fkteams/config", key, 403)
-		request("POST", "/api/fkteams/stream/start", key, 403)
-	}
-	request("GET", list, "", http.StatusUnauthorized)
-	if err := c.RevokeReadKey(ctx, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	request("GET", list, keys["alice"], 401)
-	request("GET", list, keys["bob"], 200)
 }
 
 func TestWebOwnerLifecycle(t *testing.T) {
@@ -157,12 +105,19 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	if rejected.Code != http.StatusForbidden {
 		t.Fatalf("cross-site admin write returned %d", rejected.Code)
 	}
+	for _, action := range []string{"upload", "sync"} {
+		request := httptest.NewRequest("POST", prefix+"hosts/dev/file/"+action, strings.NewReader("{}"))
+		request.AddCookie(cookie)
+		request.Header.Set("Sec-Fetch-Site", "cross-site")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, request)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("cross-site file %s returned %d", action, rec.Code)
+		}
+	}
 	webToken := cookie.Value
 	run("GET", prefix+"catalog", "", "", webToken, 403)
 	run("GET", prefix+"catalog", proof, "", webToken, 200)
-	if err := rt.RemoteCatalog.SetManager(ctx, auth.Username, true); err != nil {
-		t.Fatal(err)
-	}
 	run("POST", prefix+"hosts", rand.Text(), `{"id":"dev","address":"localhost:22"}`, webToken, 403)
 	owner := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -176,61 +131,35 @@ func TestWebOwnerLifecycle(t *testing.T) {
 	owner("PUT", "hosts/dev/profile", fmt.Sprintf(`{"username":"reader","host_key":%q,"credential_id":"shared"}`, fp))
 	owner("PUT", "credentials/shared", fmt.Sprintf(`{"version":1,"fingerprint":%q}`, fp))
 	run("POST", prefix+"credentials/shared/revoke", proof, `{"version":1}`, "", 409)
-	owner("POST", "workspaces", `{"id":"docs","host_id":"dev","root":"/srv/docs"}`)
-	var visible struct{ Data []remote.Workspace }
-	if err := json.Unmarshal(run("GET", "/api/fkteams/remote/workspaces", "", "", "", 200).Body.Bytes(), &visible); err != nil || len(visible.Data) != 1 || visible.Data[0].ID != "docs" {
-		t.Fatal("new personal workspace not visible to creator")
-	}
-
-	run("DELETE", prefix+"hosts/dev", proof, "", "", 409)
-	owner("PUT", "workspaces/docs/grants", `{"subject":{"kind":"client","id":"client"},"allow":true}`)
-	owner("POST", "managers", `{"username":"auditor"}`)
-	key := owner("POST", "keys", `{"id":"test","ttl":"1h","subject":{"kind":"client","id":"client"}}`)
-	var secret struct{ Data struct{ Token string } }
-	if err := json.Unmarshal(key.Body.Bytes(), &secret); err != nil || secret.Data.Token == "" {
-		t.Fatal("missing issued key")
-	}
-	run("GET", prefix+"catalog", proof, "", secret.Data.Token, 403)
-	run("POST", prefix+"hosts/dev/password-login", proof, "{}", secret.Data.Token, 403)
 	snapshot := owner("GET", "catalog", "")
 	var view struct{ Data remote.OwnerInventory }
-	if err := json.Unmarshal(snapshot.Body.Bytes(), &view); err != nil || len(view.Data.Workspaces) != 1 || len(view.Data.Hosts) != 1 || view.Data.Hosts[0].Profile == nil || len(view.Data.Workspaces[0].Readers) != 2 || len(view.Data.Managers) != 2 || len(view.Data.Keys) != 1 {
+	if err := json.Unmarshal(snapshot.Body.Bytes(), &view); err != nil || len(view.Data.Hosts) != 1 || view.Data.Hosts[0].Profile == nil {
 		t.Fatal("incomplete snapshot")
 	}
-	if strings.Contains(snapshot.Body.String(), secret.Data.Token) || strings.Contains(snapshot.Body.String(), "digest") {
+	if strings.Contains(snapshot.Body.String(), "digest") {
 		t.Fatal("credential disclosed in inventory")
 	}
 	if len(view.Data.Credentials) != 1 || view.Data.Credentials[0].Version != 2 || view.Data.Hosts[0].Profile.CredentialID != "shared" {
 		t.Fatal("missing binding in owner inventory")
 	}
-	run("POST", prefix+"credentials/shared/revoke", proof, `{"version":2}`, secret.Data.Token, 403)
 	command := `{"nodes":["dev"],"max_jumps":0}`
 	run("GET", prefix+"credentials/shared/status", "", "", webToken, 403)
-	run("GET", prefix+"credentials/shared/status", proof, "", secret.Data.Token, 403)
 	run("PUT", prefix+"vault/dev", "", command, webToken, 403)
-	run("PUT", prefix+"vault/dev", proof, command, secret.Data.Token, 403)
 	run("POST", prefix+"route-probe", "", command, webToken, 403)
-	run("POST", prefix+"route-probe", proof, command, secret.Data.Token, 403)
 	run("POST", prefix+"route-review", "", command, webToken, 403)
-	run("POST", prefix+"route-review", proof, command, secret.Data.Token, 403)
 	run("POST", prefix+"route-review", proof, `{"nodes":[],"max_jumps":0}`, "", 400)
 	var review struct{ Data remote.RouteReview }
 	if err := json.Unmarshal(owner("POST", "route-review", command).Body.Bytes(), &review); err != nil || !review.Data.Valid {
 		t.Fatal("expected valid directory review")
 	}
 	owner("POST", "credentials/shared/revoke", `{"version":2}`)
-	owner("DELETE", "keys/test", "")
-	run("GET", "/api/fkteams/remote/workspaces", "", "", secret.Data.Token, 401)
-	owner("POST", "managers/revoke", `{"username":"auditor"}`)
-	owner("PUT", "workspaces/docs/grants", `{"subject":{"kind":"client","id":"client"},"allow":false}`)
-	owner("DELETE", "workspaces/docs", "")
 	owner("DELETE", "hosts/dev", "")
 	var audit struct{ Data []remote.AuditEntry }
 	rec := owner("GET", "audit", "")
 	if err := json.Unmarshal(rec.Body.Bytes(), &audit); err != nil || len(audit.Data) < 2 || audit.Data[0].Actors[0] != (remote.Principal{Kind: "user", ID: auth.Username}) {
 		t.Fatal("missing authenticated audit actor")
 	}
-	if strings.Contains(rec.Body.String(), proof) || strings.Contains(rec.Body.String(), secret.Data.Token) {
+	if strings.Contains(rec.Body.String(), proof) {
 		t.Fatal("audit exposed credentials")
 	}
 	rec = owner("GET", fmt.Sprintf("audit?before=%d", audit.Data[0].Sequence), "")

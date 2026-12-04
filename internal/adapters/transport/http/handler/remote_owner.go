@@ -10,7 +10,6 @@ import (
 	"fkteams/internal/adapters/transport/http/origin"
 	"net/http"
 	"strconv"
-	"time"
 
 	appremote "fkteams/internal/app/remote"
 	"fkteams/internal/domain/remote"
@@ -111,20 +110,6 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 		}
 		OK(c, snapshot)
 	})
-	routes.GET("/workspaces/:id/terminal", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		entries, err := rt.RemoteCatalog.BrowserCommandActivity(c.Request.Context(), browserScope(c), c.Param("id"), c.Query("after"))
-		switch {
-		case errors.Is(err, appremote.ErrConnectFirst):
-			Fail(c, http.StatusPreconditionRequired, "请在当前浏览器连接目标服务器")
-		case errors.Is(err, port.ErrDenied):
-			Fail(c, http.StatusForbidden, "当前浏览器没有该工作空间的终端访问权")
-		case err != nil:
-			Fail(c, http.StatusInternalServerError, "无法获取命令输出")
-		default:
-			OK(c, entries)
-		}
-	})
 	routes.GET("/catalog", func(c *gin.Context) {
 		data, err := rt.RemoteCatalog.OwnerInventory(c.Request.Context())
 		if err != nil {
@@ -216,95 +201,22 @@ func (rt *Runtime) RegisterRemoteOwnerRoutes(routes *gin.RouterGroup) {
 	routes.PUT("/hosts/:id/profile", ownerMutation(func(ctx context.Context, id string, p remote.ReadProfile) error {
 		return rt.RemoteCatalog.SetReadProfile(ctx, id, p)
 	}))
-	routes.PUT("/job-policy", ownerMutation(func(ctx context.Context, _ string, p remote.JobPolicy) error {
-		if rt.WorkspaceJobs == nil {
-			return errors.New("workspace jobs unavailable")
-		}
-		return rt.WorkspaceJobs.SetJobPolicy(ctx, p)
-	}))
-	routes.POST("/workspaces/:id/root", rt.createRemoteWorkspaceRoot)
-	routes.POST("/workspaces", func(c *gin.Context) {
-		var w remote.Workspace
-		if err := c.ShouldBindJSON(&w); err != nil {
-			Fail(c, 400, "工作空间参数无效")
-			return
-		}
-		ctx := c.Request.Context()
-		if c.GetHeader("Authorization") != "" {
-			ownerResult(c, rt.RemoteCatalog.CreateWorkspace(ctx, w))
-			return
-		}
-		ownerResult(c, rt.RemoteCatalog.CreatePersonalWorkspace(ctx, w, port.AdminAuditActor(ctx)))
-	})
-	routes.PUT("/workspaces/:id/grants", ownerMutation(func(ctx context.Context, id string, req struct {
-		Subject remote.Principal `json:"subject"`
-		Allow   *bool            `json:"allow"`
-	}) error {
-		if req.Allow == nil {
-			return appremote.ErrInvalidGrant
-		}
-		return rt.RemoteCatalog.SetReadGrant(ctx, id, req.Subject, *req.Allow)
-	}))
-	routes.PUT("/workspaces/:id/edit-grants", ownerMutation(func(ctx context.Context, id string, req struct {
-		User  string `json:"user"`
-		Allow *bool  `json:"allow"`
-	}) error {
-		if req.Allow == nil {
-			return appremote.ErrInvalidGrant
-		}
-		return rt.RemoteCatalog.SetEditGrant(ctx, id, req.User, *req.Allow)
-	}))
 	routes.POST("/hosts/:id/remove", func(c *gin.Context) {
 		var req struct {
-			Address    string             `json:"address" binding:"required"`
-			Workspaces []remote.Workspace `json:"workspaces" binding:"required"`
+			Address string `json:"address" binding:"required"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			Fail(c, 400, "请确认要删除的连接及工作空间")
+			Fail(c, 400, "请确认要删除的连接")
 			return
 		}
-		if err := rt.RemoteCatalog.RemoveConnection(c.Request.Context(), remote.Host{ID: c.Param("id"), Address: req.Address}, req.Workspaces); err != nil {
+		if err := rt.RemoteCatalog.RemoveConnection(c.Request.Context(), remote.Host{ID: c.Param("id"), Address: req.Address}); err != nil {
 			Fail(c, 409, "连接或关联配置已变更，请刷新连接列表后重新确认")
 			return
 		}
 		OK(c, nil)
 	})
 	routes.DELETE("/hosts/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.DeleteHost(ctx, id) }))
-	routes.DELETE("/workspaces/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.DeleteWorkspace(ctx, id) }))
-	routes.POST("/managers", ownerMutation(func(ctx context.Context, _ string, p struct {
-		Username string `json:"username"`
-	}) error {
-		return rt.RemoteCatalog.SetManager(ctx, p.Username, true)
-	}))
-	// 主体 ID 可以包含斜线，撤销管理权限时也从 JSON 接收用户名。
-	routes.POST("/managers/revoke", ownerMutation(func(ctx context.Context, _ string, p struct {
-		Username string `json:"username"`
-	}) error {
-		return rt.RemoteCatalog.SetManager(ctx, p.Username, false)
-	}))
-	routes.POST("/keys", func(c *gin.Context) {
-		var req struct {
-			ID      string           `json:"id"`
-			Subject remote.Principal `json:"subject"`
-			TTL     string           `json:"ttl"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			Fail(c, 400, "凭据参数无效")
-			return
-		}
-		ttl, err := time.ParseDuration(req.TTL)
-		if err != nil || ttl < time.Second {
-			Fail(c, 400, "有效期至少为 1 秒，例如 24h")
-			return
-		}
-		token, err := rt.RemoteCatalog.IssueReadKey(c.Request.Context(), req.ID, req.Subject, ttl)
-		if err != nil {
-			Fail(c, 409, "签发失败，请检查凭据 ID 是否唯一、主体是否有效")
-			return
-		}
-		OK(c, gin.H{"token": token})
-	})
-	routes.DELETE("/keys/:id", ownerAction(func(ctx context.Context, id string) error { return rt.RemoteCatalog.RevokeReadKey(ctx, id) }))
+
 }
 
 func ownerMutation[T any](apply func(context.Context, string, T) error) gin.HandlerFunc {
@@ -324,7 +236,7 @@ func ownerAction(apply func(context.Context, string) error) gin.HandlerFunc {
 
 func ownerResult(c *gin.Context, err error) {
 	if err != nil {
-		Fail(c, 409, "操作未保存，请检查输入、资源 ID 和关联的工作空间")
+		Fail(c, 409, "操作未保存，请检查输入、资源 ID 和关联的 SSH 配置")
 		return
 	}
 	OK(c, nil)

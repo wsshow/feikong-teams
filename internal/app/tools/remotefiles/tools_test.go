@@ -12,11 +12,11 @@ import (
 
 func TestReadFileContinuesAtCharacterBoundaryAndRejectsVersionChanges(t *testing.T) {
 	data := []byte(strings.Repeat("文", 7000))
-	if got := describeFile(nil, port.ErrFileTooLarge, fileInput{}); !strings.Contains(got.ErrorMessage, "start_download") {
+	if got := describeFile(nil, port.ErrFileTooLarge, fileInput{}); !strings.Contains(got.ErrorMessage, "1 MiB") {
 		t.Fatal("missing large-file fallback")
 	}
-	first := describeFile(data, nil, fileInput{WorkspaceID: "w", Path: "f"})
-	if first.NextPage == nil || first.NextTool != "remote_file" || first.NextAction != "read" || first.Version != "" || !utf8.ValidString(first.Text) || first.NextPage.Path != "f" || first.NextPage.WorkspaceID != "w" {
+	first := describeFile(data, nil, fileInput{HostID: "server", Path: "/f"})
+	if first.NextPage == nil || first.NextTool != "remote_file" || first.NextAction != "read" || first.Version != "" || !utf8.ValidString(first.Text) || first.NextPage.Path != "/f" || first.NextPage.HostID != "server" {
 		t.Fatal("invalid first page")
 	}
 	last := describeFile(data, nil, *first.NextPage)
@@ -60,7 +60,7 @@ func TestGroupValidatesOneOperationBeforeDispatch(t *testing.T) {
 }
 
 func TestPublicSchemaExposesTypedRemoteOperations(t *testing.T) {
-	tools, err := GetTools("remote", "", nil)
+	tools, err := GetTools("remote")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestPublicSchemaExposesTypedRemoteOperations(t *testing.T) {
 			count++
 		}
 	}
-	if count != 39 {
-		t.Fatalf("expected 39 operations, found %d", count)
+	if count != 12 {
+		t.Fatalf("expected 12 operations, found %d", count)
 	}
 }

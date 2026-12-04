@@ -77,11 +77,10 @@ func RegisterWithProcesses(mcpProvider toolport.MCPProvider, documents storagepo
 	registry.RegisterMCPProvider(mcpProvider)
 
 	taskService := apptask.NewService(taskstore.NewStore(documents, filepath.Join(appdata.Dir(), "assistant", "tasks.json")))
-	downloads := remotefiles.NewTransfers(documents, filepath.Join(appdata.Dir(), "remote-downloads"))
 	registrations := []apptools.ToolGroupRegistration{
-		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程服务器", Description: "查询服务器、管理服务和文件、传输数据及运行后台作业。", Category: "文件", Builtin: true, IncludedTools: remotefiles.ToolNames()},
+		{Info: apptools.ToolGroupInfo{Name: "remote", DisplayName: "远程服务器", Description: "浏览已连接服务器、读取文件和执行诊断。", Category: "文件", Builtin: true, IncludedTools: remotefiles.ToolNames()},
 			Factory: func(ctx apptools.ToolResolveContext) ([]runtimeport.Tool, error) {
-				return remotefiles.GetTools(ctx.AgentID, ctx.WorkspaceDir, downloads)
+				return remotefiles.GetTools(ctx.AgentID)
 			}},
 		{
 			Info:    apptools.ToolGroupInfo{Name: "tasks", DisplayName: "持续任务", Description: "保存用户目标、进展、下一步和交付结果，支持跨回合续办。", Category: "协作", Builtin: true, IncludedTools: []string{"task_list", "task_save"}},

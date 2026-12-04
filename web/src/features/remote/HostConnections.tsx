@@ -39,7 +39,7 @@ export function EditConnection({host, save}: {host:Host; save:(address:string)=>
     }
   }}>
     <AddressFields address={host.address.slice(0,separator).replace(/^\[|\]$/g,"")} port={host.address.slice(separator+1)}/>
-    <p className="text-sm text-muted-foreground">更改地址后，关联的工作空间将使用新地址，已有连接会断开。</p>
+    <p className="text-sm text-muted-foreground">更改地址会断开已有连接。</p>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <Button type="submit">保存连接</Button>
   </form>;
@@ -72,13 +72,11 @@ export function NewConnection({hosts, add, onSaved, onConnected}: {
     </div>}/>;
 }
 
-export type HostAction = "浏览文件" | "连接" | "断开" | "编辑" | "工作空间" | "删除";
-export function HostConnections({hosts, connected, workspaces, onAction, onOpen, onAdd, onSettings}: {
+export type HostAction = "浏览文件" | "连接" | "断开" | "编辑" | "删除";
+export function HostConnections({hosts, connected, onAction, onAdd, onSettings}: {
   hosts: Host[];
   connected: string[];
-  workspaces: { id: string; host_id: string }[];
   onAction: (action:HostAction, host:string) => void;
-  onOpen: (id:string) => void;
   onAdd: () => void;
   onSettings: () => void;
 }) {
@@ -99,17 +97,15 @@ export function HostConnections({hosts, connected, workspaces, onAction, onOpen,
       <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_16rem] gap-4 border-b bg-muted/35 px-4 py-2 text-xs text-muted-foreground lg:grid"><span>连接 / 地址</span><span>文件</span><span>操作</span></div>
       <ul className="divide-y">{matches.map(host => {
         const live = connected.includes(host.id);
-        const spaces = workspaces.filter(w => w.host_id === host.id);
         return <li key={host.id} aria-label={host.id} className="grid min-w-0 items-center gap-3 px-4 py-3 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_16rem]">
           <div className="flex min-w-0 items-center gap-3"><Server aria-hidden="true" className="size-5 shrink-0 text-muted-foreground"/>
             <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><strong className="break-all text-sm">{host.id}</strong>
               {live && <span className="text-xs text-primary">已连接</span>}</div><p className="break-all font-mono text-xs text-muted-foreground">{host.address}</p></div>
           </div>
-          <div className="flex min-w-0 flex-wrap gap-x-3">{live && <Button size="sm" variant="secondary" onClick={()=>onAction("浏览文件",host.id)}>浏览文件</Button>}{spaces.map(w=><button type="button" className="min-h-8 break-all text-sm text-primary hover:underline" key={w.id} onClick={()=>onOpen(w.id)}>{w.id}</button>)}</div>
+          <div className="flex min-w-0 flex-wrap gap-x-3">{live && <Button size="sm" variant="secondary" onClick={()=>onAction("浏览文件",host.id)}>浏览文件</Button>}</div>
           <div className="flex flex-wrap gap-1">
             <Button size="sm" variant={live ? "outline" : "secondary"} onClick={()=>onAction(live ? "断开":"连接",host.id)}>{live ? "断开":"连接"}</Button>
             <Button size="sm" variant="ghost" onClick={()=>onAction("编辑",host.id)}>编辑</Button>
-            <Button size="sm" variant="ghost" onClick={()=>onAction("工作空间",host.id)}>共享目录</Button>
             <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={()=>onAction("删除",host.id)}>删除</Button>
           </div>
         </li>;

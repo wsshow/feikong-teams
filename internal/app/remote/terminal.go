@@ -334,7 +334,6 @@ func (c *Catalog) bindTerminalTask(ctx context.Context, host, id, control, task 
 	a.connections = map[browserKey]*browserLease{key: lease}
 	a.terminal = t
 	a.terminalTaskID = task
-	a.jobs = nil
 	valid := a.valid
 	a.valid = func() bool { return ctx.Err() == nil && valid() }
 	release := func() {

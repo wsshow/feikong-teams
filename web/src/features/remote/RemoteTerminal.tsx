@@ -12,7 +12,7 @@ interface CommandActivity {
   truncated?: boolean;
 }
 
-export function RemoteTerminal({ workspace }: { workspace: { id: string; host_id: string; root: string } }) {
+export function RemoteTerminal({ host }: { host: string }) {
   const [records, setRecords] = useState<CommandActivity[]>();
   const [error, setError] = useState("");
   const viewport = useRef<HTMLDivElement>(null);
@@ -25,7 +25,7 @@ export function RemoteTerminal({ workspace }: { workspace: { id: string; host_id
     async function update() {
       try {
         const data = await get<{ revision: string; items: CommandActivity[] | null }>(
-          `/api/fkteams/remote/admin/${workspace.id ? "workspaces/"+encodeURIComponent(workspace.id) : "hosts/"+encodeURIComponent(workspace.host_id)}/terminal?after=${encodeURIComponent(revision)}`,
+          `/api/fkteams/remote/admin/hosts/${encodeURIComponent(host)}/terminal?after=${encodeURIComponent(revision)}`,
           { signal: controller.signal, cache: "no-store" },
         );
         if (!controller.signal.aborted) {
@@ -45,7 +45,7 @@ export function RemoteTerminal({ workspace }: { workspace: { id: string; host_id
     }
     void update();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [workspace.id,workspace.host_id]);
+  }, [host]);
 
   useEffect(() => {
     if (following.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
@@ -53,8 +53,7 @@ export function RemoteTerminal({ workspace }: { workspace: { id: string; host_id
 
   return <section aria-label="助手命令输出" className="overflow-hidden rounded-xl border">
     <header className="flex flex-wrap items-baseline justify-between gap-2 border-b bg-muted/30 px-4 py-3">
-      <h2 className="font-semibold">{workspace.host_id}</h2>
-      <span className="break-all font-mono text-sm text-muted-foreground">{workspace.root}</span>
+      <h2 className="font-semibold">{host}</h2>
     </header>
     <div ref={viewport} tabIndex={0} aria-label="终端记录" className="h-[min(58vh,36rem)] overflow-auto p-4 font-mono text-sm leading-relaxed"
       onScroll={event => { const el = event.currentTarget; following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 32; }}>

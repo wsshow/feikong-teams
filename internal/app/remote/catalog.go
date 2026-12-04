@@ -130,18 +130,18 @@ func (c *Catalog) DeleteHost(ctx context.Context, id string) error {
 	return nil
 }
 
-// RemoveConnection 移除已确认的连接及工作空间登记，并中止使用旧登记的读取。
-func (c *Catalog) RemoveConnection(ctx context.Context, host domain.Host, spaces []domain.Workspace) error {
+// RemoveConnection 移除已确认的连接及遗留目录登记，并中止使用旧连接的读取。
+func (c *Catalog) RemoveConnection(ctx context.Context, host domain.Host) error {
 	if !resourceID.MatchString(host.ID) || host.Address == "" {
 		return errors.New("invalid host")
 	}
-	for _, w := range spaces {
-		if w.HostID != host.ID || !resourceID.MatchString(w.ID) || w.Root == "" {
-			return errors.New("invalid workspace confirmation")
-		}
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	spaces, err := c.store.Workspaces(ctx, nil)
+	if err != nil {
+		return err
+	}
+	spaces = slices.DeleteFunc(spaces, func(w domain.Workspace) bool { return w.HostID != host.ID })
 	if err := c.store.RemoveConnection(ctx, host, spaces); err != nil {
 		return err
 	}

@@ -28,11 +28,11 @@ func WithBrowserScope(ctx context.Context, scope string) context.Context {
 	return context.WithValue(ctx, browserScopeKey{}, scope)
 }
 
-// ErrConnectFirst 表示用户已有工作空间权限，需要连接远端服务器才能读取文件。
-var ErrConnectFirst = errors.New("workspace requires an interactive SSH connection")
+// ErrConnectFirst 表示操作需要本浏览器已连接目标服务器。
+var ErrConnectFirst = errors.New("an interactive SSH connection is required")
 
-// ErrBrowserRoute 表示此主机的工作空间必须按已绑定的路线连接。
-var ErrBrowserRoute = errors.New("workspace host has a configured route")
+// ErrBrowserRoute 表示此主机已绑定路线，无法直接登录。
+var ErrBrowserRoute = errors.New("host has a configured route")
 
 const browserIdle = 15 * time.Minute
 
@@ -140,26 +140,6 @@ func (c *Catalog) fileTarget(ctx context.Context, id string, chain []domain.Prin
 		return target, nil, ErrConnectFirst
 	}
 	return target, nil, nil
-}
-
-// BrowserCommandActivity 查询该管理员此次浏览器连接的命令快照，轮询不延长租约。
-func (c *Catalog) BrowserCommandActivity(ctx context.Context, scope, id, after string) (*domain.TerminalSnapshot, error) {
-	user := port.AdminAuditActor(ctx)
-	if user.Kind != "user" || !validPrincipal(user) || !resourceID.MatchString(id) || scope == "" {
-		return nil, port.ErrDenied
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	target, err := c.store.BrowserReadTarget(ctx, id, user)
-	if err != nil {
-		return nil, err
-	}
-	lease := c.browsers[browserKey{scope, target.Workspace.HostID}]
-	if lease == nil || target.RouteID != "" || lease.address != target.Address || time.Since(lease.touched) >= browserIdle {
-		return nil, ErrConnectFirst
-	}
-	result := lease.files.CommandActivity(target.Workspace, after)
-	return &result, nil
 }
 
 // connectedHostTarget 只解析本次网页登录的连接。调用方持有目录锁。

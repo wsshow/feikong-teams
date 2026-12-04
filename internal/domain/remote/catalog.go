@@ -14,11 +14,9 @@ type Workspace struct {
 	Root   string `json:"root"`
 }
 
-// FileCapabilities 报告服务器声明的文件扩展和用户当前的应用内编辑权。
+// FileCapabilities 报告服务器声明的文件扩展和连接能力。
 type FileCapabilities struct {
 	SSHExec            string   `json:"ssh_exec"`
-	BuildProfiles      []string `json:"build_profiles,omitempty"`
-	BuildProbe         string   `json:"build_probe,omitempty"`
 	TerminalMode       string   `json:"terminal_mode"`
 	GeneralShell       bool     `json:"general_shell"`
 	InteractivePTY     bool     `json:"interactive_pty"`
@@ -29,10 +27,9 @@ type FileCapabilities struct {
 	AtomicCreate       bool     `json:"atomic_create"`
 	AtomicReplace      bool     `json:"atomic_replace"`
 	DiskStats          bool     `json:"disk_stats"`
-	TextEditGranted    bool     `json:"text_edit_granted"`
 }
 
-// HostInfo 描述当前连接的账号、工作空间磁盘和可用的运行时间信息。
+// HostInfo 描述当前连接的账号、磁盘和可用的运行时间信息。
 type HostInfo struct {
 	OutputContinuation
 	Metrics           *SystemMetrics `json:"metrics,omitempty"`
@@ -41,7 +38,7 @@ type HostInfo struct {
 	Services          []string       `json:"services,omitempty"`
 	DetailUnavailable bool           `json:"detail_unavailable,omitempty"`
 	DetailTruncated   bool           `json:"detail_truncated,omitempty"`
-	Workspace         Workspace      `json:"workspace"`
+	HostID            string         `json:"host_id"`
 	User              string         `json:"user"`
 	Uptime            string         `json:"uptime,omitempty"`
 	Disk              *DiskSpace     `json:"disk,omitempty"`

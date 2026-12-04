@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"fkteams/internal/app/execution"
 	appremote "fkteams/internal/app/remote"
@@ -45,12 +44,7 @@ func remoteCommand(opts Options) *ucli.Command {
 			return nil
 		}}
 	}
-	access := func(allow bool) func(context.Context, *appremote.Catalog, []string) (any, error) {
-		return func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
-			return nil, c.SetReadGrant(ctx, a[0], remote.Principal{Kind: a[1], ID: a[2]}, allow)
-		}
-	}
-	return &ucli.Command{Name: "remote", Usage: "管理远程资源目录与读取授权", Commands: []*ucli.Command{
+	return &ucli.Command{Name: "remote", Usage: "管理远程 SSH 连接和凭据", Commands: []*ucli.Command{
 		sub("route-review", "静态检查有序路线，末项为目标主机", "MAX_JUMPS ORDERED_HOST_IDS_CSV", 2, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			limit, err := strconv.Atoi(a[0])
 			if err != nil {
@@ -95,35 +89,6 @@ func remoteCommand(opts Options) *ucli.Command {
 		sub("host-remove", "移除未使用的主机", "HOST_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
 			return nil, c.DeleteHost(ctx, a[0])
 		}),
-		sub("workspace-add", "登记远程工作空间", "WORKSPACE_ID HOST_ID ROOT", 3, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
-			return nil, c.CreateWorkspace(ctx, remote.Workspace{ID: a[0], HostID: a[1], Root: a[2]})
-		}),
-		sub("workspace-list", "查看工作空间", "", 0, func(ctx context.Context, c *appremote.Catalog, _ []string) (any, error) { return c.Inventory(ctx) }),
-		sub("workspace-remove", "移除工作空间及其授权", "WORKSPACE_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
-			return nil, c.DeleteWorkspace(ctx, a[0])
-		}),
-		sub("issue-read-key", "签发仅可读取授权工作空间的限时凭据", "KEY_ID user|client SUBJECT TTL", 4, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
-			ttl, err := time.ParseDuration(a[3])
-			if err != nil {
-				return nil, err
-			}
-			token, err := c.IssueReadKey(ctx, a[0], remote.Principal{Kind: a[1], ID: a[2]}, ttl)
-			if err != nil {
-				return nil, err
-			}
-			return struct {
-				Token string `json:"token"`
-			}{token}, nil
-		}),
-		sub("revoke-read-key", "撤销指定只读凭据", "KEY_ID", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
-			return nil, c.RevokeReadKey(ctx, a[0])
-		}),
-		sub("manager-add", "允许某个 Web 用户管理远程工作空间读取授权", "USERNAME", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
-			return nil, c.SetManager(ctx, a[0], true)
-		}),
-		sub("manager-remove", "撤销 Web 用户的授权管理权限", "USERNAME", 1, func(ctx context.Context, c *appremote.Catalog, a []string) (any, error) {
-			return nil, c.SetManager(ctx, a[0], false)
-		}),
 		sub("audit", "分页查询操作审计，0 表示最新一页", "BEFORE_SEQUENCE", 1, func(ctx context.Context, c *appremote.Catalog, args []string) (any, error) {
 			before, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil {
@@ -131,7 +96,5 @@ func remoteCommand(opts Options) *ucli.Command {
 			}
 			return c.AuditBefore(ctx, before)
 		}),
-		sub("grant-read", "授予读取权限", "WORKSPACE_ID user|agent|client SUBJECT", 3, access(true)),
-		sub("revoke-read", "撤销读取权限", "WORKSPACE_ID user|agent|client SUBJECT", 3, access(false)),
 	}}
 }

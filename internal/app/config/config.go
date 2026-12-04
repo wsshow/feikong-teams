@@ -983,7 +983,7 @@ func GenerateExample() error {
 				{
 					ID:          "remote",
 					Name:        "远程运维",
-					Description: "读取已授权的远程工作空间资料。",
+					Description: "浏览已连接的远程服务器并读取文件。",
 					Prompt:      "",
 					Tools:       []string{"remote"},
 					Enabled:     false,

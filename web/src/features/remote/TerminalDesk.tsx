@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { get, post, put } from "@/api/client";
 import { errorMessage } from "@/lib/errors";
 import { ShellViewport } from "./ShellViewport";
-import { TerminalHistory, type HistoryWorkspace } from "./TerminalHistory";
+import { TerminalHistory } from "./TerminalHistory";
 import "./terminal-desk.css";
 import { TerminalAssistant } from "./TerminalAssistant";
 import { TerminalTab } from "./TerminalTab";
@@ -28,7 +28,6 @@ function TerminalPane({
   navigation,
   onInfo,
   onPending,
-  spaces,
 }: {
   info: TerminalInfo;
   focused: boolean;
@@ -37,7 +36,6 @@ function TerminalPane({
   navigation?: ReactNode;
   onInfo: (info: TerminalInfo) => void;
   onPending: (waiting: boolean) => void;
-  spaces: HistoryWorkspace[];
 }) {
   const assistant = Boolean(info.control || info.task);
   const [collapsed, setCollapsed] = useState(false);
@@ -106,7 +104,7 @@ function TerminalPane({
               助手对话
             </Button>
           )}
-          <TerminalHistory host={info.host} spaces={spaces} />
+          <TerminalHistory host={info.host} />
           <Button
             size="sm"
             variant="ghost"
@@ -151,13 +149,11 @@ function TerminalPane({
 export function TerminalDesk({
   hosts,
   preferred,
-  spaces,
   visible,
   connect,
 }: {
   hosts: string[];
   preferred: string;
-  spaces: HistoryWorkspace[];
   visible: boolean;
   connect: () => void;
 }) {
@@ -412,7 +408,7 @@ export function TerminalDesk({
         {(splitVisible || !current) && (
           <div className="terminal-pane-bar">
             {shellTabs}
-            {!current && (spaces.length > 0 || host) && <TerminalHistory host={host} spaces={spaces} />}
+            {!current && host && <TerminalHistory host={host} />}
           </div>
         )}
         {openingHost && (
@@ -450,7 +446,6 @@ export function TerminalDesk({
                 onPending={(value) =>
                   setWaiting((prev) => (prev[item.id] === value ? prev : { ...prev, [item.id]: value }))
                 }
-                spaces={spaces}
               />
             </div>
           ))}

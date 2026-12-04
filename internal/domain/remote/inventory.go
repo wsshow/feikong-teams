@@ -24,15 +24,10 @@ type AgentCredential struct {
 
 // OwnerInventory 是同一时刻的远程资源目录快照。
 type OwnerInventory struct {
-	JobPolicy     JobPolicy         `json:"job_policy"`
-	Editors       []EditorGrant     `json:"editors"`
 	Routes        []Route           `json:"routes"`
 	VaultProfiles []VaultProfile    `json:"vault_profiles"`
 	Credentials   []AgentCredential `json:"credentials"`
 	Hosts         []ManagedHost     `json:"hosts"`
-	Workspaces    []WorkspaceGrants `json:"workspaces"`
-	Managers      []string          `json:"managers"`
-	Keys          []ReadKeyInfo     `json:"keys"`
 }
 
 // SignerStatus 是已登记身份在服务端 SSH Agent 中的公开状态。

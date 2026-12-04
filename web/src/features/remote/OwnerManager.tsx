@@ -14,7 +14,6 @@ import { errorMessage } from "@/lib/errors";
 
 import { ProbeVault, VaultKey, encodeBytes, type VaultProfile } from "./ProbeVault";
 
-import { WorkspaceSetup } from "./WorkspaceSetup";
 
 interface Subject { kind: string; id: string }
 interface Credential { id: string; fingerprint: string; version: number; revoked: boolean }
@@ -22,14 +21,10 @@ interface Profile { credential_id?: string; username: string; host_key: string; 
 interface Inventory {
   current_user: string;
   connected_hosts?: string[];
-  job_policy?: {parallel:number;quota:number;revision:number};
   routes?: StoredRoute[];
   credentials: Credential[];
   vault_profiles?: VaultProfile[];
   hosts: { id: string; address: string; saved_user?:string; profile?: Profile }[];
-  editors?: {workspace: string; user: string}[];
-  workspaces: { workspace: { id: string; host_id: string; root: string }; readers: Subject[] }[];
-  keys: { id: string; subject: Subject; expires: number }[];
 }
 interface Entry { sequence: number; at: string; action: string; resource: string; actors: Subject[]; subject?: Subject; outcome: string }
 const subjectNames: Record<string, string> = { user: "用户", client: "客户端", agent: "智能体", system: "系统" };
@@ -38,9 +33,6 @@ function field(form: FormData, key: string) { return String(form.get(key) || "")
 
 function Text({ name, label, value = "", placeholder }: { name: string; label: string; value?: string; placeholder?: string }) {
   return <label className="grid min-w-0 gap-1 text-sm">{label}<Input name={name} required defaultValue={value} placeholder={placeholder} /></label>;
-}
-function Kind({ agent = false }: { agent?: boolean }) {
-  return <Choice label="主体类型" name="kind" options={agent ? ["user", "agent", "client"] : ["user", "client"]} labels={subjectNames}/>;
 }
 function Edit({ title, submit, children }: { title: string; submit: (data: FormData) => Promise<boolean>; children: ReactNode }) {
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -72,17 +64,14 @@ function ProfileIdentity({ profile, credentials }: { profile?: Profile; credenti
   </>;
 }
 
-export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", externalSection, onDismiss }: {
-  onChanged: () => void; onOpen: (id: string) => void; onOpenHost:(id:string)=>void; initialHost?: string;
-  externalSection?: string; onDismiss?: () => void;
-}) {
+export function OwnerManager({ onChanged, onOpenHost }: { onChanged: () => void; onOpenHost: (id: string) => void }) {
   const {confirm, dialog} = useConfirmAction();
   const [vaultKey,setVaultKey]=useState<Uint8Array>();
   useEffect(()=>()=>{vaultKey?.fill(0);},[vaultKey]);
   const [inventory, setInventory] = useState<Inventory>();
-  const [section, setSection] = useState(externalSection || "");
+  const [section, setSection] = useState("");
   const [showNav, setShowNav] = useState(false);
-  const [chosenHost, setChosenHost] = useState(initialHost);
+  const [chosenHost, setChosenHost] = useState("");
   const [probeSession,setProbeSession]=useState("");
   useEffect(() => () => {
     if (!probeSession) return;
@@ -91,7 +80,6 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
       headers:{"X-Fkteams-Probe-Session":probeSession},
     }).catch(() => {});
   },[probeSession]);
-  const [issued, setIssued] = useState("");
   const [entries, setEntries] = useState<Entry[]>();
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -124,7 +112,7 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
     } catch (cause) {
       if (!controller.signal.aborted) {
         if (cause instanceof APIError && [401, 403].includes(cause.status)) {
-          setInventory(undefined); setVaultKey(undefined); setProbeSession(""); setIssued(""); setEntries(undefined);
+          setInventory(undefined); setVaultKey(undefined); setProbeSession(""); setEntries(undefined);
         }
         setError(errorMessage(cause));
       }
@@ -137,9 +125,8 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
     return run(async signal => {
       const payload = prepare ? await prepare(signal) : body;
       signal.throwIfAborted();
-      const result = await call<{token: string} | null>(signal, path, method, payload);
+      await call(signal, path, method, payload);
       if (signal.aborted) return;
-      if (result?.token) setIssued(result.token);
       setMessage("已保存");
       onChanged();
       const data = await call<Inventory>(signal, "catalog");
@@ -179,22 +166,14 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
   }
   function close() {
     running.current?.abort();
-    setVaultKey(undefined); setProbeSession(""); setIssued(""); setEntries(undefined);
-    setSection(""); setMessage(""); setError(""); onDismiss?.();
+    setVaultKey(undefined); setProbeSession(""); setEntries(undefined);
+    setSection(""); setMessage(""); setError("");
   }
   const host = inventory?.hosts.find(h => h.id === chosenHost);
-  const linked = inventory?.workspaces.filter(item => item.workspace.host_id === chosenHost) || [];
   const routes = inventory?.routes?.filter(r => r.targets?.includes(chosenHost) || r.prefix?.includes(chosenHost)) || [];
-  const readable = inventory?.workspaces.filter(w => w.readers.some(p => p.kind === "user" && p.id === inventory.current_user)).map(w=>w.workspace) || [];
   function onAction(action: HostAction, id:string) {
     if(action==="浏览文件"){onOpenHost(id);return;}
     if (action === "断开") { void mutate("hosts/" + encodeURIComponent(id) + "/disconnect","POST"); return; }
-    if (action === "连接" && inventory?.routes?.some(r=>r.targets.includes(id))) {
-      const spaces = readable.filter(w=>w.host_id===id);
-      if (spaces.length===1) onOpen(spaces[0].id);
-      else open("工作空间",id);
-      return;
-    }
     const saved=inventory?.hosts.find(h=>h.id===id);
     if(action==="连接" && (saved?.saved_user || saved?.profile && !inventory?.vault_profiles?.some(v=>v.host_id===id))){
       void run(async signal=>{
@@ -218,12 +197,12 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
     : <p role="status" className="text-sm text-muted-foreground">正在读取连接…</p>;
   const title = showNav ? "远程设置" : chosenHost ? (section === "读取身份" ? "编辑" : section) + " · " + chosenHost : section;
   return <>
-    {!externalSection && <fieldset className="min-w-0 space-y-3" disabled={busy}>
+    <fieldset className="min-w-0 space-y-3" disabled={busy}>
       {inventory ? <HostConnections hosts={inventory.hosts} connected={inventory.connected_hosts || []}
-        workspaces={readable} onOpen={onOpen} onAction={onAction}
-        onAdd={()=>open("新建 SSH 连接")} onSettings={()=>open("工作空间","",true)}/> : loading}
+        onAction={onAction}
+        onAdd={()=>open("新建 SSH 连接")} onSettings={()=>open("跳板与路线","",true)}/> : loading}
       {!section && feedback}
-    </fieldset>}
+    </fieldset>
     <Dialog open={!!section} title={title} className={showNav ? "h-[44rem] max-w-6xl" : "max-w-xl"}
       closeDisabled={busy && !showNav} onOpenChange={close}>
       {!inventory ? loading : <fieldset disabled={busy} className={showNav ? "grid min-w-0 gap-5 md:grid-cols-[12rem_minmax(0,1fr)]" : "min-w-0"} aria-busy={busy}>
@@ -243,7 +222,7 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
           if(address===host.address || await mutate(`hosts/${encodeURIComponent(host.id)}`,"PUT",{previous_address:host.address,address})) close();
         }}/></>}
         {section === "读取身份" && host && <>
-          <p className="text-sm text-muted-foreground">后台作业、智能体和跳板路线使用此身份。密码登录可以直接在列表中点「连接」。</p>
+          <p className="text-sm text-muted-foreground">智能体和跳板路线使用此身份。密码登录可以直接在列表中点「连接」。</p>
           <Edit key={JSON.stringify(host.profile)} title="保存读取身份" submit={async f => {
             if(!field(f,"host_key")){setError("请先获取服务器主机指纹");return false;}
             const saved=await mutate(`hosts/${encodeURIComponent(host.id)}/profile`,"PUT",Object.fromEntries(f));
@@ -261,11 +240,9 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
             <ul className="list-inside list-disc text-sm">{routes.map(r=><li key={r.id}>{r.id}</li>)}</ul>
             <Button onClick={()=>open("跳板与路线","",true)}>管理路线</Button></>
             : <><p className="text-sm">将从非空小队移除此 SSH 连接及其登录配置。远程服务器上的文件会保留。</p>
-              {linked.length>0 && <><p className="text-sm font-medium">同时移除以下工作空间登记及其访问权限</p>
-                <ul className="divide-y rounded-lg border px-3">{linked.map(({workspace:w})=><li key={w.id} className="break-all py-2 text-sm">{w.id} · {w.root}</li>)}</ul></>}
               <div className="flex justify-end gap-2"><Button variant="outline" onClick={close}>取消</Button>
                 <Button variant="destructive" onClick={async()=>{
-                  const removed=await mutate(`hosts/${encodeURIComponent(host.id)}/remove`,"POST",{address:host.address,workspaces:linked.map(w=>w.workspace)});
+                  const removed=await mutate(`hosts/${encodeURIComponent(host.id)}/remove`,"POST",{address:host.address});
                   if(removed) close();
                 }}>确认删除</Button></div></>}
         </>}
@@ -323,48 +300,6 @@ export function OwnerManager({ onChanged, onOpen, onOpenHost, initialHost = "", 
               </>}
             </Disclosure>;
           })}
-        </>}
-        {section === "工作空间" && <>
-          {inventory.hosts.length === 0 ? <Button onClick={() => open("新建 SSH 连接")}>添加服务器</Button> :
-            <WorkspaceSetup hosts={host ? [host] : inventory.hosts} preferredHost={chosenHost} existing={inventory.workspaces.map(item => item.workspace)}
-              create={async w => {
-                const saved = await run(async signal => { await call(signal, "workspaces", "POST", w); });
-                if (saved) {close(); onOpen(w.id);}
-              }}/>}
-          {(host ? linked : inventory.workspaces).map(({workspace:w, readers}) => {
-            const canRead = readers.some(p => p.kind === "user" && p.id === inventory.current_user);
-            return <article key={w.id} className="space-y-3 border-t py-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0"><h3 className="break-all font-medium">{w.id}</h3><p className="break-all text-sm text-muted-foreground">{w.host_id} · {w.root}</p></div>
-                {canRead ? <Button variant="outline" onClick={() => {close(); onOpen(w.id);}}>打开工作空间</Button> :
-                  <Button onClick={() => void mutate(`workspaces/${encodeURIComponent(w.id)}/grants`, "PUT", {subject:{kind:"user",id:inventory.current_user},allow:true})}>允许我访问</Button>}
-              </div>
-              <Disclosure title="共享与权限">
-            <div className="mt-3 space-y-2"><Edit title="授予读取权限" submit={f => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:Object.fromEntries(f),allow:true})}>
-              <Kind agent/><Text name="id" label="主体 ID"/>
-            </Edit>{readers.map(p => <div key={JSON.stringify(p)} className="flex flex-wrap items-center justify-between gap-2">{who(p)}
-              {remove("撤销读取权限",`撤销 ${who(p)} 对 ${w.id} 的读取权限？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}/grants`,"PUT",{subject:p,allow:false}))}</div>)}
-            {readers.filter(p => p.kind === "user").map(p => {
-              const enabled = inventory.editors?.some(g => g.workspace === w.id && g.user === p.id) ?? false;
-              return <button key={p.id} className="block min-h-11 underline" onClick={() => void mutate(`workspaces/${encodeURIComponent(w.id)}/edit-grants`,"PUT",{user:p.id,allow:!enabled})}>{enabled ? "撤销" : "授予"} {p.id} 的文本编辑权限</button>;
-            })}
-            {remove("删除工作空间",`删除工作空间 ${w.id} 及其全部读取授权？`,() => mutate(`workspaces/${encodeURIComponent(w.id)}`,"DELETE"))}</div>
-              </Disclosure>
-            </article>;
-          })}
-        </>}
-        {section === "作业限制" && inventory.job_policy && <Edit key={inventory.job_policy.revision} title="保存作业限制" submit={f =>
-          mutate("job-policy","PUT",{parallel:Number(f.get("parallel")),quota:Number(f.get("quota")),revision:inventory.job_policy!.revision})}>
-          <label className="grid gap-1 text-sm">实例并行作业数<Input type="number" name="parallel" min={1} max={8} defaultValue={inventory.job_policy.parallel} required/></label>
-          <label className="grid gap-1 text-sm">每用户待处理作业上限<Input type="number" name="quota" min={1} max={512} defaultValue={inventory.job_policy.quota} required/></label>
-        </Edit>}
-        {section === "只读访问凭据" && <>
-          <Edit title="签发只读凭据" submit={f => mutate("keys","POST",{id:field(f,"id"),ttl:field(f,"ttl"),subject:{kind:field(f,"kind"),id:field(f,"subject")}})}>
-            <Text name="id" label="凭据 ID"/><Kind/><Text name="subject" label="主体 ID"/><Text name="ttl" label="有效期" value="24h"/>
-          </Edit>
-          {issued && <div role="status" className="space-y-2"><label className="block text-sm">新凭据（仅显示一次，请复制）<Input readOnly value={issued} onFocus={e => e.target.select()} /></label><Button variant="outline" onClick={() => setIssued("")}>已保存，隐藏凭据</Button></div>}
-          {inventory.keys.map(k => <div key={k.id} className="flex flex-wrap items-center justify-between gap-2"><span>{k.id} · {who(k.subject)} · {new Date(k.expires*1000).toLocaleString()} 到期</span>
-            {remove("注销凭据",`注销只读凭据 ${k.id}？`,() => mutate(`keys/${encodeURIComponent(k.id)}`,"DELETE"))}</div>)}
         </>}
         {section === "操作记录" && <div className="space-y-2">
           {entries?.length === 0 && <p>暂无审计记录。</p>}

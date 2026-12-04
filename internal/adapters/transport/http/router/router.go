@@ -30,7 +30,7 @@ const (
 )
 
 // newEngine 创建带公共中间件的 Gin 引擎
-func newEngine(runtime *handler.Runtime) *gin.Engine {
+func newEngine(_ *handler.Runtime) *gin.Engine {
 	r := gin.New()
 	if err := r.SetTrustedProxies(config.Get().Server.TrustedProxies); err != nil {
 		log.Printf("invalid trusted proxy configuration, ignoring proxy headers: %v", err)
@@ -42,13 +42,7 @@ func newEngine(runtime *handler.Runtime) *gin.Engine {
 		middleware.Cors(),
 		middleware.MaxBodySize(absoluteBodyLimit),
 	)
-	standardAuth := middleware.Auth()
-	r.Use(func(c *gin.Context) {
-		if runtime != nil && runtime.HandleRemoteReadKey(c) {
-			return
-		}
-		standardAuth(c)
-	})
+	r.Use(middleware.Auth())
 	return r
 }
 
@@ -78,17 +72,11 @@ func registerAPIRoutesWithRuntime(r *gin.Engine, _ bool, state *appstate.State, 
 		apiV1.POST("/login", controlBody, handler.LoginHandler())
 		apiV1.POST("/logout", controlBody, runtime.RemoteLogoutHandler())
 		apiV1.GET("/version", handler.VersionHandler())
-		apiV1.GET("/remote/workspaces", runtime.RemoteWorkspacesHandler())
-		apiV1.GET("/remote/workspaces/:workspaceID/directory", runtime.RemoteDirectoryHandler())
-		apiV1.GET("/remote/workspaces/:workspaceID/file", runtime.RemoteFileHandler())
-		apiV1.GET("/remote/workspaces/:workspaceID/text", runtime.RemoteTextHandler())
-		apiV1.PUT("/remote/workspaces/:workspaceID/text", contentJSONBody, runtime.RemoteTextHandler())
-		runtime.RegisterWorkspaceJobRoutes(apiV1.Group("/remote/jobs", standardJSONBody))
 		runtime.RegisterRemoteOwnerRoutes(apiV1.Group("/remote/admin", controlBody))
+		apiV1.POST("/remote/admin/hosts/:id/file/upload", middleware.MaxBodySize(2<<20), runtime.RequireRemoteOwner, runtime.RemoteHostUploadHandler)
+		apiV1.POST("/remote/admin/hosts/:id/file/sync", standardJSONBody, runtime.RequireRemoteOwner, runtime.RemoteHostSyncHandler)
 		apiV1.POST("/remote/admin/hosts/:id/terminals/:terminal/follow-up", standardJSONBody, runtime.RequireRemoteOwner, runtime.TerminalFollowUpHandler())
 		runtime.RegisterRemoteVaultRoutes(apiV1.Group("/remote/admin/vault", smallJSONBody))
-		apiV1.GET("/remote/grant-management", runtime.RemoteGrantInventoryHandler())
-		apiV1.PUT("/remote/workspaces/:workspaceID/read-grants", controlBody, runtime.RemoteGrantHandler())
 		apiV1.GET("/storage/migration", func(c *gin.Context) { handler.OK(c, gin.H{"migration": runtime.MigrationStatus, "ready": true}) })
 
 		// 智能体 API

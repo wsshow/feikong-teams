@@ -32,7 +32,7 @@ func TestTerminalTaskIsolationAndHandback(t *testing.T) {
 	c.browsers[key] = &browserLease{touched: time.Now(), terminals: map[string]*Terminal{"id": terminal}}
 	c.browsers[other] = &browserLease{touched: time.Now()}
 	base := WithBrowserScope(context.Background(), key.scope)
-	ctx, cancel := context.WithCancel(WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }), nil))
+	ctx, cancel := context.WithCancel(WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true })))
 	defer cancel()
 	task, release, err := c.BindTerminalTask(ctx, key.host, "id", "", "task", cancel)
 	if err != nil {
@@ -90,7 +90,7 @@ func TestTerminalControlAcrossTasksAndReclaim(t *testing.T) {
 	term := &Terminal{info: TerminalInfo{ID: "id", User: "ops"}, shell: &memoryShell{}, changed: make(chan struct{})}
 	c.browsers[key] = &browserLease{touched: time.Now(), terminals: map[string]*Terminal{"id": term}}
 	base := WithBrowserScope(context.Background(), key.scope)
-	caller := WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }), nil)
+	caller := WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }))
 	if err := term.SetAssistantControl(true, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestResumeTerminalTaskRequiresOriginalSessionAndControl(t *testing.T) {
 	term := &Terminal{info: TerminalInfo{ID: "id", Control: "current"}, shell: &memoryShell{}, changed: make(chan struct{})}
 	c.browsers[key] = &browserLease{touched: time.Now(), terminals: map[string]*Terminal{"id": term}}
 	base := WithBrowserScope(context.Background(), key.scope)
-	caller := WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }), nil)
+	caller := WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }))
 	first, cancelFirst := context.WithCancel(caller)
 	defer cancelFirst()
 	_, releaseFirst, err := c.BindTerminalTask(first, key.host, "id", "current", "original", cancelFirst)

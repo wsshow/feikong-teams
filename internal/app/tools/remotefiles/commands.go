@@ -16,14 +16,12 @@ import (
 )
 
 type execInput struct {
-	WorkspaceIDs []string `json:"workspace_ids,omitempty" jsonschema:"description=共享工作空间 ID 列表，与 host_ids 二选一"`
-	HostIDs      []string `json:"host_ids,omitempty" jsonschema:"description=已连接的服务器 ID 列表"`
-	Commands     []string `json:"commands" jsonschema:"description=按执行顺序列出的完整诊断命令,required"`
+	HostIDs  []string `json:"host_ids,omitempty" jsonschema:"description=已连接的服务器 ID 列表"`
+	Commands []string `json:"commands" jsonschema:"description=按执行顺序列出的完整诊断命令,required"`
 }
 type commandEntry struct {
-	WorkspaceID string `json:"workspace_id,omitempty"`
-	HostID      string `json:"host_id,omitempty"`
-	Command     string `json:"command"`
+	HostID  string `json:"host_id,omitempty"`
+	Command string `json:"command"`
 	*domain.CommandResult
 	ErrorMessage string `json:"error_message,omitempty"`
 }
@@ -37,13 +35,13 @@ type execResult struct {
 	ErrorMessage string         `json:"error_message,omitempty"`
 }
 type serviceInput struct {
-	appremote.ServiceTarget
+	HostID string `json:"host_id" jsonschema:"description=已连接服务器 ID,required"`
 	Unit   string `json:"unit" jsonschema:"description=一个精确的 .service 单元名称,required"`
 	Action string `json:"action" jsonschema:"enum=start,enum=stop,enum=restart,enum=reload,enum=try-restart,required"`
 }
 
 type signalInput struct {
-	appremote.ServiceTarget
+	HostID string `json:"host_id" jsonschema:"description=已连接服务器 ID,required"`
 	Unit   string `json:"unit" jsonschema:"description=主进程所属的精确 systemd 服务名,required"`
 	Signal string `json:"signal" jsonschema:"enum=HUP,enum=TERM,enum=USR1,enum=USR2,required"`
 }
@@ -52,7 +50,7 @@ func confirmServiceChange(ctx context.Context, host domain.Host, cmd domain.Mana
 	return ask.ConfirmOnce(ctx, fmt.Sprintf("在服务器 %q（%s）执行 %q？", host.ID, host.Address, cmd.Line()), "执行服务操作")
 }
 func serviceEntry(target appremote.ServiceTarget, result *appremote.ServiceResult, err error) *commandEntry {
-	entry := &commandEntry{HostID: target.HostID, WorkspaceID: target.WorkspaceID}
+	entry := &commandEntry{HostID: target.HostID}
 	if err != nil {
 		entry.ErrorMessage = commandError(err)
 		return entry
@@ -65,22 +63,17 @@ func serviceEntry(target appremote.ServiceTarget, result *appremote.ServiceResul
 func commandTools(agent string) []rt.ToolDefinition {
 	commands := strings.Join(domain.DiagnosticCommands(), "、") + "，以及 systemctl is-active/is-enabled/is-failed <服务名>"
 	run := func(ctx context.Context, req *execInput) (*execResult, error) {
-		if req == nil || (len(req.HostIDs) == 0) == (len(req.WorkspaceIDs) == 0) {
-			return &execResult{ErrorMessage: "请选择服务器列表或共享工作空间列表"}, nil
+		if req == nil || len(req.HostIDs) == 0 {
+			return &execResult{ErrorMessage: "请选择已连接服务器"}, nil
 		}
-		ids := req.WorkspaceIDs
-		diag := (*appremote.Catalog).AgentDiagnostic
-		if len(req.HostIDs) > 0 {
-			ids = req.HostIDs
-			diag = (*appremote.Catalog).AgentHostDiagnostic
-		}
+		ids := req.HostIDs
 		if len(ids) > 16 || len(req.Commands) == 0 || len(req.Commands) > 16/len(ids) {
-			return &execResult{ErrorMessage: "请指定工作空间和诊断命令，每次最多执行 16 项"}, nil
+			return &execResult{ErrorMessage: "请指定服务器和诊断命令，每次最多执行 16 项"}, nil
 		}
 		seen := make(map[string]bool)
 		for _, id := range ids {
 			if id == "" || seen[id] {
-				return &execResult{ErrorMessage: "工作空间 ID 为空或重复"}, nil
+				return &execResult{ErrorMessage: "服务器 ID 为空或重复"}, nil
 			}
 			seen[id] = true
 		}
@@ -99,12 +92,8 @@ func commandTools(agent string) []rt.ToolDefinition {
 		for i, id := range ids {
 			group.Go(func() error {
 				for j, cmd := range req.Commands {
-					entry := commandEntry{WorkspaceID: id, Command: cmd}
-					if len(req.HostIDs) > 0 {
-						entry.HostID = id
-						entry.WorkspaceID = ""
-					}
-					output, err := diag(c, ctx, agent, id, cmd)
+					entry := commandEntry{HostID: id, Command: cmd}
+					output, err := c.AgentHostDiagnostic(ctx, agent, id, cmd)
 					if err != nil {
 						entry.ErrorMessage = commandError(err)
 					} else {
@@ -120,28 +109,28 @@ func commandTools(agent string) []rt.ToolDefinition {
 	control := func(ctx context.Context, req *serviceInput) (*commandEntry, error) {
 		c, _, err := appremote.DirectAccess(ctx, agent)
 		if err != nil || req == nil {
-			return &commandEntry{ErrorMessage: "需要已连接的工作空间"}, nil
+			return &commandEntry{ErrorMessage: "需要已连接的服务器"}, nil
 		}
-		result, err := c.AgentServiceControl(ctx, agent, req.ServiceTarget, req.Action, req.Unit, confirmServiceChange)
-		return serviceEntry(req.ServiceTarget, result, err), nil
+		result, err := c.AgentServiceControl(ctx, agent, appremote.ServiceTarget{HostID: req.HostID}, req.Action, req.Unit, confirmServiceChange)
+		return serviceEntry(appremote.ServiceTarget{HostID: req.HostID}, result, err), nil
 	}
 	return []rt.ToolDefinition{
 		{Name: event.ActionRemoteProcessSignal, Description: "向指定 systemd 服务当前的主进程发送信号。", Handler: func(ctx context.Context, req *signalInput) (*commandEntry, error) {
 			c, _, err := appremote.DirectAccess(ctx, agent)
 			if err != nil || req == nil {
-				return &commandEntry{ErrorMessage: "需要已连接的工作空间"}, nil
+				return &commandEntry{ErrorMessage: "需要已连接的服务器"}, nil
 			}
-			result, err := c.AgentServiceSignal(ctx, agent, req.ServiceTarget, req.Unit, req.Signal, confirmServiceChange)
-			return serviceEntry(req.ServiceTarget, result, err), nil
+			result, err := c.AgentServiceSignal(ctx, agent, appremote.ServiceTarget{HostID: req.HostID}, req.Unit, req.Signal, confirmServiceChange)
+			return serviceEntry(appremote.ServiceTarget{HostID: req.HostID}, result, err), nil
 		}},
-		{Name: event.ActionRemoteOutputRead, Description: "把上一页返回的 next_page 原样传入，续读同一次采集。使用相同的工作空间连接；快照过期或断开后需重新查询。", Handler: func(ctx context.Context, req *domain.OutputCursor) (*outputResult, error) {
+		{Name: event.ActionRemoteOutputRead, Description: "把上一页返回的 next_page 原样传入，续读同一次采集。使用相同的服务器连接；快照过期或断开后需重新查询。", Handler: func(ctx context.Context, req *domain.OutputCursor) (*outputResult, error) {
 			c, _, err := appremote.DirectAccess(ctx, agent)
-			if err != nil || req == nil {
+			if err != nil || req == nil || req.HostID == "" || req.WorkspaceID != "" {
 				return &outputResult{ErrorMessage: "需要当前回合的连接及上一页的 next_page"}, nil
 			}
 			page, err := c.AgentOutputPage(ctx, agent, *req)
 			if err != nil {
-				return &outputResult{ErrorMessage: "无法续读这份快照，请核对工作空间和连接。快照过期或被清理后，重新查询会得到新的结果。"}, nil
+				return &outputResult{ErrorMessage: "无法续读这份快照，请核对主机和连接。快照过期或被清理后，重新查询会得到新的结果。"}, nil
 			}
 			if appremote.TerminalTask(ctx) && page.NextPage != nil {
 				page.NextTool = "remote_terminal"
@@ -165,7 +154,7 @@ func commandTools(agent string) []rt.ToolDefinition {
 			return &commandEntry{CommandResult: output}, nil
 		}},
 		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。可指定多台主机，每台按顺序执行。", Handler: run},
-		{Name: event.ActionRemoteServiceControl, Description: "按远程服务规则，在指定服务器启动、停止、重启或重载单个 systemd 服务。选择 host_id 或 workspace_id。try-restart 只重启已运行的服务。", Handler: control},
+		{Name: event.ActionRemoteServiceControl, Description: "按远程服务规则，在指定服务器启动、停止、重启或重载单个 systemd 服务。用 host_id 指定服务器。try-restart 只重启已运行的服务。", Handler: control},
 	}
 }
 

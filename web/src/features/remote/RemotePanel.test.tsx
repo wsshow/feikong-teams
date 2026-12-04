@@ -7,59 +7,28 @@ import { installDialogStub } from "@/test/dialog";
 import { RemoteTerminal } from "./RemoteTerminal";
 import { RemotePanel } from "./RemotePanel";
 
-test("expired authentication clears workspaces and discards pending responses", async () => {
-  const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
+test("expired authentication clears SSH connections and discards pending responses", async () => {
+  const dom = new JSDOM("<main></main>", { url: "http://localhost/remote" });
   installDialogStub(dom);
   const originals = Object.fromEntries(["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Reflect.get(globalThis, key)]));
   let answer!: (value: Response) => void;
   Object.assign(globalThis, {
     window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: () => new Promise<Response>((resolve) => { answer = resolve; }),
+    fetch: (path: string) => path.endsWith("/connected-hosts")
+      ? new Promise<Response>((resolve) => { answer = resolve; })
+      : Promise.resolve(Response.json({ code: 0, data: { hosts: [], credentials: [], routes: [] } })),
   });
-  const container = dom.window.document.getElementById("app")!;
-  const root = createRoot(container);
-  const reply = () => Response.json({ code: 0, data: [{ id: "one", host_id: "build", root: "/srv/docs" }] });
+  const view = dom.window.document.querySelector("main")!;
+  const root = createRoot(view);
   try {
     await act(async () => root.render(<RemotePanel />));
-    await act(async () => answer(reply()));
-    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "文件浏览")!.click());
-    expect(container.textContent).toContain("/srv/docs");
-    await act(async () => container.querySelector("button")!.click());
+    await act(async () => answer(Response.json({ code: 0, data: ["server"] })));
+    expect(view.textContent).toContain("SSH 连接");
+    await act(async () => view.querySelector("button")!.click());
     await act(async () => dom.window.dispatchEvent(new dom.window.Event(authExpiredEvent)));
-    await act(async () => answer(reply()));
-    expect(container.textContent).not.toContain("/srv/docs");
-    expect(container.querySelector("[role=alert]")?.textContent).toContain("重新登录");
-  } finally {
-    await act(async () => root.unmount());
-    Object.assign(globalThis, originals);
-    dom.window.close();
-  }
-});
-
-test("manager revokes the displayed subject on the selected workspace", async () => {
-  const dom = new JSDOM("<!doctype html><div id='app'></div>", { url: "http://localhost/remote" });
-  installDialogStub(dom);
-  const originals = Object.fromEntries(["window", "document", "fetch", "Node", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Reflect.get(globalThis, key)]));
-  const writes: unknown[] = [];
-  Object.assign(globalThis, {
-    window: dom.window, document: dom.window.document, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (path: string, options: RequestInit) => {
-      if (options.method === "PUT") writes.push([path, JSON.parse(String(options.body))]);
-      const groups = [{ workspace: { id: "shared" }, readers: [{ kind: "agent", id: "remote" }] }];
-      return Response.json({ code: 0, data: path.endsWith("/grant-management") ? groups : path.endsWith("/catalog") ? {hosts:[],workspaces:[],routes:[]} : [] });
-    },
-  });
-  const container = dom.window.document.getElementById("app")!;
-  const root = createRoot(container);
-  try {
-    await act(async () => root.render(<RemotePanel />));
-    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "文件浏览")!.click());
-    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "管理共享访问")!.click());
-    await act(async () => container.querySelector<HTMLButtonElement>("#remote-grant-workspace")!.click());
-    const option = [...container.querySelectorAll<HTMLElement>("[role=option]")].find((el) => el.textContent === "shared")!;
-    await act(async () => option.click());
-    await act(async () => container.querySelector<HTMLButtonElement>("[aria-label='撤销 remote 的读取权限']")!.click());
-    expect(writes).toEqual([["/api/fkteams/remote/workspaces/shared/read-grants", { subject: { kind: "agent", id: "remote" }, allow: false }]]);
+    await act(async () => answer(Response.json({ code: 0, data: ["server"] })));
+    expect(view.textContent).not.toContain("SSH 连接");
+    expect(view.querySelector("[role=alert]")?.textContent).toContain("重新登录");
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, originals);
@@ -288,7 +257,7 @@ test("saving an address alone works without a secure context and keeps existing 
         hosts[1].address=JSON.parse(String(init.body)).address;
       }
       if (path.endsWith("/hosts/server-2/remove")) {
-        expect(JSON.parse(String(init.body))).toEqual({address:"server:2222",workspaces:[]});
+        expect(JSON.parse(String(init.body))).toEqual({address:"server:2222"});
         hosts.splice(1,1);
       }
       return Response.json({code: 0, data: path.endsWith("/catalog") ? {hosts, workspaces: [], credentials: [], keys: []} : []});
@@ -341,73 +310,6 @@ test("saving an address alone works without a secure context and keeps existing 
   }
 });
 
-test("a directory becomes a visible workspace and files can be opened without typing paths", async () => {
-  const dom = new JSDOM("<!doctype html><main></main>", {url: "http://localhost/remote"});
-  installDialogStub(dom);
-  const globals = Object.fromEntries(["window","document","fetch","FormData","IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Reflect.get(globalThis,key)]));
-  const spaces: {id: string; host_id: string; root: string}[] = [];
-  const requests: string[] = [];
-  let connected = false;
-  Object.defineProperty(dom.window, "isSecureContext", {value:true});
-  Object.assign(globalThis, {
-    window: dom.window, document: dom.window.document, FormData: dom.window.FormData, IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (url: string, init: RequestInit) => {
-      requests.push(url);
-      const path = new URL(url, "http://localhost");
-      let data: unknown = [];
-      if (path.pathname.endsWith("/admin/catalog")) {
-        data = {current_user:"owner", hosts:[{id:"server",address:"localhost:22"}], workspaces:[], credentials:[], keys:[]};
-      } else if (path.pathname.endsWith("/admin/workspaces")) {
-        spaces.push(JSON.parse(String(init.body)));
-      } else if (path.pathname.endsWith("/remote/workspaces")) {
-        data = spaces;
-      } else if (path.pathname.endsWith("/password-login")) {
-        expect(JSON.parse(String(init.body)).connect_files).toBe(true);
-        connected = true;
-        data = {targets:[{id:"server",status:"verified"}]};
-      } else if (path.pathname.endsWith("/directory")) {
-        if (!connected) return Response.json({code:428,message:"连接服务器后即可浏览此工作空间。"},{status:428});
-        data = {entries: path.searchParams.get("path") === "docs"
-          ? [{name:"note.md",directory:false,size:4}]
-          : [{name:"docs",directory:true,size:0}]};
-      } else if (path.pathname.endsWith("/text")) {
-        data = {content:"note",version:"v1",can_edit:false};
-      }
-      return Response.json({code:0,data});
-    },
-  });
-  const view = dom.window.document.querySelector("main")!;
-  const root = createRoot(view);
-  async function click(label: string) {
-    const button = [...view.querySelectorAll("button")].find(b => !b.closest("[hidden]") && (b.getAttribute("aria-label") === label || b.textContent === label))!;
-    await act(async () => button.click());
-  }
-  try {
-    await act(async () => root.render(<RemotePanel/>));
-    await click("共享目录");
-    view.querySelector<HTMLInputElement>("input[name=root]")!.value = "/srv/project";
-    await click("添加并打开");
-    expect(spaces).toEqual([{id:"project",host_id:"server",root:"/srv/project"}]);
-    expect(requests.some(path => path.includes("/grants"))).toBe(false);
-    await click("登录服务器");
-    view.querySelector<HTMLInputElement>("input[name=username]")!.value = "reader";
-    view.querySelector<HTMLInputElement>("input[name=password]")!.value = crypto.randomUUID();
-    await click("连接服务器");
-    await click("进入目录 docs");
-    await click("预览文件 note.md");
-    expect(view.querySelector("textarea")?.value).toBe("note");
-    expect(view.querySelector("textarea")?.readOnly).toBe(true);
-    await click("关闭");
-    await click("根目录");
-    expect(view.querySelector("textarea")).toBeNull();
-    expect(view.querySelector('[aria-label="进入目录 docs"]')).not.toBeNull();
-  } finally {
-    await act(async () => root.unmount());
-    Object.assign(globalThis, globals);
-    dom.window.close();
-  }
-});
-
 test("terminal displays live text and drops it when permission expires", async () => {
   const dom = new JSDOM("<main></main>", { url: "http://localhost/remote" });
   const originals = Object.fromEntries(["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Reflect.get(globalThis, key)]));
@@ -426,8 +328,8 @@ test("terminal displays live text and drops it when permission expires", async (
   const main = dom.window.document.querySelector("main")!;
   const root = createRoot(main);
   try {
-    await act(async () => root.render(<RemoteTerminal workspace={{id:"docs",host_id:"build",root:"/srv/docs"}}/>));
-    expect(requests[0]).toBe("/api/fkteams/remote/admin/workspaces/docs/terminal?after=");
+    await act(async () => root.render(<RemoteTerminal host="build"/>));
+    expect(requests[0]).toBe("/api/fkteams/remote/admin/hosts/build/terminal?after=");
     expect(main.textContent).toContain("执行中");
     expect(main.querySelector("pre")?.textContent).toBe("<b>远端内容</b>");
     expect(main.querySelector("b")).toBeNull();
@@ -478,6 +380,8 @@ test("server file rows open previews and distinguish unsupported files from acce
     await act(async () => root.render(<RemotePanel />));
     await click("文件浏览");
     expect(view.textContent).not.toContain("服务器文件");
+    expect(view.textContent).not.toContain("作业记录");
+    expect(view.textContent).not.toContain("共享目录");
     expect(view.textContent).not.toContain("连接设置");
     expect(view.textContent).not.toContain("按路径打开文件");
     await click("预览文件 note.txt");
@@ -494,6 +398,70 @@ test("server file rows open previews and distinguish unsupported files from acce
     await click("预览文件 denied.txt");
     expect(view.querySelector("dialog[open] [role=alert]")?.textContent).toBe("工作空间不可访问");
     expect(reads).toEqual(files.map((name) => "/" + name));
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, originals);
+    dom.window.close();
+  }
+});
+
+test("file browsing uploads into the current directory and syncs a file after confirmation", async () => {
+  const dom = new JSDOM("<main></main>", { url: "http://localhost/remote" });
+  installDialogStub(dom);
+  const originals = Object.fromEntries(["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Reflect.get(globalThis, key)]));
+  const writes: unknown[] = [];
+  const directories: string[] = [];
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (path: string, init: RequestInit) => {
+      const url = new URL(path, "http://localhost");
+      let data: unknown = [];
+      if (url.pathname.endsWith("/connected-hosts")) data = ["source", "target"];
+      if (url.pathname.endsWith("/catalog")) data = { hosts: [], credentials: [], routes: [] };
+      if (url.pathname.endsWith("/directory")) {
+        const dir = url.searchParams.get("path")!;
+        directories.push(dir);
+        data = { entries: dir === "/" ? [{ name: "docs", directory: true }] : [{ name: "original.bin", directory: false, size: 4 }] };
+      }
+      if (url.pathname.endsWith("/file/upload")) {
+        const form = init.body as FormData;
+        writes.push(["upload", form.get("path"), await (form.get("file") as File).text()]);
+      }
+      if (url.pathname.endsWith("/file/sync")) {
+        writes.push(["sync", JSON.parse(String(init.body))]);
+        data = { version: "checked-version", overwrite: true, identical: false, size: 4 };
+      }
+      return Response.json({ code: 0, data });
+    },
+  });
+  const view = dom.window.document.querySelector("main")!;
+  const root = createRoot(view);
+  async function click(label: string) {
+    const button = [...view.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === label || item.textContent === label)!;
+    await act(async () => button.click());
+  }
+  try {
+    await act(async () => root.render(<RemotePanel />));
+    await click("文件浏览");
+    await click("进入目录 docs");
+    const input = view.querySelector("input[type=file]")!;
+    Object.defineProperty(input, "files", { value: [new File(["data"], "local.bin")] });
+    await act(async () => input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    expect(directories).toEqual(["/", "/docs", "/docs"]);
+    expect(view.textContent).toContain("已上传 local.bin");
+    expect(view.querySelector("[aria-label='下载 original.bin']")).not.toBeNull();
+    await click("同步 original.bin");
+    await click("检查目标");
+    expect(view.querySelector("dialog[open] [role=status]")?.textContent).toContain("覆盖目标文件");
+    expect(writes).toEqual([
+      ["upload", "/docs/local.bin", "data"],
+      ["sync", { path: "/docs/original.bin", target_host: "target", target_path: "/docs/original.bin" }],
+    ]);
+    await click("确认覆盖");
+    expect(writes.at(-1)).toEqual([
+      "sync", { path: "/docs/original.bin", target_host: "target", target_path: "/docs/original.bin", version: "checked-version" },
+    ]);
+    expect(view.querySelector("dialog[open] [role=status]")?.textContent).toBe("同步完成。");
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, originals);

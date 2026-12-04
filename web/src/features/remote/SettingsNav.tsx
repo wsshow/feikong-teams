@@ -1,14 +1,11 @@
-import { Activity, FolderOpen, Gauge, KeyRound, Route, ShieldCheck, Vault } from "lucide-react";
+import { Activity, KeyRound, Route, Vault } from "lucide-react";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/cn";
 
 const entries = [
-  { name: "工作空间", icon: FolderOpen, hint: "把服务器上的目录添加到远程首页。" },
   { name: "跳板与路线", icon: Route, hint: "选择要连接的服务器。需要经过其他主机时，可以按顺序添加跳板。" },
-  { name: "SSH 密钥", icon: KeyRound, hint: "登记 SSH Agent 中的公钥，供后台作业、智能体和跳板路线使用。" },
+  { name: "SSH 密钥", icon: KeyRound, hint: "登记 SSH Agent 中的公钥，用于服务器登录和跳板路线。" },
   { name: "保存的登录方式", icon: Vault, hint: "加密保存密码或私钥，供重复测试 SSH 路线时使用。" },
-  { name: "只读访问凭据", icon: ShieldCheck, hint: "为需要读取远程文件的客户端签发限时凭据。" },
-  { name: "作业限制", icon: Gauge, hint: "设置可同时运行和排队等待的核验作业数量。" },
   { name: "操作记录", icon: Activity, hint: "查看远程操作的时间、对象和结果。" },
 ];
 export function sectionHint(section: string) { return entries.find(e => e.name === section)?.hint; }

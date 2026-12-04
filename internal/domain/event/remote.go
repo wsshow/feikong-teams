@@ -2,12 +2,6 @@ package event
 
 // 远程资源操作用于持久审计，不携带文件内容和认证材料。
 const (
-	ActionRemoteBuildProfiles    = "remote_build_profiles"
-	ActionRemoteBuildStart       = "remote_build_start"
-	ActionRemoteBuildList        = "remote_build_list"
-	ActionRemoteBuildGet         = "remote_build_get"
-	ActionRemoteBuildOutput      = "remote_build_output"
-	ActionRemoteBuildCancel      = "remote_build_cancel"
 	ActionRemoteIssueReadKey     = "remote_issue_read_key"
 	ActionRemoteRevokeReadKey    = "remote_revoke_read_key"
 	ActionRemoteGrantManager     = "remote_grant_manager"
@@ -16,12 +10,6 @@ const (
 	ActionRemoteRevokeRead       = "remote_revoke_read"
 	ActionRemoteGrantEdit        = "remote_grant_edit"
 	ActionRemoteRevokeEdit       = "remote_revoke_edit"
-	ActionRemoteJobPolicy        = "remote_job_policy"
-	ActionRemoteTaskSubmit       = "remote_task_submit"
-	ActionRemoteTaskList         = "remote_task_list"
-	ActionRemoteTaskGet          = "remote_task_get"
-	ActionRemoteTaskOutput       = "remote_task_output"
-	ActionRemoteTaskCancel       = "remote_task_cancel"
 	ActionRemoteReadMany         = "remote_read_many"
 	ActionRemoteSyncTree         = "remote_sync_tree"
 	ActionRemoteSyncApply        = "remote_sync_apply"

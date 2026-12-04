@@ -294,26 +294,6 @@ func TestOnlineGrantManagerCannotSelfElevate(t *testing.T) {
 	}
 }
 
-func TestReadKeyExpiry(t *testing.T) {
-	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	digest := make([]byte, 32)
-	p := domain.Principal{Kind: "client", ID: "reader"}
-	if err := db.CreateReadKey(ctx, "one", p, digest, 123); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := db.ReadKeyPrincipal(ctx, digest, 122); err != nil || got != p {
-		t.Fatal(err)
-	}
-	if _, err := db.ReadKeyPrincipal(ctx, digest, 123); !errors.Is(err, port.ErrDenied) {
-		t.Fatal(err)
-	}
-}
-
 func TestPersonalWorkspaceGrantIsAtomic(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(ctx, filepath.Join(t.TempDir(), "db"))

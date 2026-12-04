@@ -121,7 +121,7 @@ func (s *browserFiles) HostInfo(ctx context.Context, target domain.ReadTarget, d
 	default:
 		return nil, errors.New("unknown host detail")
 	}
-	info := &domain.HostInfo{Workspace: target.Workspace, User: s.link.client.User()}
+	info := &domain.HostInfo{HostID: target.Workspace.HostID, User: s.link.client.User()}
 	// 根目录只用于读取该文件系统的容量；主机级查询不依赖目录存在。
 	if checkWorkspaceRoot(s.files, target.Workspace.Root) == nil {
 		if stats, err := s.files.StatVFS(target.Workspace.Root); err == nil {

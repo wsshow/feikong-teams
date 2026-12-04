@@ -16,19 +16,7 @@ func (d *Database) OwnerInventory(ctx context.Context) (remote.OwnerInventory, e
 		return inventory, err
 	}
 	defer tx.Rollback()
-	policy := &inventory.JobPolicy
-	if err := tx.QueryRowContext(ctx, "SELECT parallel,quota,revision FROM remote_job_policy WHERE id=1").Scan(&policy.Parallel, &policy.Quota, &policy.Revision); err != nil {
-		return inventory, err
-	}
-	inventory.Editors, err = inventoryRows(ctx, tx, "SELECT workspace_id,principal FROM remote_edit_grants ORDER BY workspace_id,principal", func(rows *sql.Rows, g *remote.EditorGrant) error { return rows.Scan(&g.Workspace, &g.User) })
-	if err != nil {
-		return inventory, err
-	}
 	inventory.Routes, err = storedRoutes(ctx, tx, "")
-	if err != nil {
-		return inventory, err
-	}
-	inventory.Workspaces, err = workspaceGrants(ctx, tx)
 	if err != nil {
 		return inventory, err
 	}
@@ -57,13 +45,6 @@ LEFT JOIN remote_read_profiles p ON p.host_id=h.id ORDER BY h.id`, func(rows *sq
 	if err != nil {
 		return inventory, err
 	}
-	inventory.Managers, err = inventoryRows(ctx, tx, "SELECT username FROM remote_grant_managers ORDER BY username", func(rows *sql.Rows, id *string) error { return rows.Scan(id) })
-	if err != nil {
-		return inventory, err
-	}
-	inventory.Keys, err = inventoryRows(ctx, tx, "SELECT id,kind,principal,expires FROM remote_read_keys ORDER BY id", func(rows *sql.Rows, k *remote.ReadKeyInfo) error {
-		return rows.Scan(&k.ID, &k.Subject.Kind, &k.Subject.ID, &k.Expires)
-	})
 	return inventory, err
 }
 

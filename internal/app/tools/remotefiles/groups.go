@@ -22,23 +22,13 @@ type group struct {
 func remoteGroups() []group {
 	return []group{
 		{"remote_host", "发现服务器、查询状态、运行只读诊断或续读命令输出。", []operation{
-			{"list", "hosts"}, {"workspaces", "workspaces"}, {"info", "info"}, {"info_many", "info_many"}, {"capabilities", "capabilities"}, {"diagnose", "exec"}, {"output", "output_read"},
+			{"list", "hosts"}, {"info", "info"}, {"info_many", "info_many"}, {"capabilities", "capabilities"}, {"diagnose", "exec"}, {"output", "output_read"},
 		}},
-		{"remote_file", "在远程服务器浏览、搜索、读取和编辑文件。", []operation{
-			{"list", "list_dir"}, {"stat", "stat"}, {"find", "find"}, {"read", "read"}, {"read_many", "read_many"}, {"create", "create_text"}, {"edit", "edit"},
+		{"remote_file", "浏览已连接服务器的目录和读取文件。", []operation{
+			{"list", "list_dir"}, {"read", "read"},
 		}},
 		{"remote_service", "按服务器规则管理单个 systemd 服务。", []operation{
 			{"control", "service_control"}, {"signal", "process_signal"},
-		}},
-		{"remote_transfer", "上传、下载、续传或在两个工作空间间同步。", []operation{
-			{"upload", "upload"}, {"download", "download"}, {"start_upload", "upload_start"}, {"start_download", "download_start"},
-			{"status", "transfer_status"}, {"pause", "transfer_pause"}, {"resume", "transfer_resume"}, {"cancel", "transfer_cancel"}, {"sync_file", "sync"}, {"sync_tree", "sync_tree"},
-		}},
-		{"remote_build", "提交服务器上已有的构建模板，查看构建状态及日志。", []operation{
-			{"profiles", "build_profiles"}, {"start", "build_start"}, {"list", "build_list"}, {"get", "build_get"}, {"output", "build_output"}, {"cancel", "build_cancel"},
-		}},
-		{"remote_check", "提交后台文件版本核验，查看进度、结果或取消。", []operation{
-			{"submit", "task_submit"}, {"list", "task_list"}, {"get", "task_get"}, {"output", "task_output"}, {"cancel", "task_cancel"},
 		}},
 		{"remote_terminal", "在当前终端执行命令和续读输出。", []operation{{"run", "terminal_run"}, {"output", "output_read"}}},
 	}
