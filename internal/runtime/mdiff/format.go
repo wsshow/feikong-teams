@@ -7,17 +7,19 @@ import (
 
 // DiffLine 表示 unified diff 中的一行
 type DiffLine struct {
-	Kind OpKind
-	Text string
+	Kind      OpKind
+	Text      string
+	NoNewline bool // 此行位于无换行符的文件末尾
 }
 
 // Hunk 表示 unified diff 中的一个变更块
 type Hunk struct {
-	OldStart int        // 旧文件起始行号（从1开始）
-	OldLines int        // 旧文件中的行数
-	NewStart int        // 新文件起始行号（从1开始）
-	NewLines int        // 新文件中的行数
-	Lines    []DiffLine // 变更行
+	Unnumbered bool       // 仅根据旧内容定位
+	OldStart   int        // 旧文件起始行号（从1开始）
+	OldLines   int        // 旧文件中的行数
+	NewStart   int        // 新文件起始行号（从1开始）
+	NewLines   int        // 新文件中的行数
+	Lines      []DiffLine // 变更行
 }
 
 // FileDiff 表示单个文件的 diff 结果
@@ -206,7 +208,11 @@ func FormatFileDiff(fd *FileDiff) string {
 	fmt.Fprintf(&sb, "+++ %s\n", formatFileName(fd.NewName))
 
 	for _, h := range fd.Hunks {
-		fmt.Fprintf(&sb, "@@ -%d,%d +%d,%d @@\n", h.OldStart, h.OldLines, h.NewStart, h.NewLines)
+		if h.Unnumbered {
+			sb.WriteString("@@\n")
+		} else {
+			fmt.Fprintf(&sb, "@@ -%d,%d +%d,%d @@\n", h.OldStart, h.OldLines, h.NewStart, h.NewLines)
+		}
 		for _, line := range h.Lines {
 			switch line.Kind {
 			case OpEqual:
@@ -218,6 +224,9 @@ func FormatFileDiff(fd *FileDiff) string {
 			}
 			sb.WriteString(line.Text)
 			sb.WriteByte('\n')
+			if line.NoNewline {
+				sb.WriteString(`\ No newline at end of file` + "\n")
+			}
 		}
 	}
 

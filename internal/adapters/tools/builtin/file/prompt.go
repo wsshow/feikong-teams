@@ -58,19 +58,16 @@ const globDesc = `按 glob 模式搜索文件路径，支持 ** 扩展语法，�
 - 多轮搜索时，先 glob 定位文件再 grep 搜索内容
 - 已知具体文件路径时直接 file_read，不要先 glob`
 
-const filePatchDesc = `使用 unified diff 格式批量修改文件，支持模糊匹配（行号允许偏差）。
+const filePatchDesc = `用一份文本补丁修改工作区内一个或多个文件。先读取要改的片段。同一文件的多个修改放在一对文件头下面，每处用 @@ 分隔。优先用能唯一定位的原文，无需计算行号和行数。
 
-用法：
-- 适用少量精确修改（少于文件 50% 内容且少于 10 个 hunk）
-- 超出此范围时，用 file_write + file_append 重写整个文件
-- 支持同时修改多个文件
-- patch 前先读取相关上下文；不要修改无关文件或顺手重构
+--- src/settings.go
++++ src/settings.go
+@@
+ func timeout() int {
+-    return 10
++    return 30
+ }
 
-格式：
-  --- file
-  +++ file
-  @@ -start,count +start,count @@
-   context line
-  -deleted line
-  +inserted line
-   context line`
+上下文行以一个空格开头，删除行以 - 开头，新增行以 + 开头，前缀后保留原有缩进。支持标准 unified diff 行号。纯插入时带上相邻原文。新建文件的旧路径、删除文件的新路径使用 /dev/null，删除时给出完整旧内容。
+
+每个文件段的所有修改均匹配后才写入。多文件结果逐项返回；失败时只修正失败项。匹配不到时重读相关行，匹配多处时增加上下文。`

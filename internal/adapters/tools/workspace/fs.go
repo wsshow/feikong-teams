@@ -143,3 +143,13 @@ func (f *FS) WriteAtomic(name string, data []byte, mode os.FileMode) error {
 		return atomicfile.WriteFileInRoot(r, name, data, mode)
 	})
 }
+
+// CreateAtomic 在工作区完整发布新文件，遇到同名条目时返回错误。
+func (f *FS) CreateAtomic(name string, data []byte, mode os.FileMode) error {
+	return f.within(func(r *os.Root) error {
+		if err := pathguard.EnsureRootDirectory(r, filepath.Dir(name), 0755); err != nil {
+			return err
+		}
+		return atomicfile.CreateFileInRoot(r, name, data, mode)
+	})
+}

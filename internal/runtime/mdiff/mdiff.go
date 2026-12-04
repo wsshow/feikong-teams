@@ -44,8 +44,8 @@ type FileChange struct {
 // DiffFiles 计算两个文件版本之间的 diff
 // contextLines 为上下文行数，0 表示默认值(3)
 func DiffFiles(oldName, oldContent, newName, newContent string, contextLines int) *FileDiff {
-	oldLines := splitLines(oldContent)
-	newLines := splitLines(newContent)
+	oldLines := splitLines(strings.ReplaceAll(oldContent, "\r\n", "\n"))
+	newLines := splitLines(strings.ReplaceAll(newContent, "\r\n", "\n"))
 	return UnifiedDiff(oldName, newName, oldLines, newLines, contextLines)
 }
 

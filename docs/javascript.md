@@ -45,7 +45,7 @@ function execute(input, context) {
 | `context.workspace.write(path, content)` | 写入结果 | 覆盖写入工作区文件 |
 | `context.workspace.append(path, content)` | 写入结果 | 追加内容，文件不存在时自动创建 |
 | `context.workspace.replace(path, oldText, newText)` | 编辑结果 | 精确替换唯一匹配的文本 |
-| `context.workspace.patch(diff)` | 补丁结果 | 应用 unified diff，可同时修改多个文件 |
+| `context.workspace.patch(diff)` | 补丁结果 | 应用文本补丁，可同时修改多个文件。支持标准 unified diff 和用单独的 `@@` 按唯一原文定位。每个文件段完整匹配后写入；部分文件失败时抛出包含失败路径和原因的异常，只需修正失败项 |
 | `context.workspace.list(path)` | 目录文本 | 列出工作区目录 |
 | `context.workspace.glob(pattern, options?)` | 路径数组 | 按文件名匹配；可传 `path` |
 | `context.workspace.grep(pattern, options?)` | 匹配数组 | 搜索内容；可传 `path`、`include`、`use_regex`、`context`、`max_count` |

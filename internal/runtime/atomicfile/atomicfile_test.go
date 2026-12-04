@@ -128,3 +128,32 @@ func (r *repeatingReader) Read(buffer []byte) (int, error) {
 	r.remaining -= count
 	return count, nil
 }
+
+func TestConcurrentCreateFileInRoot(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() { results <- CreateFileInRoot(root, "new", []byte("complete"), 0600) }()
+	}
+	created := 0
+	for range cap(results) {
+		err := <-results
+		if err == nil {
+			created++
+		} else if !errors.Is(err, os.ErrExist) {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "new" || created != 1 {
+		t.Fatalf("created %d: %v %v", created, entries, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "new")); err != nil || string(got) != "complete" {
+		t.Fatalf("%q %v", got, err)
+	}
+}

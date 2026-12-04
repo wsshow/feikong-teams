@@ -1348,7 +1348,7 @@ func TestSplitLines(t *testing.T) {
 		want  int
 	}{
 		{"", -1},
-		{"\n", -1},
+		{"\n", 1},
 		{"a", 1},
 		{"a\n", 1},
 		{"a\nb", 2},
@@ -1366,6 +1366,24 @@ func TestSplitLines(t *testing.T) {
 			if len(got) != tt.want {
 				t.Errorf("splitLines(%q) = %d lines, want %d", tt.input, len(got), tt.want)
 			}
+		}
+	}
+}
+
+func TestPatchLineBoundaries(t *testing.T) {
+	for _, tc := range []struct{ original, body, want string }{
+		{"a\nb\n", "@@ -1,0 +2 @@\n+middle", "a\nmiddle\nb\n"},
+		{"a\n", "@@\n-a", ""},
+		{"\n", "@@\n-\n+x", "x\n"},
+		{"a", "@@\n-a\n\\ No newline at end of file\n+b", "b\n"},
+		{"a\n", "@@\n-a\n+b\n\\ No newline at end of file", "b"},
+		{"a\r\nb\r\n", "@@\n-a\n+c", "c\r\nb\r\n"},
+		{"a\r\nb\nc\r\n", "@@\n-a\n+x", "x\r\nb\nc\r\n"},
+		{"a\nx\nb\n", "@@\n b\n+last\n@@\n a\n+first", "a\nfirst\nx\nb\nlast\n"},
+	} {
+		got, err := PatchText(tc.original, "--- f\n+++ f\n"+tc.body+"\n")
+		if err != nil || got != tc.want {
+			t.Errorf("%q: got %q, %v; want %q", tc.body, got, err, tc.want)
 		}
 	}
 }

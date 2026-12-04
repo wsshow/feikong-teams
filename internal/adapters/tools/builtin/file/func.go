@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"fkteams/internal/adapters/tools/workspace"
 	"fkteams/internal/runtime/approval"
@@ -26,7 +27,7 @@ import (
 type FileTools struct {
 	locks *resources.KeyedLocks
 	// securedFs 是受限制的文件系统，只允许访问指定目录
-	securedFs afero.Fs
+	securedFs *workspace.FS
 	// osFs 是无限制的操作系统文件系统，用于访问已审批的外部路径
 	osFs afero.Fs
 	// allowedBaseDir 是允许访问的基础目录
@@ -813,7 +814,7 @@ func (ft *FileTools) FileEdit(ctx context.Context, req *FileEditRequest) (*FileE
 
 // FilePatchRequest 多文件 patch 请求
 type FilePatchRequest struct {
-	Patch string `json:"patch" jsonschema:"description=标准 unified diff 格式的 patch 内容。支持同时修改多个文件。格式示例:\n--- file.go\n+++ file.go\n@@ -1,3 +1,3 @@\n context\n-old line\n+new line\n context,required"`
+	Patch string `json:"patch" jsonschema:"description=补丁正文。每个文件以 --- 和 +++ 开头。用 @@ 和唯一的原文片段定位修改；也支持标准 unified diff 行号。,required"`
 }
 
 // FilePatchResult 单个文件的 patch 结果
@@ -821,7 +822,6 @@ type FilePatchResult struct {
 	Path    string `json:"path" jsonschema:"description=文件路径"`
 	Success bool   `json:"success" jsonschema:"description=是否成功"`
 	Error   string `json:"error,omitempty" jsonschema:"description=错误信息"`
-	Warning string `json:"warning,omitempty" jsonschema:"description=警告信息(如部分hunk应用失败)"`
 }
 
 // FilePatchResponse 多文件 patch 响应
@@ -836,12 +836,15 @@ type FilePatchResponse struct {
 
 // FilePatch 使用 unified diff 格式批量修改多个文件
 func (ft *FileTools) FilePatch(ctx context.Context, req *FilePatchRequest) (*FilePatchResponse, error) {
-	if req.Patch == "" {
+	if req == nil || req.Patch == "" {
 		return &FilePatchResponse{
 			ErrorMessage: "patch is required",
 		}, nil
 	}
 
+	if strings.IndexByte(req.Patch, 0) >= 0 || !utf8.ValidString(req.Patch) {
+		return &FilePatchResponse{ErrorMessage: "file_patch requires a UTF-8 text patch"}, nil
+	}
 	// 解析 patch
 	mfd, err := mdiff.ParseMultiFileDiff(req.Patch)
 	if err != nil {
@@ -856,8 +859,24 @@ func (ft *FileTools) FilePatch(ctx context.Context, req *FilePatchRequest) (*Fil
 		}, nil
 	}
 
-	// 使用 FileAccessor 适配器
-	accessor := &fsAccessor{ft: ft}
+	if len(mfd.Files) > 1 {
+		seen := make(map[string]bool, len(mfd.Files))
+		for _, fd := range mfd.Files {
+			path := fd.NewName
+			if path == "/dev/null" {
+				path = fd.OldName
+			}
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(ft.allowedBaseDir, path)
+			}
+			path = filepath.Clean(path)
+			if seen[path] {
+				return &FilePatchResponse{ErrorMessage: fmt.Sprintf("duplicate file section for %s; combine its hunks under one file header", path)}, nil
+			}
+			seen[path] = true
+		}
+	}
+	accessor := &fsAccessor{ft: ft, ctx: ctx}
 	result := mdiff.ApplyMultiFileDiff(mfd, accessor)
 
 	// 转换结果
@@ -867,27 +886,16 @@ func (ft *FileTools) FilePatch(ctx context.Context, req *FilePatchRequest) (*Fil
 		Failed:     result.Failed,
 	}
 
-	hasWarning := false
+	var failures []string
 	for _, r := range result.Results {
-		fpr := FilePatchResult{
-			Path:    r.Path,
-			Success: r.Success,
-			Error:   r.Error,
-			Warning: r.Warning,
+		resp.Results = append(resp.Results, FilePatchResult{Path: r.Path, Success: r.Success, Error: r.Error})
+		if !r.Success {
+			failures = append(failures, fmt.Sprintf("%s: %s", r.Path, r.Error))
 		}
-		if r.Warning != "" {
-			hasWarning = true
-		}
-		resp.Results = append(resp.Results, fpr)
 	}
-
-	switch {
-	case result.Failed > 0:
-		resp.Message = fmt.Sprintf("patch 完成: %d/%d 文件成功, %d 文件失败", result.Succeeded, result.TotalFiles, result.Failed)
-	case hasWarning:
-		resp.Message = fmt.Sprintf("patch 完成: %d 个文件已更新(部分 hunk 应用失败，请检查 warning)", result.Succeeded)
-	default:
-		resp.Message = fmt.Sprintf("patch 成功: %d 个文件已更新", result.Succeeded)
+	resp.Message = fmt.Sprintf("已更新 %d/%d 个文件", result.Succeeded, result.TotalFiles)
+	if len(failures) > 0 {
+		resp.ErrorMessage = fmt.Sprintf("patch failed for %d/%d files: %s", result.Failed, result.TotalFiles, strings.Join(failures, "; "))
 	}
 
 	return resp, nil
@@ -895,34 +903,78 @@ func (ft *FileTools) FilePatch(ctx context.Context, req *FilePatchRequest) (*Fil
 
 // fsAccessor 适配 FileTools 到 mdiff.FileAccessor 接口
 type fsAccessor struct {
-	ft *FileTools
+	ft  *FileTools
+	ctx context.Context
+	// 补丁逐个文件提交，只保留本次读入的文件版本。
+	original os.FileInfo
+}
+
+func (a *fsAccessor) path(path string) (string, error) {
+	if err := a.ctx.Err(); err != nil {
+		return "", err
+	}
+	return a.ft.workspacePath(path)
 }
 
 func (a *fsAccessor) ReadFile(path string) (string, error) {
-	relPath, err := a.ft.workspacePath(path)
+	relPath, err := a.path(path)
 	if err != nil {
 		return "", err
 	}
-	return readFileContent(a.ft.securedFs, relPath)
+	info, _, err := a.ft.securedFs.LstatIfPossible(relPath)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("patch target must be a regular file; specify the target path for a symlink")
+	}
+	content, err := readFileContent(a.ft.securedFs, relPath)
+	if err == nil && (!utf8.ValidString(content) || strings.IndexByte(content, 0) >= 0) {
+		return "", fmt.Errorf("file_patch requires a UTF-8 text file")
+	}
+	a.original = info
+	return content, err
+}
+
+func (a *fsAccessor) unchangedPath(path string) (string, error) {
+	rel, err := a.path(path)
+	if err != nil {
+		return "", err
+	}
+	current, _, err := a.ft.securedFs.LstatIfPossible(rel)
+	if err != nil {
+		return "", err
+	}
+	if a.original == nil || !os.SameFile(a.original, current) || a.original.Size() != current.Size() || !a.original.ModTime().Equal(current.ModTime()) {
+		return "", fmt.Errorf("file changed while applying patch; reread and retry")
+	}
+	return rel, nil
 }
 
 func (a *fsAccessor) WriteFile(path string, content string) error {
-	relPath, err := a.ft.workspacePath(path)
+	relPath, err := a.unchangedPath(path)
 	if err != nil {
 		return err
 	}
-	// 自动创建父目录
-	dir := filepath.Dir(relPath)
-	if dir != "." {
-		if err := a.ft.securedFs.MkdirAll(dir, 0755); err != nil {
-			return err
-		}
+	if len(content) > maxFileSize {
+		return fmt.Errorf("patched file exceeds size limit")
 	}
-	return writeFile(a.ft.securedFs, relPath, []byte(content), 0644)
+	return a.ft.securedFs.WriteAtomic(relPath, []byte(content), 0644)
+}
+
+func (a *fsAccessor) CreateFile(path, content string) error {
+	relPath, err := a.path(path)
+	if err != nil {
+		return err
+	}
+	if len(content) > maxFileSize {
+		return fmt.Errorf("new file exceeds size limit")
+	}
+	return a.ft.securedFs.CreateAtomic(relPath, []byte(content), 0644)
 }
 
 func (a *fsAccessor) DeleteFile(path string) error {
-	relPath, err := a.ft.workspacePath(path)
+	relPath, err := a.unchangedPath(path)
 	if err != nil {
 		return err
 	}
@@ -942,14 +994,19 @@ func readFileContent(fs afero.Fs, path string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("path is not a regular file")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
+	if info.Size() > maxFileSize {
+		return "", fmt.Errorf("file exceeds size limit")
+	}
+	var content strings.Builder
+	content.Grow(int(info.Size()))
+	n, err := io.Copy(&content, io.LimitReader(file, maxFileSize+1))
 	if err != nil {
 		return "", err
 	}
-	if len(data) > maxFileSize {
+	if n > maxFileSize {
 		return "", fmt.Errorf("file exceeds size limit")
 	}
-	return string(data), nil
+	return content.String(), nil
 }
 
 func writeFile(fs afero.Fs, path string, data []byte, mode os.FileMode) error {

@@ -1,6 +1,9 @@
 package mdiff
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 // memAccessor 是测试用的内存文件系统
 type memAccessor struct {
@@ -13,6 +16,13 @@ func (m *memAccessor) ReadFile(path string) (string, error) {
 		return "", &ApplyError{File: path, Message: "file not found"}
 	}
 	return content, nil
+}
+
+func (m *memAccessor) CreateFile(path, content string) error {
+	if _, ok := m.files[path]; ok {
+		return os.ErrExist
+	}
+	return m.WriteFile(path, content)
 }
 
 func (m *memAccessor) WriteFile(path string, content string) error {

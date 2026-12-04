@@ -6,37 +6,19 @@ import (
 	"testing"
 )
 
-// 1. 内部函数测试 — parseFileName / parseHunkHeader / parseRange
-
-func TestParseFileNameGitPrefix(t *testing.T) {
-	name := parseFileName("--- a/src/main.go", "--- ")
-	if name != "src/main.go" {
-		t.Errorf("expected 'src/main.go', got %q", name)
-	}
-	name = parseFileName("+++ b/src/main.go", "+++ ")
-	if name != "src/main.go" {
-		t.Errorf("expected 'src/main.go', got %q", name)
-	}
-}
-
-func TestParseFileNamePathStartingWithB(t *testing.T) {
-	name := parseFileName("--- a/b/config.go", "--- ")
-	if name != "b/config.go" {
-		t.Errorf("expected 'b/config.go', got %q", name)
-	}
-}
-
-func TestParseFileNamePathStartingWithA(t *testing.T) {
-	name := parseFileName("+++ b/a/util.go", "+++ ")
-	if name != "a/util.go" {
-		t.Errorf("expected 'a/util.go', got %q", name)
-	}
-}
-
-func TestParseFileNameNoPrefix(t *testing.T) {
-	name := parseFileName("--- myfile.go", "--- ")
-	if name != "myfile.go" {
-		t.Errorf("expected 'myfile.go', got %q", name)
+func TestParseFileHeaderPaths(t *testing.T) {
+	for _, tc := range []struct{ old, new, wantOld, wantNew string }{
+		{"a/src/main.go", "b/src/main.go", "src/main.go", "src/main.go"},
+		{"a/b/config.go", "b/b/config.go", "b/config.go", "b/config.go"},
+		{"a/a/util.go", "b/a/util.go", "a/util.go", "a/util.go"},
+		{"b/util.go", "b/util.go", "b/util.go", "b/util.go"},
+		{"a/util.go", "a/util.go", "a/util.go", "a/util.go"},
+		{"a/util.go", "util.go", "a/util.go", "util.go"},
+	} {
+		fd, err := ParseFileDiff("--- " + tc.old + "\n+++ " + tc.new + "\n@@\n-old\n+new\n")
+		if err != nil || fd.OldName != tc.wantOld || fd.NewName != tc.wantNew {
+			t.Fatalf("%+v: %+v %v", tc, fd, err)
+		}
 	}
 }
 
@@ -113,21 +95,6 @@ func TestParseRange(t *testing.T) {
 			t.Errorf("parseRange(%q) = %d,%d, want %d,%d",
 				tt.input, start, count, tt.wantStart, tt.wantCount)
 		}
-	}
-}
-
-func TestSortHunksByOldStart(t *testing.T) {
-	hunks := []Hunk{
-		{OldStart: 20},
-		{OldStart: 5},
-		{OldStart: 10},
-	}
-	sorted := sortHunksByOldStart(hunks)
-	if sorted[0].OldStart != 5 || sorted[1].OldStart != 10 || sorted[2].OldStart != 20 {
-		t.Errorf("hunks not sorted: %d, %d, %d", sorted[0].OldStart, sorted[1].OldStart, sorted[2].OldStart)
-	}
-	if hunks[0].OldStart != 20 {
-		t.Error("original slice was modified")
 	}
 }
 
@@ -614,15 +581,8 @@ index abc1234..def5678 100644
 +var x = 2
  func main() {}
 `
-	mfd, err := ParseMultiFileDiff(patch)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if len(mfd.Files) != 1 {
-		t.Fatalf("expected 1 file, got %d", len(mfd.Files))
-	}
-	if mfd.Files[0].OldName != "cmd/main.go" {
-		t.Errorf("expected 'cmd/main.go', got %q", mfd.Files[0].OldName)
+	if _, err := ParseMultiFileDiff(patch); err == nil {
+		t.Fatal("expected an unsupported mode change error")
 	}
 }
 
@@ -807,5 +767,27 @@ func TestLLM_MissingTrailingNewline(t *testing.T) {
 		if len(h.Lines) < 2 {
 			t.Errorf("hunk should have at least 2 lines, got %d", len(h.Lines))
 		}
+	}
+}
+
+func TestGitQuotedFileNames(t *testing.T) {
+	fd, err := ParseFileDiff(`--- "a/\344\270\255.txt"
++++ "b/\344\270\255.txt"
+@@
+-old
++new
+`)
+	if err != nil || fd.OldName != "中.txt" || fd.NewName != "中.txt" {
+		t.Fatalf("%+v %v", fd, err)
+	}
+	if _, err = ParseFileDiff("--- \"a/unfinished\n+++ file\n@@\n-old\n+new"); err == nil {
+		t.Fatal("accepted malformed quoted path")
+	}
+}
+
+func TestPatchBodyResemblingFileHeader(t *testing.T) {
+	got, err := PatchText("-- title\n", "--- f\n+++ f\n@@ -1 +1 @@\n--- title\n+++ heading\n")
+	if got != "++ heading\n" || err != nil {
+		t.Fatalf("%q %v", got, err)
 	}
 }

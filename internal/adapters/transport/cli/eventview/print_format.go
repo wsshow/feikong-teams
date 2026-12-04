@@ -506,7 +506,7 @@ func formatFilePatchResult(content string) string {
 
 	var output strings.Builder
 
-	if result.ErrorMessage != "" {
+	if result.ErrorMessage != "" && len(result.Results) == 0 {
 		fmt.Fprintf(&output, "  \033[31m✗ %s\033[0m\n", result.ErrorMessage)
 		return output.String()
 	}

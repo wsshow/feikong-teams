@@ -56,7 +56,16 @@ func WriteFile(path string, data []byte, perm os.FileMode) error {
 
 // WriteFileInRoot 在 root 内原子替换相对路径文件。目标父目录必须已存在。
 func WriteFileInRoot(root *os.Root, path string, data []byte, perm os.FileMode) error {
-	_, err := WriteInRoot(root, path, perm, func(writer io.Writer) (int64, error) {
+	return writeBytesInRoot(root, path, data, perm, false)
+}
+
+// CreateFileInRoot 原子发布新文件。目标已存在时保留原文件。
+func CreateFileInRoot(root *os.Root, path string, data []byte, perm os.FileMode) error {
+	return writeBytesInRoot(root, path, data, perm, true)
+}
+
+func writeBytesInRoot(root *os.Root, path string, data []byte, perm os.FileMode, createOnly bool) error {
+	_, err := writeInRoot(root, path, perm, createOnly, func(writer io.Writer) (int64, error) {
 		written, err := writer.Write(data)
 		if err == nil && written != len(data) {
 			err = io.ErrShortWrite
@@ -85,6 +94,10 @@ func WriteReaderInRoot(root *os.Root, path string, reader io.Reader, maxBytes in
 
 // WriteInRoot 在 root 内的目标同目录创建临时文件，完整同步后再原子替换。
 func WriteInRoot(root *os.Root, path string, perm os.FileMode, write WriteFunc) (int64, error) {
+	return writeInRoot(root, path, perm, false, write)
+}
+
+func writeInRoot(root *os.Root, path string, perm os.FileMode, createOnly bool, write WriteFunc) (int64, error) {
 	if root == nil {
 		return 0, fmt.Errorf("root is nil")
 	}
@@ -123,7 +136,14 @@ func WriteInRoot(root *os.Root, path string, perm os.FileMode, write WriteFunc) 
 	if err := temporary.Close(); err != nil {
 		return written, fmt.Errorf("close temp file: %w", err)
 	}
-	if err := root.Rename(temporaryPath, cleanPath); err != nil {
+	if createOnly {
+		if err := root.Link(temporaryPath, cleanPath); err != nil {
+			return written, fmt.Errorf("create file: %w", err)
+		}
+		if err := root.Remove(temporaryPath); err != nil {
+			return written, fmt.Errorf("remove temporary file: %w", err)
+		}
+	} else if err := root.Rename(temporaryPath, cleanPath); err != nil {
 		return written, fmt.Errorf("replace file: %w", err)
 	}
 	cleanup = false

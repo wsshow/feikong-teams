@@ -22,6 +22,9 @@ func ParseMultiFileDiff(text string) (*MultiFileDiff, error) {
 		lines = lines[:len(lines)-1]
 	}
 
+	if len(lines) >= 2 && (lines[0] == "```diff" || lines[0] == "```") && lines[len(lines)-1] == "```" {
+		lines = lines[1 : len(lines)-1]
+	}
 	var files []FileDiff
 	i := 0
 
@@ -32,15 +35,15 @@ func ParseMultiFileDiff(text string) (*MultiFileDiff, error) {
 			continue
 		}
 
-		// 查找 --- 行
-		if !strings.HasPrefix(lines[i], "--- ") {
+		if isGitMetadata(lines[i]) {
+			if strings.HasPrefix(lines[i], "old mode ") || strings.HasPrefix(lines[i], "new mode ") || (strings.HasPrefix(lines[i], "new file mode ") && lines[i] != "new file mode 100644") {
+				return nil, fmt.Errorf("line %d: file mode changes are unsupported by text patches", i+1)
+			}
 			i++
 			continue
 		}
-
-		if i+1 >= len(lines) || !strings.HasPrefix(lines[i+1], "+++ ") {
-			i++
-			continue
+		if !isFileHeader(lines, i) {
+			return nil, fmt.Errorf("line %d: expected --- and +++ file headers", i+1)
 		}
 
 		fd, consumed, err := parseOneFileDiff(lines, i)
@@ -67,6 +70,19 @@ func ParseFileDiff(text string) (*FileDiff, error) {
 	return &mfd.Files[0], nil
 }
 
+func isFileHeader(lines []string, i int) bool {
+	return i+1 < len(lines) && strings.HasPrefix(lines[i], "--- ") && strings.HasPrefix(lines[i+1], "+++ ")
+}
+
+func isGitMetadata(line string) bool {
+	for _, prefix := range []string{"diff --git ", "index ", "old mode ", "new mode ", "new file mode ", "deleted file mode "} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // parseOneFileDiff 从 lines[start] 开始解析一个文件的 diff
 // 返回解析结果和消耗的行数
 func parseOneFileDiff(lines []string, start int) (*FileDiff, int, error) {
@@ -74,11 +90,21 @@ func parseOneFileDiff(lines []string, start int) (*FileDiff, int, error) {
 		return nil, 0, fmt.Errorf("unexpected end of input")
 	}
 
-	// 解析 --- 行
-	oldName := parseFileName(lines[start], "--- ")
-	// 解析 +++ 行
-	newName := parseFileName(lines[start+1], "+++ ")
-
+	oldName, err := headerPath(lines[start])
+	if err != nil {
+		return nil, 0, err
+	}
+	newName, err := headerPath(lines[start+1])
+	if err != nil {
+		return nil, 0, err
+	}
+	if (strings.HasPrefix(oldName, "a/") || oldName == "/dev/null") && (strings.HasPrefix(newName, "b/") || newName == "/dev/null") {
+		oldName = strings.TrimPrefix(oldName, "a/")
+		newName = strings.TrimPrefix(newName, "b/")
+	}
+	if oldName == "" || newName == "" {
+		return nil, 0, fmt.Errorf("empty file path")
+	}
 	fd := &FileDiff{
 		OldName: oldName,
 		NewName: newName,
@@ -87,14 +113,17 @@ func parseOneFileDiff(lines []string, start int) (*FileDiff, int, error) {
 	i := start + 2
 	for i < len(lines) {
 		// 如果遇到新的 --- 行，说明是下一个文件
-		if strings.HasPrefix(lines[i], "--- ") && i+1 < len(lines) && strings.HasPrefix(lines[i+1], "+++ ") {
+		if isFileHeader(lines, i) || isGitMetadata(lines[i]) {
 			break
 		}
 
 		// 解析 @@ 行
 		if !strings.HasPrefix(lines[i], "@@") {
-			i++
-			continue
+			if lines[i] == "" {
+				i++
+				continue
+			}
+			return nil, 0, fmt.Errorf("line %d: expected @@ before hunk body", i+1)
 		}
 
 		hunk, consumed, err := parseHunk(lines, i)
@@ -109,116 +138,76 @@ func parseOneFileDiff(lines []string, start int) (*FileDiff, int, error) {
 	return fd, i - start, nil
 }
 
-// parseFileName 从 "--- filename" 或 "+++ filename" 中提取文件名
-func parseFileName(line, prefix string) string {
-	name := strings.TrimPrefix(line, prefix)
-	// 移除时间戳（如果有）
-	if idx := strings.Index(name, "\t"); idx >= 0 {
-		name = name[:idx]
+// headerPath 同时接受普通路径与 Git 为非 ASCII 字符生成的 C 风格引号。
+func headerPath(line string) (string, error) {
+	path, _, _ := strings.Cut(line[4:], "\t")
+	if strings.HasPrefix(path, "\"") {
+		decoded, err := strconv.Unquote(path)
+		if err != nil {
+			return "", fmt.Errorf("invalid quoted file path: %w", err)
+		}
+		return decoded, nil
 	}
-	// 根据行类型只移除对应的 git 路径前缀，避免误剥离实际路径
-	switch prefix {
-	case "--- ":
-		name = strings.TrimPrefix(name, "a/")
-	case "+++ ":
-		name = strings.TrimPrefix(name, "b/")
-	}
-	return name
+	return path, nil
 }
 
 // parseHunk 解析一个 hunk 块
 func parseHunk(lines []string, start int) (*Hunk, int, error) {
-	header := lines[start]
-
-	oldStart, oldLines, newStart, newLines, err := parseHunkHeader(header)
-	if err != nil {
-		return nil, 0, fmt.Errorf("invalid hunk header at line %d: %w", start+1, err)
+	h := &Hunk{Unnumbered: strings.TrimSpace(lines[start]) == "@@"}
+	var oldCount, newCount int
+	if !h.Unnumbered {
+		var err error
+		h.OldStart, oldCount, h.NewStart, newCount, err = parseHunkHeader(lines[start])
+		if err != nil {
+			return nil, 0, fmt.Errorf("invalid hunk header at line %d: %w", start+1, err)
+		}
 	}
-
-	hunk := &Hunk{
-		OldStart: oldStart,
-		OldLines: oldLines,
-		NewStart: newStart,
-		NewLines: newLines,
-	}
-
 	i := start + 1
-	oldRemaining := oldLines
-	newRemaining := newLines
-
-	for i < len(lines) && (oldRemaining > 0 || newRemaining > 0) {
+	for ; i < len(lines); i++ {
 		line := lines[i]
-
-		// 提前终止：检测到下一个文件的分隔符（防止行计数不准确导致越界解析）
-		if strings.HasPrefix(line, "--- ") && i+1 < len(lines) && strings.HasPrefix(lines[i+1], "+++ ") {
+		// 正文中的“--- 文本”和“+++ 文本”也可以是普通的删增行。
+		nextFile := isFileHeader(lines, i) && i+2 < len(lines) && strings.HasPrefix(lines[i+2], "@@")
+		if strings.HasPrefix(line, "@@") || nextFile || isGitMetadata(line) {
 			break
 		}
-		// 提前终止：检测到新的 hunk 头
-		if strings.HasPrefix(line, "@@") {
-			break
-		}
-
-		if len(line) == 0 {
-			// 空行处理：根据剩余计数推断类型
-			if oldRemaining > 0 && newRemaining > 0 {
-				// 两侧都有剩余，视为上下文行
-				hunk.Lines = append(hunk.Lines, DiffLine{Kind: OpEqual, Text: ""})
-				oldRemaining--
-				newRemaining--
-			} else if oldRemaining > 0 {
-				// 只有旧文件剩余，视为删除空行
-				hunk.Lines = append(hunk.Lines, DiffLine{Kind: OpDelete, Text: ""})
-				oldRemaining--
-			} else if newRemaining > 0 {
-				// 只有新文件剩余，视为插入空行
-				hunk.Lines = append(hunk.Lines, DiffLine{Kind: OpInsert, Text: ""})
-				newRemaining--
-			} else {
-				break
+		if line == `\ No newline at end of file` {
+			if len(h.Lines) == 0 {
+				return nil, 0, fmt.Errorf("line %d: misplaced end-of-file marker", i+1)
 			}
-			i++
+			h.Lines[len(h.Lines)-1].NoNewline = true
 			continue
 		}
-
-		prefix := line[0]
-		content := line[1:]
-
-		done := false
-		switch prefix {
-		case ' ':
-			hunk.Lines = append(hunk.Lines, DiffLine{Kind: OpEqual, Text: content})
-			oldRemaining--
-			newRemaining--
-		case '-':
-			hunk.Lines = append(hunk.Lines, DiffLine{Kind: OpDelete, Text: content})
-			oldRemaining--
-		case '+':
-			hunk.Lines = append(hunk.Lines, DiffLine{Kind: OpInsert, Text: content})
-			newRemaining--
-		case '\\':
-			// "\ No newline at end of file" - 跳过此行
-			i++
-			continue
-		default:
-			// LLM 常见问题：上下文行缺少空格前缀（如 tab 开头或完全无前缀）
-			// 当两侧都有剩余行时，将整行视为上下文行（不去掉首字符）
-			if oldRemaining > 0 && newRemaining > 0 {
-				hunk.Lines = append(hunk.Lines, DiffLine{Kind: OpEqual, Text: line})
-				oldRemaining--
-				newRemaining--
-			} else {
-				// 无法判断类型，结束 hunk
-				done = true
+		dl := DiffLine{Kind: OpEqual, Text: line}
+		if line == "" {
+			// 接受省略前缀的空行；有前缀的增删行始终以正文为准。
+			if !h.Unnumbered && h.OldLines >= oldCount && h.NewLines >= newCount && (i+1 == len(lines) || isFileHeader(lines, i+1) || isGitMetadata(lines[i+1]) || strings.HasPrefix(lines[i+1], "@@")) {
+				continue
+			}
+			if !h.Unnumbered && h.NewLines >= newCount && h.OldLines < oldCount {
+				dl.Kind = OpDelete
+			}
+			if !h.Unnumbered && h.OldLines >= oldCount && h.NewLines < newCount {
+				dl.Kind = OpInsert
+			}
+		} else {
+			switch line[0] {
+			case '-':
+				dl.Kind, dl.Text = OpDelete, line[1:]
+			case '+':
+				dl.Kind, dl.Text = OpInsert, line[1:]
+			case ' ':
+				dl.Text = line[1:]
 			}
 		}
-		if done {
-			break
+		if dl.Kind != OpInsert {
+			h.OldLines++
 		}
-
-		i++
+		if dl.Kind != OpDelete {
+			h.NewLines++
+		}
+		h.Lines = append(h.Lines, dl)
 	}
-
-	return hunk, i - start, nil
+	return h, i - start, nil
 }
 
 // parseHunkHeader 解析 "@@ -oldStart,oldLines +newStart,newLines @@" 格式
@@ -227,13 +216,14 @@ func parseHunkHeader(header string) (oldStart, oldLines, newStart, newLines int,
 	header = strings.TrimPrefix(header, "@@")
 	// 找到第二个 @@
 	idx := strings.Index(header, "@@")
-	if idx >= 0 {
-		header = header[:idx]
+	if idx < 0 {
+		return 0, 0, 0, 0, fmt.Errorf("expected closing @@")
 	}
+	header = header[:idx]
 	header = strings.TrimSpace(header)
 
-	parts := strings.SplitN(header, " ", 2)
-	if len(parts) != 2 {
+	parts := strings.Fields(header)
+	if len(parts) != 2 || !strings.HasPrefix(parts[0], "-") || !strings.HasPrefix(parts[1], "+") {
 		return 0, 0, 0, 0, fmt.Errorf("invalid hunk header format: %q", header)
 	}
 
@@ -268,6 +258,9 @@ func parseRange(s string) (start, count int, err error) {
 		}
 	} else {
 		count = 1
+	}
+	if start < 0 || count < 0 {
+		return 0, 0, fmt.Errorf("negative range")
 	}
 	return start, count, nil
 }
