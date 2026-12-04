@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -265,6 +266,43 @@ func TestConfigUpdateRejectsActiveExecutionWithoutPublishing(t *testing.T) {
 	response := postChat(router, "/config")
 	if response.Code != http.StatusConflict || config.Get() != before {
 		t.Fatalf("status=%d, config was published=%v", response.Code, config.Get() != before)
+	}
+}
+
+func TestSteeringLocksHTTPActionsUntilConsumptionAndPublishesEmptyQueue(t *testing.T) {
+	rt := newTestRuntime(t)
+	defer rt.Close()
+	stream, _, err := rt.Queues.RegisterIfIdle(taskstream.StreamConfig{SessionID: "session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Done()
+	item, err := rt.Queues.Enqueue(stream, taskstream.QueuedMessage{Text: "change direction"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.POST("/:sessionID/:queueID/kind", rt.StreamQueueKindHandler())
+	router.DELETE("/:sessionID/:queueID", rt.StreamQueueDeleteHandler())
+	path := "/session/" + item.ID
+	if got := performRequest(router, http.MethodPost, path+"/kind", strings.NewReader(`{"kind":"steering"}`)); got.Code != http.StatusOK {
+		t.Fatal(got.Body.String())
+	}
+	if got := performRequest(router, http.MethodDelete, path, nil); got.Code != http.StatusConflict {
+		t.Fatalf("pending delete = %d", got.Code)
+	}
+	items, err := rt.Queues.TakeSteering(stream, 1)
+	if err != nil || len(items) != 1 || items[0].ID != item.ID {
+		t.Fatalf("consumed = %#v, err = %v", items, err)
+	}
+	page := stream.EventsSince(0)
+	last := page[len(page)-1].Data
+	data, err := json.Marshal(last["queue"])
+	if err != nil || string(data) != "[]" || last["type"] != event.TypeQueueUpdated {
+		t.Fatalf("last queue update = %#v (%s), err = %v", last, data, err)
+	}
+	if got := performRequest(router, http.MethodDelete, path, nil); got.Code != http.StatusNotFound {
+		t.Fatalf("consumed delete = %d", got.Code)
 	}
 }
 

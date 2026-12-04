@@ -239,11 +239,12 @@ func (s *QueueService) notify(stream *taskstream.Stream, items []taskstream.Queu
 }
 
 func cloneQueueItems(items []taskstream.QueuedMessage) []taskstream.QueuedMessage {
-	copy := append([]taskstream.QueuedMessage(nil), items...)
-	for i := range copy {
-		copy[i].Parts = items[i].Message().Clone().ContentParts
+	cloned := make([]taskstream.QueuedMessage, len(items))
+	copy(cloned, items)
+	for i := range cloned {
+		cloned[i].Parts = items[i].Message().Clone().ContentParts
 	}
-	return copy
+	return cloned
 }
 
 type queuesKey struct{}

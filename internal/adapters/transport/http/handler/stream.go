@@ -366,12 +366,9 @@ func (rt *Runtime) StreamQueueDeleteHandler() gin.HandlerFunc {
 		queueID := c.Param("queueID")
 		var removed taskstream.QueuedMessage
 		queue, ok := rt.editQueue(c, sessionID, func(q *taskstream.Queue) error {
-			var found bool
-			removed, found = q.RemoveQueuedMessage(queueID)
-			if !found {
-				return taskstream.ErrQueuedMessageNotFound
-			}
-			return nil
+			var err error
+			removed, err = q.RemoveQueuedMessage(queueID)
+			return err
 		})
 		if !ok {
 			return
@@ -411,12 +408,9 @@ func (rt *Runtime) StreamQueueKindHandler() gin.HandlerFunc {
 		}
 		var updated taskstream.QueuedMessage
 		queue, ok := rt.editQueue(c, sessionID, func(q *taskstream.Queue) error {
-			var found bool
-			updated, found = q.SetQueuedMessageKind(queueID, kind)
-			if !found {
-				return taskstream.ErrQueuedMessageNotFound
-			}
-			return nil
+			var err error
+			updated, err = q.SetQueuedMessageKind(queueID, kind)
+			return err
 		})
 		if !ok {
 			return
@@ -453,12 +447,9 @@ func (rt *Runtime) StreamQueueMoveHandler() gin.HandlerFunc {
 		}
 		var moved taskstream.QueuedMessage
 		queue, ok := rt.editQueue(c, sessionID, func(q *taskstream.Queue) error {
-			var found bool
-			moved, found = q.MoveQueuedMessage(queueID, direction)
-			if !found {
-				return taskstream.ErrQueuedMessageNotFound
-			}
-			return nil
+			var err error
+			moved, err = q.MoveQueuedMessage(queueID, direction)
+			return err
 		})
 		if !ok {
 			return

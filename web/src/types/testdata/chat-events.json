@@ -594,6 +594,11 @@
       "technical_error": "request failed",
       "turn_id": "turn",
       "type": "invalid_api_key"
+    },
+    {
+      "queue": [],
+      "queued_count": 0,
+      "type": "queue_updated"
     }
   ],
   "history": [

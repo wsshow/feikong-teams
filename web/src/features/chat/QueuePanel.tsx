@@ -1,16 +1,19 @@
 import { ArrowDown, ArrowUp, CornerDownRight, MessageSquare, MoreHorizontal, Pencil, Route, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useStore } from "react-redux";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
-import { chatActions } from "@/app/store";
-import { changeQueueKind, deleteQueueItem, moveQueueItem } from "@/api/stream";
+import { chatActions, type RootState } from "@/app/store";
+import { changeQueueKind, deleteQueueItem, moveQueueItem, streamQueue } from "@/api/stream";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
 import type { QueueItem } from "@/types/events";
 import { actionSummary, decodeUIAction } from "./openui/protocol";
 
 export function QueuePanel({ onEditMessage }: { onEditMessage: (message: string) => void }) {
   const dispatch = useAppDispatch();
   const sessionID = useAppSelector((state) => state.chat.activeSessionID);
+  const store = useStore<RootState>();
+  const running = useAppSelector((state) => state.chat.runningTasks[sessionID]?.phase === "processing");
   const queue = useAppSelector((state) => state.chat.queue);
   const [openMenuID, setOpenMenuID] = useState("");
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -29,10 +32,29 @@ export function QueuePanel({ onEditMessage }: { onEditMessage: (message: string)
 
   if (!queue.length) return null;
 
-  async function refresh(action: Promise<{ queue: QueueItem[] }>) {
-    const result = await action;
+  async function refresh(action: () => Promise<{ queue: QueueItem[] }>, onSuccess?: () => void) {
+    const before = store.getState().chat.queue;
     setOpenMenuID("");
-    dispatch(chatActions.setQueue(result.queue || []));
+    try {
+      const result = await action();
+      const chat = store.getState().chat;
+      if (chat.activeSessionID !== sessionID) return false;
+      // 消费事件可能早于 HTTP 响应到达，此时保留流中较新的队列。
+      if (chat.queue === before) {
+        dispatch(chatActions.setQueue(result.queue));
+      } else if (!chat.runningTasks[sessionID]) {
+        // 空闲会话没有事件订阅，并发修改后重新读取已保存的队列。
+        const latest = await streamQueue(sessionID);
+        const current = store.getState().chat;
+        if (current.activeSessionID === sessionID && current.queue === chat.queue) dispatch(chatActions.setQueue(latest.queue));
+      }
+      if (store.getState().chat.activeSessionID !== sessionID) return false;
+      onSuccess?.();
+      return true;
+    } catch (cause) {
+      if (store.getState().chat.activeSessionID === sessionID) dispatch(chatActions.setError(errorMessage(cause)));
+      return false;
+    }
   }
 
   return (
@@ -40,7 +62,8 @@ export function QueuePanel({ onEditMessage }: { onEditMessage: (message: string)
       <div className="space-y-1">
         {queue.map((item) => (
           <QueueRow
-            key={item.queue_id}
+            key={`${sessionID}:${item.queue_id}:${running}`}
+            running={running}
             item={item}
             sessionID={sessionID}
             menuOpen={openMenuID === item.queue_id}
@@ -56,6 +79,7 @@ export function QueuePanel({ onEditMessage }: { onEditMessage: (message: string)
 
 function QueueRow({
   item,
+  running,
   sessionID,
   menuOpen,
   onToggleMenu,
@@ -63,21 +87,25 @@ function QueueRow({
   onRefresh,
 }: {
   item: QueueItem;
+  running: boolean;
   sessionID: string;
   menuOpen: boolean;
   onToggleMenu: () => void;
   onEditMessage: (message: string) => void;
-  onRefresh: (action: Promise<{ queue: QueueItem[] }>) => void;
+  onRefresh: (action: () => Promise<{ queue: QueueItem[] }>, onSuccess?: () => void) => Promise<boolean>;
 }) {
+  const [steerRequested, setSteerRequested] = useState(false);
   const isSteering = item.kind === "steering";
   const text = queueItemText(item);
   const action = decodeUIAction(text);
   const displayText = action ? actionSummary(action) : text;
 
-  async function editMessage() {
-    const result = await deleteQueueItem(sessionID, item.queue_id);
-    onEditMessage(displayText);
-    onRefresh(Promise.resolve(result));
+  const waiting = steerRequested || (running && isSteering);
+
+  async function steer() {
+    setSteerRequested(true);
+    const accepted = await onRefresh(() => changeQueueKind(sessionID, item.queue_id, "steering"));
+    if (!accepted || !running) setSteerRequested(false);
   }
 
   return (
@@ -89,56 +117,60 @@ function QueueRow({
       >
         {displayText || "空消息"}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <Button
-          className={cn(
-            "group/button h-7 px-2 text-sm font-semibold text-muted-foreground hover:bg-accent/65 hover:text-foreground",
-            isSteering && "text-foreground",
-          )}
-          size="sm"
-          variant="ghost"
-          disabled={isSteering}
-          onClick={() => onRefresh(changeQueueKind(sessionID, item.queue_id, "steering"))}
-          title={isSteering ? "已设为转向" : "设为转向"}
-        >
-          <Route className="h-3.5 w-3.5 transition-transform group-hover/button:translate-x-0.5" />
-          转向
-        </Button>
-        <Button
-          className="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-          size="icon"
-          variant="ghost"
-          onClick={() => onRefresh(deleteQueueItem(sessionID, item.queue_id))}
-          aria-label="删除"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          className="h-7 w-7 text-muted-foreground hover:bg-accent/65 hover:text-foreground"
-          size="icon"
-          variant="ghost"
-          onClick={onToggleMenu}
-          aria-label="更多"
-          aria-expanded={menuOpen}
-        >
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-      {menuOpen ? (
+      {waiting ? (
+        <span role="status" className="flex shrink-0 items-center gap-1.5 px-2 text-sm text-muted-foreground">
+          <Route aria-hidden="true" className="h-3.5 w-3.5" />
+          等待执行
+        </span>
+      ) : (
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            className="h-7 px-2 text-sm font-semibold text-muted-foreground hover:bg-accent/65 hover:text-foreground"
+            size="sm"
+            variant="ghost"
+            disabled={isSteering}
+            onClick={() => void steer()}
+            title="在下一次模型调用前发送"
+          >
+            <Route className="h-3.5 w-3.5" />
+            转向
+          </Button>
+          <Button
+            className="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            size="icon"
+            variant="ghost"
+            onClick={() => onRefresh(() => deleteQueueItem(sessionID, item.queue_id))}
+            aria-label="删除"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            className="h-7 w-7 text-muted-foreground hover:bg-accent/65 hover:text-foreground"
+            size="icon"
+            variant="ghost"
+            onClick={onToggleMenu}
+            aria-label="更多"
+            aria-expanded={menuOpen}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+      {menuOpen && !waiting ? (
         <div className="absolute bottom-[calc(100%+0.25rem)] right-2 z-50 w-32 overflow-hidden rounded-md border border-border bg-card py-1 text-sm shadow-popover">
-          <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted" type="button" onClick={() => void editMessage()}>
+          <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted" type="button" onClick={() => void onRefresh(() => deleteQueueItem(sessionID, item.queue_id), () => onEditMessage(displayText))}>
             <Pencil className="h-3.5 w-3.5" />
             编辑
           </button>
-          <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted" type="button" onClick={() => onRefresh(moveQueueItem(sessionID, item.queue_id, "up"))}>
+          <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted" type="button" onClick={() => onRefresh(() => moveQueueItem(sessionID, item.queue_id, "up"))}>
             <ArrowUp className="h-3.5 w-3.5" />
             上移
           </button>
-          <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted" type="button" onClick={() => onRefresh(moveQueueItem(sessionID, item.queue_id, "down"))}>
+          <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted" type="button" onClick={() => onRefresh(() => moveQueueItem(sessionID, item.queue_id, "down"))}>
             <ArrowDown className="h-3.5 w-3.5" />
             下移
           </button>
-          <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted" type="button" onClick={() => onRefresh(changeQueueKind(sessionID, item.queue_id, "follow_up"))}>
+          <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted" type="button" onClick={() => onRefresh(() => changeQueueKind(sessionID, item.queue_id, "follow_up"))}>
             <CornerDownRight className="h-3.5 w-3.5" />
             后续
           </button>

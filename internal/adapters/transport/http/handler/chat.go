@@ -131,7 +131,7 @@ func taskQueueErrorMessage(err error) string {
 	switch {
 	case errors.Is(err, appchat.ErrQueuePersistence):
 		return "failed to persist queued messages"
-	case errors.Is(err, taskstream.ErrQueuedMessageNotFound):
+	case errors.Is(err, taskstream.ErrQueuedMessageNotFound), errors.Is(err, taskstream.ErrSteeringPending):
 		return err.Error()
 	case errors.Is(err, taskstream.ErrQueueMessageTooLarge):
 		return "queued message is too large"

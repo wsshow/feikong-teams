@@ -429,6 +429,9 @@ func TestFrontendEventContractFixture(t *testing.T) {
 		}
 		live = append(live, payload)
 	}
+	live = append(live, taskstream.Event{
+		"type": domainevent.TypeQueueUpdated, "queue": taskstream.NewQueue().QueueSnapshot(), "queued_count": 0,
+	})
 	rt := &Runtime{RuntimeOptions: RuntimeOptions{Dependencies: execution.Dependencies{ToolDisplays: toolmeta.NewRegistry()}}}
 	history := rt.transcriptToChatEvents("session", []eventlog.TranscriptEvent{
 		{ID: "history-user", Envelope: &events.Event{Type: events.EventUserMessage, EventID: "history-user", MessageID: "history-user", CreatedAt: at, ToolCallID: "call", ToolCallRef: "tool_call:call"}, At: at, Type: eventlog.TranscriptUserMessage, Message: &message.Message{Role: message.RoleUser, Content: "question", ContentParts: []message.ContentPart{{Type: message.ContentPartFileURL, FileID: "files/report", MIMEType: "application/pdf", Extra: map[string]any{"provider": "part-metadata"}}}}},

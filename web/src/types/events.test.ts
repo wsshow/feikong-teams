@@ -14,6 +14,11 @@ describe("event protocol boundary", () => {
     }
   });
 
+  test("recognizes legacy empty queues only when their count confirms consumption", () => {
+    expect(decodeChatEvent({ type: "queue_updated", queue: null, queued_count: 0 })?.queue).toEqual([]);
+    expect(decodeChatEvent({ type: "queue_updated", queue: null, queued_count: 1 })).toBeUndefined();
+  });
+
   test("unknown and malformed envelopes stay outside application event types", () => {
     for (const value of [null, [], 42, { type: "future_extension" }, { type: "assistant_text_delta", content: 42 }]) {
       expect(decodeChatEvent(value)).toBeUndefined();

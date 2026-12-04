@@ -88,6 +88,7 @@ var (
 	ErrQueueNotProcessing    = errors.New("task is not processing")
 	ErrQueueFull             = errors.New("task queue is full")
 	ErrQueueMessageTooLarge  = errors.New("queued message is too large")
+	ErrSteeringPending       = errors.New("steering message is waiting for execution")
 	ErrQueuedMessageNotFound = errors.New("queued message not found")
 )
 

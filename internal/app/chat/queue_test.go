@@ -89,7 +89,7 @@ func TestQueueFailedSaveKeepsCommittedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Done()
-	item, err := service.Enqueue(stream, taskstream.QueuedMessage{Text: "before", Kind: taskstream.QueueSteering})
+	item, err := service.Enqueue(stream, taskstream.QueuedMessage{Text: "before", Kind: taskstream.QueueFollowUp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,13 +102,21 @@ func TestQueueFailedSaveKeepsCommittedState(t *testing.T) {
 	if !errors.Is(err, diskErr) || notifications != 1 || stream.QueueSnapshot()[0].Text != "before" {
 		t.Fatalf("edit=%v, notifications=%d, queue=%v", err, notifications, stream.QueueSnapshot())
 	}
+	store.errorOnSave = nil
+	if _, err := service.Edit("session", func(q *taskstream.Queue) error {
+		_, err := q.SetQueuedMessageKind(item.ID, taskstream.QueueSteering)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.errorOnSave = diskErr
 	if items, err := service.TakeSteering(stream, 1); !errors.Is(err, diskErr) || len(items) != 0 {
 		t.Fatalf("steering=%v, err=%v", items, err)
 	}
 	if _, ok, err := service.TakeNext(stream); !errors.Is(err, diskErr) || ok {
 		t.Fatalf("next=%v, err=%v", ok, err)
 	}
-	if stream.QueuedCount() != 1 || notifications != 1 {
+	if stream.QueuedCount() != 1 || notifications != 2 {
 		t.Fatal("failed consumption changed state")
 	}
 }

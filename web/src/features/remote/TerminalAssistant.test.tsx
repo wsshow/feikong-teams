@@ -130,7 +130,8 @@ test("terminal assistant explains shell activity and lets the user queue, steer 
       path: "/api/fkteams/stream/queue/task/message-1/kind",
       body: '{"kind":"steering"}',
     });
-    expect(rows.textContent).toContain("待转向");
+    expect(rows.textContent).toContain("等待执行");
+    expect(rows.querySelector("button")).toBeNull();
     await type("下一条草稿");
     await act(async () => node.querySelector<HTMLButtonElement>("[aria-label='停止助手']")!.click());
     expect(decisions.at(-1)?.path).toBe("/api/fkteams/stream/stop/task");

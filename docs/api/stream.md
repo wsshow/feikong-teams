@@ -69,7 +69,7 @@ steering 在下一次模型调用前消费，不打断当前输出或工具。�
 | `POST /queue/:sessionID/:queueID/kind` | `{kind: "follow_up"}` 或 `"steering"` |
 | `POST /queue/:sessionID/:queueID/move` | `{direction: "up"}` 或 `"down"` |
 
-队列按 steering、follow-up 分组返回，同类内排序。只能修改尚未消费的项，离线会话同样可管理已保存队列；不存在或已消费返回 404。保存成功后才确认修改，并通过 `queue_updated` 同步。取消后未消费输入保留至下次运行。
+队列按 steering、follow-up 分组返回，同类内排序。运行中的 steering 项显示“等待执行”，修改、删除、改类或排序返回 409。消费后该项从队列移除，最后一项消费后发布的 `queue_updated.queue` 为 `[]`。离线或取消后仍可管理保留的输入。不存在或已消费的项返回 404。保存成功后才确认修改，并通过 `queue_updated` 同步。取消后未消费输入保留至下次运行。
 
 ## GET /api/fkteams/stream/snapshot/:sessionID
 

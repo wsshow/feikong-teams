@@ -179,12 +179,14 @@ const allFields: Fields = Object.assign({}, envelope, ...Object.values(eventSche
 // 兼容字段只在入口归一化，投影与展示使用同一份标准载荷。
 export function decodeChatEvent(value: unknown): ChatEvent | undefined {
   if (!isRecord(value) || typeof value.type !== "string" || !knownChatEventTypes.has(value.type)) return undefined;
-  // 即使字段不适用于当前事件，也拒绝已知字段的错误类型。
-  for (const [key, field] of Object.entries(allFields)) {
-    if (value[key] !== undefined && !field.validate(value[key])) return undefined;
-  }
   const type = value.type as ChatEventType;
   const event: { type: ChatEventType } & Record<string, unknown> = { ...value, type };
+  // 旧服务端把最后一项消费后的空切片编码为 null。
+  if (type === "queue_updated" && event.queue === null && event.queued_count === 0) event.queue = [];
+  // 即使字段不适用于当前事件，也拒绝已知字段的错误类型。
+  for (const [key, field] of Object.entries(allFields)) {
+    if (event[key] !== undefined && !field.validate(event[key])) return undefined;
+  }
   if (type.startsWith("tool_call_")) {
     const tool = isToolCall(event.tool_call) ? event.tool_call : undefined;
     event.tool_name ||= tool?.name;

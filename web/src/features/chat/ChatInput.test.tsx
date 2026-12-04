@@ -249,3 +249,33 @@ test("clear response cannot replace a different chat opened during the request",
 function userView(content: string): import("@/types/presentation").PresentationSnapshot {
  return { items: [{id:"user",index:0,order:0,kind:"message",node:{message:{id:"user",role:"user",content},parts:[],order:0,showAgentLabel:false,showCopyAction:false}}] };
 }
+
+test("steering is read-only immediately and a late HTTP response cannot resurrect a consumed row", async () => {
+  const sessionID = "workspace-assistant";
+  const item = { queue_id: "q", kind: "steering" as const, text: "pending task" };
+  state.store.dispatch(state.chatActions.activateRunningSession({ sessionID, startedAt: Date.now() }));
+  let respond!: (value: Response) => void;
+  globalThis.fetch = (() => new Promise<Response>(resolve => { respond = resolve; })) as unknown as typeof fetch;
+  await render("dock");
+  const row = container.querySelector("[title='pending task']")!.parentElement!;
+  await act(async () => row.querySelector<HTMLButtonElement>("button")!.click());
+  expect(row.textContent).toContain("等待执行");
+  expect(row.querySelector("button")).toBeNull();
+  await act(async () => state.store.dispatch(state.chatActions.receiveEvents([
+    { type: "queue_updated", session_id: sessionID, queue: [item] },
+    { type: "queue_updated", session_id: sessionID, queue: [] },
+  ])));
+  expect(container.querySelector("[title='pending task']")).toBeNull();
+  await act(async () => respond(Response.json({ code: 0, data: { queue: [item] } })));
+  expect(state.store.getState().chat.queue).toEqual([]);
+  expect(container.querySelector("[title='pending task']")).toBeNull();
+});
+
+test("a failed steering request restores the queued message controls", async () => {
+  globalThis.fetch = (async () => Response.json({ code: 1, message: "保存失败" }, { status: 500 })) as unknown as typeof fetch;
+  await render("dock");
+  const row = container.querySelector("[title='pending task']")!.parentElement!;
+  await act(async () => row.querySelector<HTMLButtonElement>("button")!.click());
+  expect(state.store.getState().chat.error).toContain("保存失败");
+  expect(row.querySelector("button[aria-label='删除']")).not.toBeNull();
+});

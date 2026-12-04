@@ -1,6 +1,7 @@
 package taskstream
 
 import (
+	"errors"
 	domainmessage "fkteams/internal/domain/message"
 	"github.com/google/uuid"
 	"time"
@@ -20,7 +21,7 @@ type Queue struct {
 
 // NewQueue 创建使用默认容量限制的离线队列。
 func NewQueue() *Queue {
-	return &Queue{config: StreamConfig{MaxQueuedMessages: defaultMaxQueuedMessages, MaxQueuedMessageBytes: defaultMaxQueuedMessageBytes}, accepting: true, processing: true}
+	return &Queue{config: StreamConfig{MaxQueuedMessages: defaultMaxQueuedMessages, MaxQueuedMessageBytes: defaultMaxQueuedMessageBytes}}
 }
 
 func (q *Queue) clone() *Queue {
@@ -217,9 +218,9 @@ func (s *Queue) queueSnapshotLocked() []QueuedMessage {
 }
 
 func (s *Queue) UpdateQueuedMessage(id, text string, parts []domainmessage.ContentPart, displayText string) (QueuedMessage, error) {
-	queue, index, ok := s.findQueuedMessageLocked(id)
-	if !ok {
-		return QueuedMessage{}, ErrQueuedMessageNotFound
+	queue, index, err := s.editableMessage(id)
+	if err != nil {
+		return QueuedMessage{}, err
 	}
 	msg := (*queue)[index]
 	msg.Text = text
@@ -243,20 +244,20 @@ func (s *Queue) UpdateQueuedMessage(id, text string, parts []domainmessage.Conte
 	return msg, nil
 }
 
-func (s *Queue) SetQueuedMessageKind(id string, kind QueueKind) (QueuedMessage, bool) {
+func (s *Queue) SetQueuedMessageKind(id string, kind QueueKind) (QueuedMessage, error) {
 	if kind == "" {
 		kind = QueueFollowUp
 	}
 	if kind != QueueFollowUp && kind != QueueSteering {
-		return QueuedMessage{}, false
+		return QueuedMessage{}, errors.New("invalid queue kind")
 	}
-	queue, index, ok := s.findQueuedMessageLocked(id)
-	if !ok {
-		return QueuedMessage{}, false
+	queue, index, err := s.editableMessage(id)
+	if err != nil {
+		return QueuedMessage{}, err
 	}
 	msg := (*queue)[index]
 	if msg.Kind == kind {
-		return msg, true
+		return msg, nil
 	}
 	oldSize := queuedMessageSize(msg)
 	*queue = append((*queue)[:index], (*queue)[index+1:]...)
@@ -269,46 +270,49 @@ func (s *Queue) SetQueuedMessageKind(id string, kind QueueKind) (QueuedMessage, 
 		s.followUps = append(s.followUps, msg)
 	}
 	s.queuedBytes += queuedMessageSize(msg) - oldSize
-	return msg, true
+	return msg, nil
 }
 
-func (s *Queue) RemoveQueuedMessage(id string) (QueuedMessage, bool) {
-	queue, index, ok := s.findQueuedMessageLocked(id)
-	if !ok {
-		return QueuedMessage{}, false
+func (s *Queue) RemoveQueuedMessage(id string) (QueuedMessage, error) {
+	queue, index, err := s.editableMessage(id)
+	if err != nil {
+		return QueuedMessage{}, err
 	}
 	msg := (*queue)[index]
 	*queue = append((*queue)[:index], (*queue)[index+1:]...)
 	s.queuedBytes -= queuedMessageSize(msg)
-	return msg, true
+	return msg, nil
 }
 
-func (s *Queue) MoveQueuedMessage(id string, direction int) (QueuedMessage, bool) {
-	queue, index, ok := s.findQueuedMessageLocked(id)
-	if !ok {
-		return QueuedMessage{}, false
+func (s *Queue) MoveQueuedMessage(id string, direction int) (QueuedMessage, error) {
+	queue, index, err := s.editableMessage(id)
+	if err != nil {
+		return QueuedMessage{}, err
 	}
 	next := index + direction
 	if next < 0 || next >= len(*queue) {
-		return (*queue)[index], true
+		return (*queue)[index], nil
 	}
 	(*queue)[index], (*queue)[next] = (*queue)[next], (*queue)[index]
 	(*queue)[next].UpdatedAt = time.Now()
-	return (*queue)[next], true
+	return (*queue)[next], nil
 }
 
-func (s *Queue) findQueuedMessageLocked(id string) (*[]QueuedMessage, int, bool) {
+func (s *Queue) editableMessage(id string) (*[]QueuedMessage, int, error) {
 	for i := range s.steering {
 		if s.steering[i].ID == id {
-			return &s.steering, i, true
+			if s.processing {
+				return nil, -1, ErrSteeringPending
+			}
+			return &s.steering, i, nil
 		}
 	}
 	for i := range s.followUps {
 		if s.followUps[i].ID == id {
-			return &s.followUps, i, true
+			return &s.followUps, i, nil
 		}
 	}
-	return nil, -1, false
+	return nil, -1, ErrQueuedMessageNotFound
 }
 
 func (s *Queue) QueuedCount() int {
@@ -375,23 +379,23 @@ func (s *Stream) UpdateQueuedMessage(id, text string, parts []domainmessage.Cont
 
 func (s *Stream) SetQueuedMessageKind(id string, kind QueueKind) (QueuedMessage, bool) {
 	var result QueuedMessage
-	var outcome bool
+	var outcome error
 	_, _ = s.ChangeQueue(func(q *Queue) error { result, outcome = q.SetQueuedMessageKind(id, kind); return nil }, nil)
-	return result, outcome
+	return result, outcome == nil
 }
 
 func (s *Stream) RemoveQueuedMessage(id string) (QueuedMessage, bool) {
 	var result QueuedMessage
-	var outcome bool
+	var outcome error
 	_, _ = s.ChangeQueue(func(q *Queue) error { result, outcome = q.RemoveQueuedMessage(id); return nil }, nil)
-	return result, outcome
+	return result, outcome == nil
 }
 
 func (s *Stream) MoveQueuedMessage(id string, direction int) (QueuedMessage, bool) {
 	var result QueuedMessage
-	var outcome bool
+	var outcome error
 	_, _ = s.ChangeQueue(func(q *Queue) error { result, outcome = q.MoveQueuedMessage(id, direction); return nil }, nil)
-	return result, outcome
+	return result, outcome == nil
 }
 
 func (s *Stream) RestoreQueue(queue []QueuedMessage) {

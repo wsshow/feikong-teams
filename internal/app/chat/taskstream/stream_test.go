@@ -645,11 +645,11 @@ func TestCancellationAndCompletionTransitionAreAtomic(t *testing.T) {
 func TestQueuedMessagesCanBeManagedBeforeConsumption(t *testing.T) {
 	s := newTestStream()
 
-	first, err := s.EnqueueMessage(QueuedMessage{Kind: QueueSteering, Text: "first"})
+	first, err := s.EnqueueMessage(QueuedMessage{Kind: QueueFollowUp, Text: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.EnqueueMessage(QueuedMessage{Kind: QueueSteering, Text: "second"})
+	second, err := s.EnqueueMessage(QueuedMessage{Kind: QueueFollowUp, Text: "second"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,9 +671,9 @@ func TestQueuedMessagesCanBeManagedBeforeConsumption(t *testing.T) {
 		t.Fatalf("expected first item to be removed, got %#v ok=%v", removed, ok)
 	}
 
-	steering := s.TakeSteeringMessages(1)
-	if len(steering) != 1 || steering[0].Text != "changed" {
-		t.Fatalf("expected changed steering to remain first, got %#v", steering)
+	changed, ok := s.DequeueNextMessage()
+	if !ok || changed.Text != "changed" {
+		t.Fatalf("expected changed message first, got %#v", changed)
 	}
 	next, ok := s.DequeueNextMessage()
 	if !ok || next.ID != follow.ID {
@@ -805,6 +805,19 @@ func TestQueueTextEditClearsTerminalAuthorization(t *testing.T) {
 	if updated, ok := stream.SetQueuedMessageKind(item.ID, QueueSteering); !ok || updated.TerminalID != "shell" {
 		t.Fatal("moving the same message lost the terminal binding")
 	}
+	if _, err := stream.UpdateQueuedMessage(item.ID, "changed", nil, ""); !errors.Is(err, ErrSteeringPending) {
+		t.Fatalf("pending steering edit = %v", err)
+	}
+	if _, ok := stream.RemoveQueuedMessage(item.ID); ok {
+		t.Fatal("pending steering was deleted")
+	}
+	if _, ok := stream.MoveQueuedMessage(item.ID, 1); ok {
+		t.Fatal("pending steering was reordered")
+	}
+	if _, ok := stream.SetQueuedMessageKind(item.ID, QueueFollowUp); ok {
+		t.Fatal("pending steering was demoted")
+	}
+	stream.CancelIfProcessing()
 	updated, err := stream.UpdateQueuedMessage(item.ID, "changed", nil, "")
 	if err != nil || updated.TerminalID != "" || updated.Text != "changed" {
 		t.Fatalf("new text retained the original terminal binding: %#v, %v", updated, err)

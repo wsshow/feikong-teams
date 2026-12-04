@@ -32,11 +32,12 @@ export function sendChatMessage(request: SendMessageRequest) {
       dispatch(chatActions.beginRunningSession({ sessionID, startedAt }));
     }
     try {
+      const previousQueue = getState().chat.queue;
       const result = await startStream({ session_id: sessionID, message, contents, mode, agent_name: agent || undefined });
       if (result.user_message_id) dispatch(chatActions.confirmUserMessage({ id: messageID, serverID: result.user_message_id }));
       const visible = getState().chat.activeSessionID === sessionID;
       if (result.status === "queued") {
-        if (visible && Array.isArray(result.queue)) dispatch(chatActions.setQueue(result.queue));
+        if (visible && getState().chat.queue === previousQueue && Array.isArray(result.queue)) dispatch(chatActions.setQueue(result.queue));
         if (!queueing) dispatch(chatActions.rollbackUserMessage({ id: messageID, sessionID, resetSession: false }));
       }
       const now = new Date().toISOString();

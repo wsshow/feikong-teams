@@ -34,6 +34,7 @@ export function TerminalAssistant({
   onPending: (waiting: boolean) => void;
 }) {
   const [goal, setGoal] = useState("");
+  const [steeringID, setSteeringID] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ task: string; items: TimelineItem[] }>();
@@ -98,9 +99,11 @@ export function TerminalAssistant({
         const snapshot = await streamSnapshot(task, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setError("");
-        if (revision === queueRevision.current && !sending.current) {
-          setQueueState({ task, items: snapshot.queue });
+        if (revision !== queueRevision.current || sending.current) {
+          timer = window.setTimeout(update, 1000);
+          return;
         }
+        setQueueState({ task, items: snapshot.queue });
         setResult({
           task,
           items: snapshot.view.items.map((item) => {
@@ -137,7 +140,7 @@ export function TerminalAssistant({
         );
         if (snapshot.status !== "processing" && !info.task) {
           setSubmitted((current) => current?.task === task ? undefined : current);
-          if (revision === queueRevision.current && !sending.current) return;
+          return;
         }
       } catch (cause) {
         if (controller.signal.aborted) return;
@@ -162,11 +165,12 @@ export function TerminalAssistant({
       ? "终端命令执行中，仍可将消息加入队列。"
       : "终端命令执行中，回到 Shell 提示符后可发送。"
     : "";
-  async function mutateQueue(target: string, action: () => Promise<{ queue?: unknown }>) {
+  async function mutateQueue(target: string, action: () => Promise<{ queue?: unknown }>, steerID = "") {
     if (sending.current) return;
     sending.current = true;
     queueRevision.current++;
     setBusy(true);
+    setSteeringID(steerID);
     setComposerError("");
     try {
       const response = await action();
@@ -177,6 +181,7 @@ export function TerminalAssistant({
       setComposerError(errorMessage(cause));
     } finally {
       queueRevision.current++;
+      setSteeringID("");
       sending.current = false;
       setBusy(false);
     }
@@ -280,35 +285,43 @@ export function TerminalAssistant({
           <ul aria-label="消息队列" className="max-h-24 space-y-0.5 overflow-auto overscroll-contain">
             {queue.map((item) => {
               const message = item.display_text || item.text || "";
-              const steering = item.kind === "steering";
+              const waiting = activeTask && (item.kind === "steering" || steeringID === item.queue_id);
               return (
                 <li key={item.queue_id} className="flex min-h-8 items-center gap-2 rounded px-1">
                   <MessageSquare size={14} className="shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate text-sm" title={message}>{message}</span>
-                  {activeTask && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className={`h-7 shrink-0 gap-1 px-2 text-xs ${steering ? "disabled:opacity-100" : ""}`}
-                      disabled={busy || stopping === activeTask || steering}
-                      onClick={() => void mutateQueue(task, () => changeQueueKind(task, item.queue_id, "steering"))}
-                      title={steering ? "将在下一次模型调用前发送" : "在下一次模型调用前发送"}
-                    >
-                      <Route size={14} />
-                      {steering ? "待转向" : "立即发送"}
-                    </Button>
+                  {waiting ? (
+                    <span role="status" className="flex shrink-0 items-center gap-1 px-2 text-xs text-muted-foreground">
+                      <Route aria-hidden="true" size={14} />等待执行
+                    </span>
+                  ) : (
+                    <>
+                      {activeTask && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 shrink-0 gap-1 px-2 text-xs"
+                          disabled={busy || stopping === activeTask}
+                          onClick={() => void mutateQueue(task, () => changeQueueKind(task, item.queue_id, "steering"), item.queue_id)}
+                          title="在下一次模型调用前发送"
+                        >
+                          <Route size={14} />
+                          立即发送
+                        </Button>
+                      )}
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                        aria-label={`从队列删除 ${message}`}
+                        title="从队列删除"
+                        disabled={busy}
+                        onClick={() => void mutateQueue(task, () => deleteQueueItem(task, item.queue_id))}
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    </>
                   )}
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                    aria-label={`从队列删除 ${message}`}
-                    title="从队列删除"
-                    disabled={busy}
-                    onClick={() => void mutateQueue(task, () => deleteQueueItem(task, item.queue_id))}
-                  >
-                    <Trash2 size={14} />
-                  </Button>
                 </li>
               );
             })}
