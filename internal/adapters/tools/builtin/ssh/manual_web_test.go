@@ -918,7 +918,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 				t.Fatal(got)
 			}
 			for _, unit := range []string{"systemd-poweroff.service", "maintenance.service"} {
-				if got := chatTool(w, "remote_service/control", `{"host_id":"server","unit":"`+unit+`","action":"start"}`); !strings.Contains(got, "管理员亲自") {
+				if got := chatTool(w, "remote_service/control", `{"host_id":"server","unit":"`+unit+`","action":"start"}`); !strings.Contains(got, "不支持整机电源操作") {
 					t.Fatal(got)
 				}
 			}
@@ -1018,7 +1018,7 @@ func TestWebPasswordWorkspaceSession(t *testing.T) {
 				if err := config.Save(policy); err != nil {
 					t.Fatal(err)
 				}
-				if got := chatTool(w, "remote_service/control", args); !strings.Contains(got, "亲自执行") {
+				if got := chatTool(w, "remote_service/control", args); !strings.Contains(got, "不允许执行此操作") {
 					t.Fatal(got)
 				}
 				select {

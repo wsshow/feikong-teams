@@ -185,6 +185,9 @@ func (c *Catalog) ConnectedHostCapabilities(ctx context.Context, agent, id strin
 	return c.agentCapabilities(ctx, agent, id, true)
 }
 func (c *Catalog) agentCapabilities(ctx context.Context, agent, id string, byHost bool) (*domain.FileCapabilities, error) {
+	if TerminalTask(ctx) {
+		return nil, port.ErrDenied
+	}
 	catalog, chain, err := DirectAccess(ctx, agent)
 	if err != nil || catalog != c {
 		return nil, port.ErrDenied
@@ -201,13 +204,6 @@ func (c *Catalog) agentCapabilities(ctx context.Context, agent, id string, byHos
 				return nil, err
 			}
 			caps.TextEditGranted = canEdit
-		}
-		if TerminalTask(ctx) {
-			caps.TerminalMode = "shared_pty"
-			caps.DiagnosticCommands = append(caps.DiagnosticCommands, "pwd", "ls", "ls -la", "cd <路径>")
-			caps.SSHExec = "available"
-			caps.ServiceActions = domain.ServiceActions()
-			return &caps, nil
 		}
 		caps.TerminalMode = "observe"
 		caps.SSHExec = "unconfirmed"
@@ -384,8 +380,11 @@ func withTargetAccess[T any](c *Catalog, ctx context.Context, chain []domain.Pri
 	if !validChain(chain) || !resourceID.MatchString(id) {
 		return zero, port.ErrDenied
 	}
-	ctx, timeout := context.WithTimeout(ctx, 30*time.Second)
-	defer timeout()
+	if action != event.ActionRemoteTerminalRun {
+		var timeout context.CancelFunc
+		ctx, timeout = context.WithTimeout(ctx, 30*time.Second)
+		defer timeout()
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var active *fileRead

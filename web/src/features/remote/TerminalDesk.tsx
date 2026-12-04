@@ -6,6 +6,7 @@ import {
   Maximize2,
   Minimize2,
   Monitor,
+  PanelRightOpen,
   Pencil,
   Plus,
   Terminal,
@@ -16,6 +17,7 @@ import { APIError, del, get, post, put } from "@/api/client";
 import { errorMessage } from "@/lib/errors";
 import { ShellViewport } from "./ShellViewport";
 import { TerminalHistory, type HistoryWorkspace } from "./TerminalHistory";
+import "./terminal-desk.css";
 import { TerminalAssistant } from "./TerminalAssistant";
 import { terminalPath, type TerminalInfo } from "./terminal-api";
 
@@ -35,6 +37,9 @@ function TerminalPane({
   spaces: HistoryWorkspace[];
 }) {
   const assistant = Boolean(info.control || info.task);
+  const [collapsed, setCollapsed] = useState(false);
+  const hasAssistant = assistant || Boolean(info.ended && info.last_task);
+  const reopen = useRef<HTMLButtonElement>(null);
   const readScreen = useRef<() => string>(() => "");
   const pane = useRef<HTMLDialogElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
@@ -59,6 +64,7 @@ function TerminalPane({
   }
   async function switchControl() {
     setChanging(true);
+    setCollapsed(false);
     setError("");
     try {
       onInfo(
@@ -115,7 +121,15 @@ function TerminalPane({
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
           <span className="mr-1 text-xs text-muted-foreground">
-            {info.ended ? "已结束" : info.task ? "助手执行中" : assistant ? "等待指令" : "你在操作"}
+            {info.ended
+              ? "已结束"
+              : info.proposal
+                ? "待确认"
+                : info.task
+                  ? "助手执行中"
+                  : assistant
+                    ? "等待指令"
+                    : "你在操作"}
           </span>
           <Button
             size="sm"
@@ -126,6 +140,12 @@ function TerminalPane({
             <Bot className="size-4" />
             {assistant ? "收回控制" : "交给助手"}
           </Button>
+          {hasAssistant && collapsed && (
+            <Button size="sm" variant="outline" onClick={() => setCollapsed(false)} ref={reopen}>
+              <PanelRightOpen className="size-4" />
+              助手对话
+            </Button>
+          )}
           <TerminalHistory host={info.host} spaces={spaces} />
           <Button
             ref={expandButton}
@@ -187,16 +207,27 @@ function TerminalPane({
           </Button>
         </form>
       )}
-      <ShellViewport
-        info={info}
-        focused={focusInput && !assistant}
-        fullscreen={fullscreen}
-        onInfo={onInfo}
-        readScreen={readScreen}
-      />
-      {(assistant || (info.ended && info.last_task)) && (
-        <TerminalAssistant info={info} readScreen={readScreen} focused={focusInput} onPending={onPending} />
-      )}
+      <div className={"terminal-body" + (fullscreen ? " terminal-body-full" : "")}>
+        <ShellViewport
+          info={info}
+          focused={focusInput && !assistant}
+          onInfo={onInfo}
+          readScreen={readScreen}
+        />
+        {hasAssistant && (
+          <TerminalAssistant
+            info={info}
+            readScreen={readScreen}
+            focused={focusInput && !collapsed}
+            onPending={onPending}
+            collapsed={collapsed}
+            onCollapse={() => {
+              setCollapsed(true);
+              requestAnimationFrame(() => reopen.current?.focus());
+            }}
+          />
+        )}
+      </div>
       {confirmClose && (
         <div
           className="flex flex-wrap items-center gap-2 border-t px-3 py-2"
@@ -335,7 +366,13 @@ export function TerminalDesk({
             >
               <Terminal className="size-3.5" />
               {title(item)}
-              {waiting[item.id] ? " · 待确认" : item.task ? " · 助手执行中" : item.ended ? " · 已结束" : ""}
+              {item.proposal || waiting[item.id]
+                ? " · 待确认"
+                : item.task
+                  ? " · 助手执行中"
+                  : item.ended
+                    ? " · 已结束"
+                    : ""}
             </Button>
           ))}
         </div>

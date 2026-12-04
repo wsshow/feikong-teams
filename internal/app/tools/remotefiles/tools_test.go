@@ -78,7 +78,7 @@ func TestPublicSchemaExposesTypedRemoteOperations(t *testing.T) {
 			count++
 		}
 	}
-	if count != 37 {
-		t.Fatalf("expected original 37 operations, found %d", count)
+	if count != 39 {
+		t.Fatalf("expected 39 operations, found %d", count)
 	}
 }

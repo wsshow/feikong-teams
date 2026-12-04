@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	runtimeport "fkteams/internal/ports/runtime"
@@ -102,6 +103,18 @@ type reflectedTool struct {
 	info      *schema.ToolInfo
 	inputType reflect.Type
 	inner     runtimeport.Tool
+}
+
+// 只过滤本次运行的副本，复用同一声明的其他会话仍使用各自的工具。
+func availableTools(ctx context.Context, configured []tool.BaseTool) []tool.BaseTool {
+	return slices.DeleteFunc(slices.Clone(configured), func(t tool.BaseTool) bool {
+		base, ok := t.(*reflectedTool)
+		if !ok {
+			return false
+		}
+		scoped, ok := base.inner.(runtimeport.ToolAvailability)
+		return ok && !scoped.Available(ctx)
+	})
 }
 
 func newCoreTool(info *runtimeport.ToolInfo, inner runtimeport.Tool) (tool.InvokableTool, error) {

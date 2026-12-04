@@ -37,6 +37,7 @@ const (
 	ActionRemoteStat             = "remote_stat"
 	ActionRemoteFind             = "remote_find"
 	ActionRemoteOutputRead       = "remote_output_read"
+	ActionRemoteTerminalRun      = "remote_terminal_run"
 	ActionRemoteTerminalOpen     = "remote_terminal_open"
 	ActionRemoteExec             = "remote_exec"
 	ActionRemoteProcessSignal    = "remote_process_signal"

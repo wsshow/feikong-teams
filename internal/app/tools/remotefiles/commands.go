@@ -84,12 +84,8 @@ func commandTools(agent string) []rt.ToolDefinition {
 			}
 			seen[id] = true
 		}
-		validate := domain.DiagnosticCommand
-		if len(req.HostIDs) > 0 && appremote.TerminalTask(ctx) {
-			validate = domain.SharedShellCommand
-		}
 		for _, cmd := range req.Commands {
-			if _, ok := validate(cmd); !ok {
+			if _, ok := domain.DiagnosticCommand(cmd); !ok {
 				return &execResult{ErrorMessage: "支持的完整诊断命令为 " + commands}, nil
 			}
 		}
@@ -124,16 +120,16 @@ func commandTools(agent string) []rt.ToolDefinition {
 	control := func(ctx context.Context, req *serviceInput) (*commandEntry, error) {
 		c, _, err := appremote.DirectAccess(ctx, agent)
 		if err != nil || req == nil {
-			return &commandEntry{ErrorMessage: "需要当前网页登录和已连接的工作空间"}, nil
+			return &commandEntry{ErrorMessage: "需要已连接的工作空间"}, nil
 		}
 		result, err := c.AgentServiceControl(ctx, agent, req.ServiceTarget, req.Action, req.Unit, confirmServiceChange)
 		return serviceEntry(req.ServiceTarget, result, err), nil
 	}
 	return []rt.ToolDefinition{
-		{Name: event.ActionRemoteProcessSignal, Description: "经命令审批向指定 systemd 服务当前的主进程发送信号。", Handler: func(ctx context.Context, req *signalInput) (*commandEntry, error) {
+		{Name: event.ActionRemoteProcessSignal, Description: "向指定 systemd 服务当前的主进程发送信号。", Handler: func(ctx context.Context, req *signalInput) (*commandEntry, error) {
 			c, _, err := appremote.DirectAccess(ctx, agent)
 			if err != nil || req == nil {
-				return &commandEntry{ErrorMessage: "需要当前网页登录和已连接的工作空间"}, nil
+				return &commandEntry{ErrorMessage: "需要已连接的工作空间"}, nil
 			}
 			result, err := c.AgentServiceSignal(ctx, agent, req.ServiceTarget, req.Unit, req.Signal, confirmServiceChange)
 			return serviceEntry(req.ServiceTarget, result, err), nil
@@ -147,21 +143,48 @@ func commandTools(agent string) []rt.ToolDefinition {
 			if err != nil {
 				return &outputResult{ErrorMessage: "无法续读这份快照，请核对工作空间和连接。快照过期或被清理后，重新查询会得到新的结果。"}, nil
 			}
+			if appremote.TerminalTask(ctx) && page.NextPage != nil {
+				page.NextTool = "remote_terminal"
+			}
 			return &outputResult{OutputPage: page}, nil
 		}},
-		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。与管理员共用终端时还支持 pwd、ls、ls -la 和 cd 路径。可指定多台主机，每台按顺序执行。", Handler: run},
-		{Name: event.ActionRemoteServiceControl, Description: "按远程服务规则，在指定服务器启动、停止、重启或重载单个 systemd 服务。选择 host_id 或 workspace_id。整机关机及重启由管理员亲自操作。try-restart 只重启已运行的服务。", Handler: control},
+		{Name: event.ActionRemoteTerminalRun, Description: "在当前 Shell 执行命令，返回退出码和输出。可用多行、管道与条件判断组合相关步骤。", Handler: func(ctx context.Context, req *struct {
+			Command string `json:"command" jsonschema:"description=完整 Shell 命令文本,required"`
+		}) (*commandEntry, error) {
+			c, _, err := appremote.DirectAccess(ctx, agent)
+			if err != nil || !appremote.TerminalTask(ctx) || req == nil {
+				return &commandEntry{ErrorMessage: "当前会话没有可用的终端"}, nil
+			}
+			output, err := c.RequestTerminalCommand(ctx, agent, req.Command)
+			if err != nil {
+				return &commandEntry{ErrorMessage: commandError(err)}, nil
+			}
+			if output.NextPage != nil {
+				output.NextTool = "remote_terminal"
+			}
+			return &commandEntry{CommandResult: output}, nil
+		}},
+		{Name: event.ActionRemoteExec, Description: "复用已登录 SSH 连接执行只读诊断，返回工作空间、退出码和有界输出。支持 " + commands + "。可指定多台主机，每台按顺序执行。", Handler: run},
+		{Name: event.ActionRemoteServiceControl, Description: "按远程服务规则，在指定服务器启动、停止、重启或重载单个 systemd 服务。选择 host_id 或 workspace_id。try-restart 只重启已运行的服务。", Handler: control},
 	}
 }
 
 func commandError(err error) string {
 	switch {
+	case errors.Is(err, appremote.ErrReviewCommand):
+		return "请输入可完整显示的 Shell 命令（最多 4096 字节）"
+	case errors.Is(err, appremote.ErrReviewPending):
+		return "当前终端已有命令待处理，请等待该命令完成"
+	case errors.Is(err, appremote.ErrReviewRejected):
+		return "命令已被拒绝，未执行。"
+	case errors.Is(err, port.ErrUnsafeTerminalCommand):
+		return "命令因风险被拒绝，未执行"
 	case errors.Is(err, port.ErrTerminalBusy):
-		return "请让管理员回到当前 Shell 的空提示符后再接管"
+		return "当前 Shell 正忙，命令未执行"
 	case errors.Is(err, appremote.ErrOperatorPower):
-		return "整机关机、重启及电源操作由管理员亲自执行"
+		return "此工具不支持整机电源操作"
 	case errors.Is(err, appremote.ErrServiceManual):
-		return "远程服务规则要求管理员亲自执行此操作"
+		return "当前服务不允许执行此操作"
 	case errors.Is(err, appremote.ErrServiceUnconfirmed):
 		return "服务操作已尝试派发，结果未确认。请先查询服务状态，再决定是否重试"
 	case errors.Is(err, port.ErrDenied):

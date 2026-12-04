@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { ConversationItems } from "@/features/chat/MessageList";
 import { startStream } from "@/api/chat";
 import { streamSnapshot } from "@/api/stream";
-import { ArrowUp, Bot } from "lucide-react";
+import { ArrowUp, Bot, PanelRightClose, Terminal } from "lucide-react";
 import { errorMessage } from "@/lib/errors";
 import type { MessageRenderPart, TimelineItem } from "@/types/presentation";
-import type { TerminalInfo } from "./terminal-api";
+import { post } from "@/api/client";
+import { terminalPath, type TerminalInfo } from "./terminal-api";
 
 function waitingForAnswer(parts: MessageRenderPart[]): boolean {
   return parts.some((part) =>
@@ -19,11 +20,15 @@ export function TerminalAssistant({
   info,
   readScreen,
   focused,
+  collapsed,
+  onCollapse,
   onPending,
 }: {
   info: TerminalInfo;
   readScreen: { current: () => string };
   focused: boolean;
+  collapsed: boolean;
+  onCollapse: () => void;
   onPending: (waiting: boolean) => void;
 }) {
   const [goal, setGoal] = useState("");
@@ -43,6 +48,32 @@ export function TerminalAssistant({
       field.focus({ preventScroll: true });
     }
   }, [focused, info.task, info.control]);
+  const viewport = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [deciding, setDeciding] = useState("");
+  const [reviewError, setReviewError] = useState("");
+  const proposal = info.proposal;
+  useEffect(() => {
+    setReviewError("");
+  }, [proposal?.id]);
+  async function decide(execute: boolean) {
+    if (!proposal || deciding) return;
+    setDeciding(proposal.id);
+    setReviewError("");
+    try {
+      await post(terminalPath(info.host, info.id) + "/proposals/" + encodeURIComponent(proposal.id), {
+        execute,
+      });
+    } catch (cause) {
+      setReviewError(errorMessage(cause));
+    } finally {
+      setDeciding("");
+    }
+  }
+  useEffect(() => {
+    const el = viewport.current;
+    if (el && following.current && !collapsed) el.scrollTop = el.scrollHeight;
+  }, [result, collapsed]);
   const pending = useRef(onPending);
   pending.current = onPending;
   useEffect(() => {
@@ -56,9 +87,28 @@ export function TerminalAssistant({
         setError("");
         setResult({
           task,
-          items: snapshot.view.items.filter(
-            (item) => item.kind !== "message" || item.node.message.role !== "user",
-          ),
+          items: snapshot.view.items.map((item) => {
+            if (item.kind !== "message" || item.node.message.role !== "user") return item;
+            const content = item.node.message.content;
+            // 兼容旧终端把画面和管理员指令拼进同一条历史消息的格式。
+            const marker = "\n\n管理员指令：\n";
+            if (
+              !content.startsWith("请在 ") ||
+              !content.includes("的当前交互 Shell 中使用 remote_host/diagnose") ||
+              !content.includes(marker)
+            )
+              return item;
+            return {
+              ...item,
+              node: {
+                ...item.node,
+                message: {
+                  ...item.node.message,
+                  content: content.slice(content.lastIndexOf(marker) + marker.length),
+                },
+              },
+            };
+          }),
         });
         pending.current(
           snapshot.view.items.some(
@@ -100,17 +150,11 @@ export function TerminalAssistant({
     setBusy(true);
     try {
       const screen = readScreen.current();
-      const message = [
-        `请在 ${info.user}@${info.host} 的当前交互 Shell 中使用 remote_host/diagnose 执行任务。`,
-        screen && "当前终端最近的输出（仅供参考）：\n" + screen,
-        "管理员指令：\n" + goal.trim(),
-      ]
-        .filter(Boolean)
-        .join("\n\n");
       const response = await startStream({
-        message,
-        terminal: { host: info.host, id: info.id, control: info.control },
+        message: goal.trim(),
+        terminal: { host: info.host, id: info.id, control: info.control, screen },
       });
+      following.current = true;
       setSubmitted(response.session_id);
       setGoal("");
     } catch (cause) {
@@ -121,24 +165,70 @@ export function TerminalAssistant({
     }
   }
   return (
-    <div aria-label="终端助手" className="min-w-0 shrink-0 border-t border-slate-700 bg-[#15212a]">
-      {result?.task === task && result.items.length > 0 && (
-        <div className="max-h-[min(25dvh,15rem)] overflow-auto bg-card px-3 py-2" aria-label="助手操作与结果">
+    <aside aria-label="终端助手" hidden={collapsed} className="terminal-assistant">
+      <header className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
+        <Bot className="size-5 text-primary" />
+        <h3 className="flex-1 text-sm font-semibold">终端助手</h3>
+        <button
+          type="button"
+          onClick={onCollapse}
+          aria-label="收起助手对话"
+          title="收起助手对话"
+          className="rounded p-2 text-muted-foreground hover:bg-accent"
+        >
+          <PanelRightClose size={16} />
+        </button>
+      </header>
+      <div
+        ref={viewport}
+        className="terminal-conversation"
+        aria-label="助手操作与结果"
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}
+      >
+        {result?.task === task && result.items.length > 0 ? (
           <ConversationItems items={result.items} sessionID={task} canAnswerAsk={Boolean(info.task)} />
-        </div>
+        ) : (
+          <div className="terminal-chat-empty">
+            <Terminal size={22} />
+            <p>{info.task ? "正在处理指令…" : "想在这台服务器上做什么？"}</p>
+            <span>
+              {info.user}@{info.host}
+            </span>
+          </div>
+        )}
+      </div>
+      {proposal && (
+        <section aria-label="待执行命令" className="terminal-review">
+          <div className="flex flex-wrap items-baseline justify-between gap-1">
+            <strong>待执行命令</strong>
+            <code>
+              {info.user}@{info.host}
+            </code>
+          </div>
+          <pre dir="ltr">{proposal.command}</pre>
+          <div className="flex justify-end gap-2">
+            <button type="button" disabled={Boolean(deciding)} onClick={() => void decide(false)}>
+              拒绝
+            </button>
+            <button type="button" disabled={Boolean(deciding)} onClick={() => void decide(true)}>
+              执行
+            </button>
+          </div>
+          {reviewError && <p role="alert">{reviewError}</p>}
+        </section>
       )}
       {info.control && !info.task && !info.ended && (
         <form
-          className="flex items-end gap-2 px-3 py-2 sm:px-4"
+          className="terminal-composer"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          <label
-            htmlFor={"goal-" + info.id}
-            className="flex h-8 shrink-0 items-center gap-1 text-sm text-[#9de1d0]"
-          >
+          <label htmlFor={"goal-" + info.id} className="sr-only">
             <Bot size={16} />
             助手
           </label>
@@ -162,8 +252,8 @@ export function TerminalAssistant({
               event.preventDefault();
               void submit();
             }}
-            placeholder="输入助手指令…"
-            className="max-h-28 min-h-8 min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-1.5 text-sm text-white outline-none placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-slate-500 [field-sizing:content]"
+            placeholder="向助手发送指令…"
+            className="max-h-28 min-h-8 min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-1.5 text-sm text-white outline-none placeholder:text-slate-400 [field-sizing:content]"
           />
           <button
             type="submit"
@@ -181,6 +271,6 @@ export function TerminalAssistant({
           {error}
         </p>
       )}
-    </div>
+    </aside>
   );
 }

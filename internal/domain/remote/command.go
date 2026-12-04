@@ -29,23 +29,6 @@ func DiagnosticCommand(name string) (ManagedCommand, bool) {
 	return ManagedCommand{}, false
 }
 
-// SharedShellCommand 仅为整机交互终端构建命令，路径作为单个字面参数传递。
-func SharedShellCommand(name string) (ManagedCommand, bool) {
-	switch name {
-	case "pwd", "ls", "ls -la":
-		return ManagedCommand{line: name}, true
-	}
-	if path, ok := strings.CutPrefix(name, "cd "); ok {
-		if len(path) > 4096 || !terminalDirectory.MatchString(path) {
-			return ManagedCommand{}, false
-		}
-		return ManagedCommand{line: "cd -- " + path}, true
-	}
-	return DiagnosticCommand(name)
-}
-
-var terminalDirectory = regexp.MustCompile(`^[\pL\pN._/+ -]+$`)
-
 var serviceUnit = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_@.-]{0,119}\.service$`)
 
 // OperatorPowerUnit 标记系统提供的整机电源和睡眠单元。

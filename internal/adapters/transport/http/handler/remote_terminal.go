@@ -102,6 +102,25 @@ func (rt *Runtime) registerTerminalRoutes(routes *gin.RouterGroup) {
 		}
 		OK(c, t.Info())
 	})
+	group.POST("/:terminal/proposals/:proposal", func(c *gin.Context) {
+		t, err := rt.RemoteCatalog.BrowserTerminal(terminalContext(c), c.Param("id"), c.Param("terminal"), true)
+		if err != nil {
+			remoteDirectoryError(c, err, "无法访问原终端")
+			return
+		}
+		var body struct {
+			Execute *bool `json:"execute"`
+		}
+		if c.ShouldBindJSON(&body) != nil || body.Execute == nil {
+			Fail(c, 400, "请选择执行或拒绝")
+			return
+		}
+		if err := t.DecideCommand(c.Param("proposal"), *body.Execute); err != nil {
+			Fail(c, 409, "命令已处理或控制权已变更")
+			return
+		}
+		OK(c, nil)
+	})
 	group.DELETE("/:terminal", func(c *gin.Context) {
 		if err := rt.RemoteCatalog.RemoveTerminal(terminalContext(c), c.Param("id"), c.Param("terminal")); err != nil {
 			remoteDirectoryError(c, err, "无法关闭终端")

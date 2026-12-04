@@ -23,17 +23,18 @@ const terminalBufferSize = 256 << 10
 
 // TerminalInfo 描述一个浏览器租约内的交互终端。
 type TerminalInfo struct {
-	Ready      bool   `json:"ready"`
-	Integrated bool   `json:"integrated"`
-	Name       string `json:"name"`
-	ID         string `json:"id"`
-	Host       string `json:"host"`
-	User       string `json:"user"`
-	Started    int64  `json:"started"`
-	Ended      bool   `json:"ended"`
-	Control    string `json:"control,omitempty"`
-	Task       string `json:"task,omitempty"`
-	LastTask   string `json:"last_task,omitempty"`
+	Proposal   *TerminalProposal `json:"proposal,omitempty"`
+	Ready      bool              `json:"ready"`
+	Integrated bool              `json:"integrated"`
+	Name       string            `json:"name"`
+	ID         string            `json:"id"`
+	Host       string            `json:"host"`
+	User       string            `json:"user"`
+	Started    int64             `json:"started"`
+	Ended      bool              `json:"ended"`
+	Control    string            `json:"control,omitempty"`
+	Task       string            `json:"task,omitempty"`
+	LastTask   string            `json:"last_task,omitempty"`
 }
 
 // Terminal 持有单个远端 Shell 及断线续接使用的有界输出。
@@ -45,6 +46,7 @@ type Terminal struct {
 	changed    chan struct{}
 	data       []byte
 	end        int64
+	decision   chan bool
 	cancelTask context.CancelFunc
 }
 
@@ -123,6 +125,7 @@ func (t *Terminal) SetAssistantControl(assistant bool, control string) error {
 			t.info.Control = rand.Text()
 		}
 	} else {
+		t.clearProposalLocked()
 		t.info.Control = ""
 		if t.cancelTask != nil {
 			t.cancelTask()
@@ -153,6 +156,7 @@ func (t *Terminal) finish() {
 		t.cancelTask()
 		t.cancelTask = nil
 	}
+	t.clearProposalLocked()
 	t.info.Control = ""
 	t.info.Ended = true
 	t.info.Task = ""
@@ -322,6 +326,7 @@ func (c *Catalog) BindTerminalTask(ctx context.Context, host, id, control, task 
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		if t.info.Task == task {
+			t.clearProposalLocked()
 			t.info.Task = ""
 			t.cancelTask = nil
 			t.notify()

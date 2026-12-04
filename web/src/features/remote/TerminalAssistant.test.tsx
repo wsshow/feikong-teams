@@ -6,12 +6,20 @@ import { TerminalAssistant } from "./TerminalAssistant";
 import { terminalContext } from "./terminal-context";
 import type { TerminalInfo } from "./terminal-api";
 
-test("assistant mode opens an inline composer without collecting the screen in advance", async () => {
+test("assistant mode opens the conversation composer without collecting the screen in advance", async () => {
   const dom = new JSDOM("<div id='root'></div>");
   const previous = Object.fromEntries(
-    ["window", "document", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Reflect.get(globalThis, key)]),
+    ["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [
+      key,
+      Reflect.get(globalThis, key),
+    ]),
   );
+  const decisions: { path: string; body: string }[] = [];
   Object.assign(globalThis, {
+    fetch: async (path: string, init: RequestInit) => {
+      if (init.method === "POST") decisions.push({ path, body: String(init.body) });
+      return Response.json({ code: 0, data: { view: { items: [] }, status: "processing" } });
+    },
     window: dom.window,
     document: dom.window.document,
     IS_REACT_ACT_ENVIRONMENT: true,
@@ -39,7 +47,14 @@ test("assistant mode opens an inline composer without collecting the screen in a
     const render = (info: TerminalInfo) =>
       act(async () =>
         root.render(
-          <TerminalAssistant info={info} readScreen={screen} focused={false} onPending={() => {}} />,
+          <TerminalAssistant
+            info={info}
+            readScreen={screen}
+            focused={false}
+            collapsed={false}
+            onCollapse={() => {}}
+            onPending={() => {}}
+          />,
         ),
       );
     await render({ ...terminal, ready: true, control: "handoff" });
@@ -48,6 +63,20 @@ test("assistant mode opens an inline composer without collecting the screen in a
     expect(node.querySelector("input[type=checkbox]")).toBeNull();
     expect(node.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled).toBe(true);
     expect(captures).toBe(0);
+    const command = "pwd\nprintf '<sample>'";
+    await render({ ...terminal, control: "handoff", task: "task", proposal: { id: "proposal-1", command } });
+    const review = node.querySelector("[aria-label='待执行命令']")!;
+    expect(review.querySelector("pre")?.textContent).toBe(command);
+    expect(review.querySelector("code")?.textContent).toBe("ops@app");
+    await act(async () =>
+      [...review.querySelectorAll("button")].find((btn) => btn.textContent === "执行")!.click(),
+    );
+    expect(decisions).toEqual([
+      {
+        path: "/api/fkteams/remote/admin/hosts/app/terminals/a/proposals/proposal-1",
+        body: '{"execute":true}',
+      },
+    ]);
     await render(terminal);
     expect(node.querySelector("textarea")).toBeNull();
   } finally {

@@ -10,12 +10,11 @@ import { terminalPath, type TerminalInfo } from "./terminal-api";
 interface Props {
   info: TerminalInfo;
   focused: boolean;
-  fullscreen: boolean;
   onInfo: (info: TerminalInfo) => void;
   readScreen: { current: () => string };
 }
 
-export function ShellViewport({ info, focused, fullscreen, onInfo, readScreen }: Props) {
+export function ShellViewport({ info, focused, onInfo, readScreen }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
   const callbacks = useRef({ onInfo, readScreen, focused });
@@ -182,7 +181,7 @@ export function ShellViewport({ info, focused, fullscreen, onInfo, readScreen }:
       <div
         ref={container}
         aria-label={info.host + " 交互终端"}
-        className={fullscreen ? "h-full min-w-0" : "h-[clamp(18rem,55vh,48rem)] min-w-0"}
+        className="h-full min-w-0"
       />
       {status && (
         <span

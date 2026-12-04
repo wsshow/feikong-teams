@@ -48,7 +48,7 @@ func assistantMemberTools(ctx context.Context, infos []agents.AgentInfo) ([]runt
 		if info.Enabled && info.Name == domainsession.AssistantAgent && slices.Contains(apptools.EffectiveGroupNames(info.ToolNames), "remote") {
 			for _, group := range apptools.BuiltinToolInfos(ctx) {
 				if group.Name == "remote" {
-					remoteTools = group.IncludedTools
+					remoteTools = slices.DeleteFunc(slices.Clone(group.IncludedTools), func(name string) bool { return name == "remote_terminal" })
 					if slices.Contains(remoteTools, "remote_host") {
 						diagnostics = domainremote.DiagnosticCommands()
 					}

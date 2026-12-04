@@ -26,11 +26,10 @@ func (c *Catalog) agentDiagnostic(ctx context.Context, agent, id, name string, h
 	if err != nil || c != catalog {
 		return nil, port.ErrDenied
 	}
-	build := domain.DiagnosticCommand
-	if host && TerminalTask(ctx) {
-		build = domain.SharedShellCommand
+	if TerminalTask(ctx) {
+		return nil, port.ErrDenied
 	}
-	command, ok := build(name)
+	command, ok := domain.DiagnosticCommand(name)
 	if !ok {
 		return nil, errors.New("unsupported diagnostic command")
 	}
@@ -39,7 +38,7 @@ func (c *Catalog) agentDiagnostic(ctx context.Context, agent, id, name string, h
 		if !ok {
 			return nil, ErrConnectFirst
 		}
-		return runRemoteCommand(ctx, files, t, command)
+		return files.RunCommand(ctx, t, command)
 	})
 }
 
@@ -93,7 +92,7 @@ func resolveService(ctx context.Context, target domain.ReadTarget, source port.F
 	if !ok {
 		return serviceIdentity{}, ErrConnectFirst
 	}
-	result, err := runRemoteCommand(ctx, files, target, query)
+	result, err := files.RunCommand(ctx, target, query)
 	if err != nil {
 		return serviceIdentity{}, err
 	}
@@ -129,6 +128,9 @@ func authorizeService(ctx context.Context, decision domain.ServiceDecision, host
 }
 
 func (c *Catalog) manageService(ctx context.Context, agent string, target ServiceTarget, action, unit string, build func(string) (domain.ManagedCommand, bool), confirm ServiceConfirmation) (*ServiceResult, error) {
+	if TerminalTask(ctx) {
+		return nil, port.ErrDenied
+	}
 	catalog, chain, err := DirectAccess(ctx, agent)
 	if err != nil || c != catalog || !ctx.Value(callerKey{}).(callerAccess).editOwner || (target.HostID == "") == (target.WorkspaceID == "") {
 		return nil, port.ErrDenied
@@ -188,7 +190,7 @@ func (c *Catalog) manageService(ctx context.Context, agent string, target Servic
 			return nil, err
 		}
 		dispatched = true
-		return runRemoteCommand(ctx, verified.source, t, cmd)
+		return verified.source.RunCommand(ctx, t, cmd)
 	})
 	if err != nil && dispatched {
 		return nil, errors.Join(ErrServiceUnconfirmed, err)
@@ -197,19 +199,4 @@ func (c *Catalog) manageService(ctx context.Context, agent string, target Servic
 		return nil, err
 	}
 	return &ServiceResult{Command: cmd.Line(), CommandResult: result}, nil
-}
-
-func runRemoteCommand(ctx context.Context, files port.BrowserFiles, target domain.ReadTarget, command domain.ManagedCommand) (*domain.CommandResult, error) {
-	a, _ := ctx.Value(callerKey{}).(callerAccess)
-	if t := a.terminal; t != nil {
-		t.mu.Lock()
-		shell := t.shell
-		valid := !t.info.Ended && t.info.Host == target.Workspace.HostID && t.info.Task == a.terminalTaskID && a.valid()
-		t.mu.Unlock()
-		if !valid {
-			return nil, port.ErrDenied
-		}
-		return shell.RunManaged(ctx, target.Workspace, command)
-	}
-	return files.RunCommand(ctx, target, command)
 }

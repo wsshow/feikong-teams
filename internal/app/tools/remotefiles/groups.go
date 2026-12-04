@@ -40,6 +40,7 @@ func remoteGroups() []group {
 		{"remote_check", "提交后台文件版本核验，查看进度、结果或取消。", []operation{
 			{"submit", "task_submit"}, {"list", "task_list"}, {"get", "task_get"}, {"output", "task_output"}, {"cancel", "task_cancel"},
 		}},
+		{"remote_terminal", "在当前终端执行命令和续读输出。", []operation{{"run", "terminal_run"}, {"output", "output_read"}}},
 	}
 }
 
@@ -61,18 +62,20 @@ type groupedTool struct {
 func (g *groupedTool) Info(context.Context) (*rt.ToolInfo, error) { return &g.info, nil }
 func (g *groupedTool) InputType() reflect.Type                    { return g.input }
 
+// Available 根据实际执行环境选择共享终端或非交互工具。
+func (g *groupedTool) Available(ctx context.Context) bool {
+	return (g.info.Name == "remote_terminal") == remote.TerminalTask(ctx)
+}
+
 func (g *groupedTool) Invoke(ctx context.Context, call rt.ToolInvocation) (*rt.ToolResult, error) {
-	if remote.TerminalTask(ctx) && g.info.Name != "remote_host" && g.info.Name != "remote_file" && g.info.Name != "remote_service" {
-		return &rt.ToolResult{Content: `{"error_message":"终端协作只允许操作绑定主机，可用主机诊断、文件读取和服务管理。"}`}, nil
+	if !g.Available(ctx) {
+		return &rt.ToolResult{Content: `{"error_message":"当前会话不支持此操作。"}`}, nil
 	}
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || len(args) != 1 {
 		return &rt.ToolResult{Content: `{"error_message":"每次请选择一项操作，并以对象传入其参数"}`}, nil
 	}
 	for key, raw := range args {
-		if remote.TerminalTask(ctx) && g.info.Name == "remote_host" && (key == "info" || key == "info_many") {
-			return &rt.ToolResult{Content: `{"error_message":"当前与管理员共用交互终端，请使用 diagnose 在同一 Shell 中查询状态。"}`}, nil
-		}
 		handler, ok := g.operations[key]
 		if !ok || len(raw) == 0 || raw[0] != '{' {
 			return &rt.ToolResult{Content: `{"error_message":"操作名称或参数无效，请按工具列出的操作填写"}`}, nil
@@ -100,6 +103,7 @@ func groupTools(definitions []rt.ToolDefinition) ([]rt.Tool, error) {
 	for i, d := range definitions {
 		byName[d.Name] = handlers[i]
 	}
+	used := make(map[string]bool)
 	var tools []rt.Tool
 	for _, spec := range remoteGroups() {
 		g := &groupedTool{info: rt.ToolInfo{Name: spec.name, Desc: spec.description + " 每次只传一个操作字段，其值是该操作的参数对象。"}, operations: map[string]rt.Tool{}}
@@ -110,7 +114,7 @@ func groupTools(definitions []rt.ToolDefinition) ([]rt.Tool, error) {
 			if !ok {
 				return nil, fmt.Errorf("missing remote handler %s", name)
 			}
-			delete(byName, name)
+			used[name] = true
 			g.operations[op.key] = h
 			info, err := h.Info(context.Background())
 			if err != nil {
@@ -123,8 +127,8 @@ func groupTools(definitions []rt.ToolDefinition) ([]rt.Tool, error) {
 		g.input = reflect.PointerTo(reflect.StructOf(fields))
 		tools = append(tools, g)
 	}
-	if len(byName) != 0 {
-		return nil, fmt.Errorf("unmapped remote handlers: %d", len(byName))
+	if len(byName) != len(used) {
+		return nil, fmt.Errorf("unmapped remote handlers: %d", len(byName)-len(used))
 	}
 	return tools, nil
 }

@@ -62,6 +62,11 @@ type Tool interface {
 	Invoke(ctx context.Context, invocation ToolInvocation) (*ToolResult, error)
 }
 
+// ToolAvailability 让工具按本次运行上下文声明可用性，避免暴露无法调用的能力。
+type ToolAvailability interface {
+	Available(context.Context) bool
+}
+
 type ToolInputTypeProvider interface {
 	InputType() reflect.Type
 }

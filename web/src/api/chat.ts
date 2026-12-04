@@ -2,7 +2,7 @@ import { post } from "./client";
 import type { ContentPartDTO, QueueItem } from "@/types/events";
 
 export interface StartStreamRequest {
-  terminal?: { host: string; id: string; control?: string };
+  terminal?: { host: string; id: string; control?: string; screen?: string };
   session_id?: string;
   message?: string;
   mode?: string;

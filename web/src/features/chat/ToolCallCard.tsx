@@ -23,7 +23,7 @@ export function ToolCallCard({
   const state = toolState(tool);
   const StatusIcon = state.icon;
   const summary = toolSummary(tool);
-  const label = title || tool.display_name || tool.name || "tool";
+  const label = title || tool.display_name || (tool.name === "remote_terminal" ? "终端命令" : tool.name) || "tool";
   const isAgentDispatch = isAgentDispatchTool(tool);
   const showArguments = Boolean(tool.arguments);
   const showResult = Boolean((tool.result || tool.result_id) && !(isAgentDispatch && children));
@@ -73,6 +73,14 @@ export function ToolCallCard({
 
 function toolSummary(tool: ToolCallDTO) {
   const args = parseObject(tool.arguments);
+  if (tool.name === "remote_terminal" || tool.name === "remote_host") {
+    const operation = Object.keys(args || {})[0];
+    const failure = tool.status === "error" && parseObject(tool.result)?.error_message;
+    if (typeof failure === "string") return [operation, failure].filter(Boolean).join(" · ");
+    const payload = operation && args?.[operation];
+    if (payload && typeof payload === "object" && "command" in payload && typeof payload.command === "string") return payload.command;
+    if (operation) return operation;
+  }
   // 只提取能说明操作目标的字段，不把整个参数对象带到折叠行。
   for (const key of ["command", "cmd", "pattern", "query", "filepath", "file_path", "path", "url", "script_path", "title", "task", "description", "reason", "task_action", "attachment_id", "file_id"]) {
     const value = args?.[key];

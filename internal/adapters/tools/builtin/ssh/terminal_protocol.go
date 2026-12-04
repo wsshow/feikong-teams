@@ -161,11 +161,10 @@ func (s *terminalShell) Write(data []byte) (int, error) {
 	return s.stdin.Write(data)
 }
 
-// RunManaged 在当前 Readline 空提示符执行已通过策略的参数列表。
-func (s *terminalShell) RunManaged(ctx context.Context, workspace d.Workspace, command d.ManagedCommand) (*d.CommandResult, error) {
-	line := command.Line()
-	if line == "" || isDangerous(line) || strings.ContainsAny(line, "\n\r\x1b") {
-		return nil, port.ErrDenied
+// RunApproved 在当前 Readline 空提示符派发管理员确认的原文。
+func (s *terminalShell) RunApproved(ctx context.Context, workspace d.Workspace, line string) (*d.CommandResult, error) {
+	if line == "" || isDangerous(line) || strings.ContainsAny(line, "\r\x1b") {
+		return nil, port.ErrUnsafeTerminalCommand
 	}
 	p := s.protocol
 	call := &terminalCall{armed: make(chan bool, 1), done: make(chan struct{})}

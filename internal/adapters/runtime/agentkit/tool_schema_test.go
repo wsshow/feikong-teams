@@ -78,3 +78,31 @@ func TestBuiltinSchemasMatchActualJSONContracts(t *testing.T) {
 		t.Fatal("input contract lost")
 	}
 }
+
+type scopeAvailability struct {
+	runtimeport.Tool
+}
+
+type visibleScope struct{}
+
+func (scopeAvailability) Available(ctx context.Context) bool {
+	return ctx.Value(visibleScope{}) == true
+}
+
+func TestRunToolVisibilityDoesNotMutateSharedDeclaration(t *testing.T) {
+	base, err := runtimeport.InferTool("run", "", func(context.Context, *struct{}) (string, error) { return "", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	configured, err := AdaptToolsForRunner(ctx, []runtimeport.Tool{scopeAvailability{base}, base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if visible := availableTools(ctx, configured); len(visible) != 1 || visible[0] != configured[1] {
+		t.Fatal("unavailable tool leaked into request")
+	}
+	if visible := availableTools(context.WithValue(ctx, visibleScope{}, true), configured); len(visible) != 2 || visible[0] != configured[0] {
+		t.Fatal("cached declaration changed across requests")
+	}
+}

@@ -114,18 +114,38 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 	controlPath := path + "/" + first.ID + "/control"
 	var reserved appremote.TerminalInfo
 	req := func(cmd string) map[string]any {
-		args, _ := json.Marshal(map[string]any{"diagnose": map[string]any{"host_ids": []string{"server"}, "commands": []string{cmd}}})
-		invocation, _ := json.Marshal(rt.ToolInvocation{Name: "remote_host", Arguments: string(args)})
+		args, _ := json.Marshal(map[string]any{"run": map[string]string{"command": cmd}})
+		invocation, _ := json.Marshal(rt.ToolInvocation{Name: "remote_terminal", Arguments: string(args)})
 		return map[string]any{"message": string(invocation), "terminal": map[string]string{"host": "server", "id": first.ID, "control": reserved.Control}}
 	}
 	w.request(t, "PUT", controlPath, map[string]any{"assistant": true}, 409)
 	w.request(t, "POST", "stream/start", req("pwd"), 409)
 	send(a, "-line\r")
 	read(a, "half-line")
-	assistant := func(cmd, want string) {
+	assistant := func(cmd, want string, execute bool) {
 		t.Helper()
 		waitReady()
 		w.request(t, "POST", "stream/start", req(cmd), 200)
+		var state appremote.TerminalInfo
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			state = appremote.TerminalInfo{}
+			if err := json.Unmarshal(w.request(t, "GET", path+"/"+first.ID, nil, 200), &state); err != nil {
+				t.Fatal(err)
+			}
+			if state.Proposal != nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if state.Proposal == nil || state.Proposal.Command != cmd {
+			t.Fatal("missing exact proposal", state.Proposal)
+		}
+		w.request(t, "POST", path+"/"+second.ID+"/proposals/"+state.Proposal.ID, map[string]bool{"execute": true}, 409)
+		review := path + "/" + first.ID + "/proposals/" + state.Proposal.ID
+		w.request(t, "POST", review, map[string]bool{"execute": execute}, 200)
+		w.request(t, "POST", review, map[string]bool{"execute": true}, 409)
+
 		select {
 		case result := <-results:
 			if !strings.Contains(result, want) {
@@ -139,10 +159,16 @@ func checkTerminalSessions(t *testing.T, w *probeWeb, results <-chan string) {
 	if err := json.Unmarshal(w.request(t, "PUT", controlPath, map[string]any{"assistant": true}, 200), &reserved); err != nil || reserved.Control == "" {
 		t.Fatal("missing terminal reservation", err)
 	}
+	oversized := req("pwd")
+	oversized["terminal"].(map[string]string)["screen"] = strings.Repeat("界", 1366)
+	w.request(t, "POST", "stream/start", oversized, 400)
 	send(a, "cd /\r")
-	assistant("pwd", "/work dir")
+	assistant("touch rejected", "已被拒绝", false)
+	assistant("printf 'shutdown check'", "因风险被拒绝", true)
+	assistant("test ! -e rejected && printf '%s\\n' reviewed > result\ncat result | tr a-z A-Z", "REVIEWED", true)
+	assistant("pwd", "/work dir", true)
 	read(a, "/work dir")
-	assistant("cd ..", `"exit_code":0`)
+	assistant("cd ..", `"exit_code":0`, true)
 	waitReady()
 	w.request(t, "PUT", controlPath, map[string]any{"assistant": false, "control": reserved.Control}, 200)
 	w.request(t, "POST", "stream/start", req("pwd"), 409)

@@ -15,15 +15,11 @@ __fk_run() {
   [[ $__fk_armed == 1 ]] || return
   __fk_armed=
   local line=$READLINE_LINE code
-  local -a argv
   READLINE_LINE=
   READLINE_POINT=0
-  IFS=' ' builtin read -r -a argv <<< "$line"
   builtin printf '\r%s\r\n' "$line"
   __fk_mark begin
-  if [[ $line == 'cd -- '* ]]; then
-    if builtin cd -- "${line#cd -- }"; then code=0; else code=$?; fi
-  elif builtin command -p "${argv[@]}"; then code=0; else code=$?; fi
+  if builtin eval -- "$line"; then code=0; else code=$?; fi
   __fk_mark "end-$code"
   builtin history -s "$line"
   __fk_mark ready

@@ -15,7 +15,7 @@ type memoryShell struct{ bytes.Buffer }
 
 func (*memoryShell) Ready() bool      { return true }
 func (*memoryShell) Integrated() bool { return true }
-func (*memoryShell) RunManaged(context.Context, d.Workspace, d.ManagedCommand) (*d.CommandResult, error) {
+func (*memoryShell) RunApproved(context.Context, d.Workspace, string) (*d.CommandResult, error) {
 	return nil, port.ErrDenied
 }
 func (*memoryShell) Resize(int, int) error { return nil }
@@ -130,5 +130,28 @@ func TestTerminalControlAcrossTasksAndReclaim(t *testing.T) {
 	}
 	if _, _, err := c.BindTerminalTask(caller, key.host, "id", control, "stale", cancel); !errors.Is(err, port.ErrDenied) {
 		t.Fatal("stale submission succeeded", err)
+	}
+}
+
+func TestTerminalReviewRejectsInvisibleCommandsAndStaleDecisions(t *testing.T) {
+	for _, cmd := range []string{"", "  ", "pwd\rwhoami", "x\x1b[2J", "a\u202eb", string(bytes.Repeat([]byte("x"), 4097))} {
+		if validReviewCommand(cmd) {
+			t.Fatalf("accepted hidden or oversized command %q", cmd)
+		}
+	}
+	if !validReviewCommand("pwd\nprintf '完成'") {
+		t.Fatal("rejected visible multiline command")
+	}
+	term := &Terminal{info: TerminalInfo{Control: "control", Task: "task", Proposal: &TerminalProposal{ID: "old", Command: "pwd"}}, changed: make(chan struct{}), decision: make(chan bool, 1)}
+	waiter := term.decision
+	if err := term.DecideCommand("other", true); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
+	}
+	term.finish()
+	if <-waiter || term.Info().Proposal != nil {
+		t.Fatal("closed terminal retained a proposal")
+	}
+	if err := term.DecideCommand("old", true); !errors.Is(err, port.ErrDenied) {
+		t.Fatal(err)
 	}
 }

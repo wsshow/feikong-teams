@@ -92,6 +92,7 @@ func (r *Runner) execute(ctx context.Context, definition *agent, history []*sche
 		return history, err
 	}
 	cfg := definition.config
+	cfg.Tools = availableTools(ctx, cfg.Tools)
 	cfg.SystemPrompt = strings.TrimSpace(cfg.SystemPrompt + fmt.Sprintf("\n你是 %s，现在正在执行任务。", cfg.Name))
 	cfg.History = history
 	cfg.CheckPointStore = r.store
@@ -102,6 +103,7 @@ func (r *Runner) execute(ctx context.Context, definition *agent, history []*sche
 	c.registerMembers(definition.members)
 	for i := range cfg.SubAgents {
 		child := &cfg.SubAgents[i]
+		child.Tools = availableTools(ctx, child.Tools)
 		observation := c.observeModel(child.Model, child.Name, r.streaming)
 		child.Model = observation
 		child.Handlers = append(append([]kit.ChatModelAgentMiddleware(nil), child.Handlers...), observation)

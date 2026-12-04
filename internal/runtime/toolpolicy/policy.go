@@ -46,6 +46,7 @@ var toolPolicies = map[string]ToolPolicy{
 	"dispatch_tasks": destructivePolicy(approval.StoreDispatch, false),
 
 	// 远程工作空间与 SSH 工具
+	"remote_terminal": destructivePolicy(approval.StoreCommand, false),
 	"remote_host":     readOnlyPolicy("", false),
 	"remote_file":     destructivePolicy(approval.StoreFile, false),
 	"remote_service":  destructivePolicy(approval.StoreCommand, false),
