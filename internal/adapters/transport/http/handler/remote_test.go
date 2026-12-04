@@ -139,3 +139,37 @@ func TestRemoteReadDrainsBeforeRuntimeShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type oversizedRead struct{}
+
+func (oversizedRead) ReadFile(context.Context, remote.ReadTarget, string) ([]byte, error) {
+	return nil, port.ErrFileTooLarge
+}
+
+func TestRemoteFileReportsSizeLimitAfterAuthorizedRead(t *testing.T) {
+	previous := config.Get()
+	auth := config.ServerAuth{Enabled: true, Username: "reader", Password: t.TempDir(), Secret: t.TempDir()}
+	saveHandlerConfig(t, config.Config{Server: config.Server{Auth: auth}})
+	t.Cleanup(func() {
+		if err := config.Save(previous); err != nil {
+			t.Error(err)
+		}
+	})
+	store := drainReadStore{audited: make(chan struct{})}
+	rt := NewRuntime(RuntimeOptions{Dependencies: execution.Dependencies{RemoteCatalog: appremote.NewCatalog(store, oversizedRead{})}})
+	defer rt.Close()
+	router := gin.New()
+	router.GET("/workspaces/:workspaceID/file", rt.RemoteFileHandler())
+	req := httptest.NewRequest(http.MethodGet, "/workspaces/docs/file?path=large.img", nil)
+	req.Header.Set("Authorization", "Bearer "+generateToken(auth.Username))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, req)
+	if response.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status=%d, want 413: %s", response.Code, response.Body.String())
+	}
+	select {
+	case <-store.audited:
+	default:
+		t.Fatal("rejected read was not audited")
+	}
+}

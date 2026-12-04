@@ -21,7 +21,6 @@ for (const status of [409, 502, 504]) test(`remote save response ${status} keeps
   const click=async(label:string) => {await act(async()=>[...el.querySelectorAll("button")].find(b=>b.textContent===label)!.click());};
   try {
     await act(async()=>root.render(<RemoteTextEditor workspace="docs" path="note"/>));
-    await click("打开文本");
     const input=el.querySelector("textarea")!;
     Object.assign(input,{attachEvent(){},detachEvent(){}});
     await act(async()=>{

@@ -96,6 +96,8 @@ func remoteEditError(c *gin.Context, err error) {
 		Fail(c, 409, "服务器文件已更改，请对照最新版本")
 	case errors.Is(err, appremote.ErrInvalidPath), errors.Is(err, appremote.ErrInvalidText), errors.Is(err, workspace.ErrInvalidVersion):
 		Fail(c, 400, "文件路径、版本或文本无效")
+	case errors.Is(err, port.ErrFileTooLarge):
+		Fail(c, http.StatusRequestEntityTooLarge, "文件超过远程读取大小限制")
 	case errors.Is(err, appremote.ErrReadCapacity):
 		Fail(c, 429, "并发操作已满")
 	case errors.Is(err, context.DeadlineExceeded):

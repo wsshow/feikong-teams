@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { ClipboardList, Download, FileText, FolderOpen, RefreshCcw, Server, Terminal } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ClipboardList, Download, FolderOpen, RefreshCcw, Server, Terminal } from "lucide-react";
 import { DirectoryBrowser } from "./DirectoryBrowser";
-import { Choice, Disclosure } from "./RemoteControls";
+import { Choice } from "./RemoteControls";
 import { TerminalDesk } from "./TerminalDesk";
 import { WorkspaceJobs } from "./WorkspaceJobs";
 import { RemoteTextEditor } from "./RemoteTextEditor";
 import { OwnerManager } from "./OwnerManager";
 import { GrantManager } from "./GrantManager";
-import { get } from "@/api/client";
+import { APIError, get } from "@/api/client";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Dialog } from "@/components/ui/dialog";
 import { Panel, PanelBody, PanelHeader } from "@/components/ui/panel";
 import { authExpiredEvent, authRestoredEvent } from "@/lib/auth-session";
 import { errorMessage } from "@/lib/errors";
@@ -20,77 +20,136 @@ interface Workspace {
   root: string;
 }
 
-function WorkspaceFiles({ workspace, setup, onJobSubmitted }: { workspace: Omit<Workspace,"id"> & {id?:string}; setup: () => void; onJobSubmitted: () => void }) {
-  const [connectionRevision, setConnectionRevision] = useState(0);
-  const requestConnection = () => setConnectionRevision(value => value + 1);
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
- const [preview,setPreview]=useState<string>();
-  const [error, setError] = useState("");
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => () => active.current?.abort(), []);
-  function selectFile(path: string) {
-    if (path !== name) {
-      active.current?.abort();
-      active.current=null;setBusy(false);setPreview(undefined);setError("");
+function RemoteFileDialog({ workspace, name, onClose, onNeedsConnection, onJobSubmitted }: {
+  workspace: Omit<Workspace, "id"> & { id?: string };
+  name: string;
+  onClose: () => void;
+  onNeedsConnection: () => void;
+  onJobSubmitted: () => void;
+}) {
+  const target = workspace.id
+    ? "workspaces/" + encodeURIComponent(workspace.id)
+    : "admin/hosts/" + encodeURIComponent(workspace.host_id);
+  const query = new URLSearchParams({ path: workspace.id ? name : "/" + name });
+  const url = `/api/fkteams/remote/${target}/file?${query}`;
+  const download = useRef<AbortController | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
+  const [preview, setPreview] = useState<{ text: string } | { unsupported: string } | { error: string }>();
+  const readFile = useCallback(async (signal: AbortSignal) => {
+    const response = await fetch(url, { credentials: "same-origin", signal });
+    if (!response.ok) {
+      if (response.status === 428 && !signal.aborted) onNeedsConnection();
+      const body = await response.json().catch(() => null);
+      throw new APIError(errorMessage(body?.message, "无法读取文件"), response.status);
     }
-    setName(path);
-  }
-  async function readFile(previewText=false) {
-    if (!name || active.current) return;
+    return response.blob();
+  }, [url, onNeedsConnection]);
+
+  useEffect(() => () => download.current?.abort(), []);
+  useEffect(() => {
+    if (workspace.id) return;
     const controller = new AbortController();
-    active.current = controller;
-    setBusy(true);
-    setError("");
+    const { signal } = controller;
+    async function load() {
+      try {
+        const blob = await readFile(signal);
+        const data = await blob.arrayBuffer();
+        if (signal.aborted) return;
+        try {
+          const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+          setPreview(text.includes("\0") ? { unsupported: "此文件不支持文本预览。" } : { text });
+        } catch {
+          setPreview({ unsupported: "此文件不支持文本预览。" });
+        }
+      } catch (cause) {
+        if (signal.aborted) return;
+        setPreview(cause instanceof APIError && cause.status === 413
+          ? { unsupported: "文件过大，不支持预览。" }
+          : { error: errorMessage(cause) });
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [workspace.id, readFile]);
+
+  async function saveFile() {
+    if (download.current) return;
+    const controller = new AbortController();
+    download.current = controller;
+    setDownloading(true);
+    setDownloadError("");
     try {
-      const query = new URLSearchParams({ path: workspace.id || name.startsWith("/") ? name : "/"+name });
- const target=workspace.id ? "workspaces/"+encodeURIComponent(workspace.id) : "admin/hosts/"+encodeURIComponent(workspace.host_id);
-      const response = await fetch(`/api/fkteams/remote/${target}/file?${query}`, {
-        credentials: "same-origin", signal: controller.signal,
-      });
-      if (!response.ok) {
-        if (response.status === 428) requestConnection();
-        const body = await response.json().catch(() => null);
-        throw new Error(errorMessage(body?.message, "下载失败，请检查工作空间授权和连接状态"));
-      }
-      const blob = await response.blob();
+      const blob = await readFile(controller.signal);
       if (controller.signal.aborted) return;
-      if(previewText){
-        const data = new Uint8Array(await blob.arrayBuffer());
-        if(controller.signal.aborted)return;
-        if(data.includes(0))throw new Error("此文件无法作为 UTF-8 文本预览");
-        try {setPreview(new TextDecoder("utf-8",{fatal:true}).decode(data));}
-        catch {throw new Error("此文件无法作为 UTF-8 文本预览");}
-        return;
-      }
-      const url = URL.createObjectURL(blob);
+      const href = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = url;
+      link.href = href;
       link.download = name.split("/").pop() || "download";
       link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      window.setTimeout(() => URL.revokeObjectURL(href), 1000);
     } catch (cause) {
-      if (!controller.signal.aborted) setError(errorMessage(cause));
+      if (!controller.signal.aborted) setDownloadError(errorMessage(cause));
     } finally {
-      if(active.current===controller){active.current = null;setBusy(false);}
+      download.current = null;
+      if (!controller.signal.aborted) setDownloading(false);
     }
   }
-  return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0"><h2 className="text-lg font-semibold">{workspace.id ? "工作空间文件" : "服务器文件"}</h2><p className="mt-1 flex items-center gap-2 break-all text-sm text-muted-foreground"><Server className="size-4 shrink-0"/>{workspace.host_id} · {workspace.root}</p></div>
-      <Button variant="outline" size="sm" type="button" onClick={setup}>连接设置</Button>
+
+  return (
+    <Dialog open title="文件预览" onOpenChange={onClose} footer={
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {downloadError && <p role="alert" className="mr-auto text-sm text-destructive">{downloadError}</p>}
+        <Button type="button" variant="outline" disabled={downloading} onClick={() => void saveFile()}>
+          <Download className="size-4" />{downloading ? "正在读取…" : "下载文件"}
+        </Button>
+      </div>
+    }>
+      <p className="mb-3 break-all text-sm font-medium">{name}</p>
+      {workspace.id ? (
+        <RemoteTextEditor workspace={workspace.id} path={name} onNeedsConnection={onNeedsConnection} onJobSubmitted={onJobSubmitted} />
+      ) : !preview ? (
+        <p role="status" className="text-sm text-muted-foreground">正在读取文件…</p>
+      ) : "unsupported" in preview ? (
+        <p role="status" className="text-sm text-muted-foreground">{preview.unsupported}</p>
+      ) : "error" in preview ? (
+        <p role="alert" className="text-sm text-destructive">{preview.error}</p>
+      ) : (
+        <pre aria-label="文件内容" className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">{preview.text}</pre>
+      )}
+    </Dialog>
+  );
+}
+
+function WorkspaceFiles({ workspace, setup, onJobSubmitted }: {
+  workspace: Omit<Workspace, "id"> & { id?: string };
+  setup?: () => void;
+  onJobSubmitted: () => void;
+}) {
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  const requestConnection = useCallback(() => setConnectionRevision((value) => value + 1), []);
+  const [name, setName] = useState("");
+  return (
+    <div className="space-y-4">
+      {setup && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold">工作空间文件</h2>
+            <p className="mt-1 flex items-center gap-2 break-all text-sm text-muted-foreground">
+              <Server className="size-4 shrink-0" />{workspace.host_id} · {workspace.root}
+            </p>
+          </div>
+          <Button variant="outline" size="sm" type="button" onClick={setup}>连接设置</Button>
+        </div>
+      )}
+      <DirectoryBrowser root={workspace.root} connectionRevision={connectionRevision} workspace={workspace.id}
+        host={workspace.host_id} selected={name} onSelect={setName} />
+      {name && (
+        <RemoteFileDialog key={name} workspace={workspace} name={name} onClose={() => setName("")}
+          onNeedsConnection={requestConnection} onJobSubmitted={onJobSubmitted} />
+      )}
     </div>
-    <DirectoryBrowser root={workspace.root} connectionRevision={connectionRevision} workspace={workspace.id} host={workspace.host_id} selected={name} onSelect={selectFile}/>
-    <Disclosure title="按路径打开文件"><label className="grid gap-1 text-sm">{workspace.id ? "工作空间内的相对路径" : "服务器上的绝对路径"}<Input placeholder={workspace.id ? "例如 docs/README.md" : "例如 /srv/project/README.md"} value={name} onChange={e => selectFile(e.target.value)}/></label></Disclosure>
-    {name && <section aria-label="文件操作" className="space-y-3 rounded-xl border p-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex min-w-0 items-center gap-2 break-all font-medium"><FileText className="size-4 shrink-0 text-primary"/>{name}</h3>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => void readFile()}><Download className="size-4"/>{busy ? "正在读取…" : "下载文件"}</Button>
-      </header>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {workspace.id ? <RemoteTextEditor key={name} workspace={workspace.id} path={name} onNeedsConnection={requestConnection} onJobSubmitted={onJobSubmitted}/> : <><Button type="button" variant="outline" disabled={busy} onClick={()=>void readFile(true)}>打开文本</Button>{preview!==undefined && <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">{preview}</pre>}</>}
-    </section>}
-  </div>;
+  );
 }
 
 type Result = { items: Workspace[] } | { error: string } | null;
@@ -171,7 +230,7 @@ export function RemotePanel() {
             onOpenHost={id=>{setSettings(undefined);setHost(id);setView("files");}}
             onOpen={id=>{setSettings(undefined); setHost("");setSelected(id); setView("files"); setRevision(n=>n+1);}}/>}
           {authenticated && view==="files" && <>
-          {activeHost ? <>{hostPicker}<WorkspaceFiles key={"host:"+activeHost} workspace={{host_id:activeHost,root:"/"}} setup={()=>setSettings({section:"编辑",host:activeHost})} onJobSubmitted={refreshJobs}/></> : result === null ? <p role="status">正在读取工作空间…</p> : "error" in result ? <p role="alert">{result.error}</p>
+          {activeHost ? <>{hostPicker}<WorkspaceFiles key={"host:"+activeHost} workspace={{host_id:activeHost,root:"/"}} onJobSubmitted={refreshJobs}/></> : result === null ? <p role="status">正在读取工作空间…</p> : "error" in result ? <p role="alert">{result.error}</p>
             : result.items.length === 0 ? <div role="status" className="rounded-xl border border-dashed bg-muted/20 px-4 py-8 text-center">
                 <FolderOpen aria-hidden="true" className="mx-auto h-6 w-6 text-muted-foreground" />
                 <h2 className="mt-2 font-semibold">尚未选择服务器</h2>

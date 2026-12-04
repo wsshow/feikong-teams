@@ -177,12 +177,12 @@ test("signed-in owner manages hosts without a file and leaving management cancel
     expect(container.textContent).toContain("localhost:22");
     expect(container.textContent).toContain("首次连接，请核对主机指纹");
     await submit("已核对指纹，连接服务器", {});
-    expect(container.textContent).toContain("服务器文件");
+    expect(container.querySelector("[aria-label='目录浏览']")).not.toBeNull();
     expect(container.querySelector('input[name="password"]')).toBeNull();
     await press("SSH 连接");
     await press("连接");
     expect(savedLogins).toBe(1);
-    expect(container.textContent).toContain("服务器文件");
+    expect(container.querySelector("[aria-label='目录浏览']")).not.toBeNull();
     await press("SSH 连接");
     await press("远程设置");
     await press("SSH 密钥");
@@ -394,10 +394,10 @@ test("a directory becomes a visible workspace and files can be opened without ty
     view.querySelector<HTMLInputElement>("input[name=password]")!.value = crypto.randomUUID();
     await click("连接服务器");
     await click("进入目录 docs");
-    await click("选择文件 note.md");
-    await click("打开文本");
+    await click("预览文件 note.md");
     expect(view.querySelector("textarea")?.value).toBe("note");
     expect(view.querySelector("textarea")?.readOnly).toBe(true);
+    await click("关闭");
     await click("根目录");
     expect(view.querySelector("textarea")).toBeNull();
     expect(view.querySelector('[aria-label="进入目录 docs"]')).not.toBeNull();
@@ -436,6 +436,64 @@ test("terminal displays live text and drops it when permission expires", async (
     await act(async () => { poll?.(); });
     expect(main.textContent).not.toContain("远端内容");
     expect(main.querySelector("[role=alert]")?.textContent).toBe("授权已撤销");
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globalThis, originals);
+    dom.window.close();
+  }
+});
+
+
+test("server file rows open previews and distinguish unsupported files from access errors", async () => {
+  const dom = new JSDOM("<main></main>", { url: "http://localhost/remote" });
+  installDialogStub(dom);
+  const originals = Object.fromEntries(["window", "document", "fetch", "IS_REACT_ACT_ENVIRONMENT"].map((key) => [key, Reflect.get(globalThis, key)]));
+  const reads: string[] = [];
+  const files = ["note.txt", "binary.dat", "large.img", "denied.txt"];
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (url: string) => {
+      const request = new URL(url, "http://localhost");
+      if (request.pathname.endsWith("/file")) {
+        const path = request.searchParams.get("path")!;
+        reads.push(path);
+        if (path === "/note.txt") return new Response("<b>plain text</b>");
+        if (path === "/binary.dat") return new Response(new Uint8Array([0, 255]));
+        if (path === "/large.img") return Response.json({ message: "文件超过远程读取大小限制" }, { status: 413 });
+        return Response.json({ message: "工作空间不可访问" }, { status: 403 });
+      }
+      const data = request.pathname.endsWith("/connected-hosts") ? ["server"]
+        : request.pathname.endsWith("/directory") ? { entries: files.map((name) => ({ name, directory: false, size: 4 })) }
+        : request.pathname.endsWith("/catalog") ? { hosts: [], workspaces: [], routes: [] } : [];
+      return Response.json({ code: 0, data });
+    },
+  });
+  const view = dom.window.document.querySelector("main")!;
+  const root = createRoot(view);
+  async function click(label: string) {
+    const button = [...view.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === label || item.textContent === label)!;
+    await act(async () => button.click());
+  }
+  try {
+    await act(async () => root.render(<RemotePanel />));
+    await click("文件浏览");
+    expect(view.textContent).not.toContain("服务器文件");
+    expect(view.textContent).not.toContain("连接设置");
+    expect(view.textContent).not.toContain("按路径打开文件");
+    await click("预览文件 note.txt");
+    expect(view.querySelector("dialog[open] pre")?.textContent).toBe("<b>plain text</b>");
+    expect(view.querySelector("dialog[open] pre b")).toBeNull();
+    await click("关闭");
+    await click("预览文件 binary.dat");
+    expect(view.querySelector("dialog[open] [role=status]")?.textContent).toContain("不支持文本预览");
+    expect(view.querySelector("dialog[open]")?.textContent).toContain("下载文件");
+    await click("关闭");
+    await click("预览文件 large.img");
+    expect(view.querySelector("dialog[open] [role=status]")?.textContent).toContain("文件过大，不支持预览");
+    await click("关闭");
+    await click("预览文件 denied.txt");
+    expect(view.querySelector("dialog[open] [role=alert]")?.textContent).toBe("工作空间不可访问");
+    expect(reads).toEqual(files.map((name) => "/" + name));
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, originals);

@@ -82,7 +82,7 @@ fkteams remote revoke-read docs user alice
 fkteams remote read-profile build reader "$HOST_KEY_FINGERPRINT" "$IDENTITY_FINGERPRINT"
 ```
 
-在“远程 → 文件浏览”选择工作空间，点击目录逐层浏览，或点击面包屑返回上级。可按名称筛选已加载的条目，选中文件后打开文本或下载，也可直接填写相对路径。登录用户通过 `GET /api/fkteams/remote/workspaces/:workspaceID/directory` 浏览目录，每页最多 200 项，使用返回的 next 作为 after 继续读取；path 留空表示根目录。此入口要求 Web 登录 Cookie。已获授权的 Web 用户也可通过 `GET /api/fkteams/remote/workspaces/docs/file?path=reports%2Fsummary.txt` 读取工作空间内的文件。响应为附件。每次读取单独验证主机密钥和用户授权，最长 30 秒，每文件最多 1 MiB。远端需要 SFTP 子系统和对文件的读取权限。使用服务器端受限的只读账号隔离工作空间，尤其是其他进程可同时修改目录树的场景。客户端拒绝路径穿越、非规范根、符号链接及特殊文件；服务端隔离承担并发替换路径时的访问边界。
+在“远程 → 文件浏览”选择工作空间，点击目录逐层浏览，或点击面包屑返回上级。可按名称筛选已加载的条目，单击文件打开预览，支持读取限制内的 UTF-8 文本。无法预览的文件会在弹窗中提示，下载也从弹窗发起。登录用户通过 `GET /api/fkteams/remote/workspaces/:workspaceID/directory` 浏览目录，每页最多 200 项，使用返回的 next 作为 after 继续读取；path 留空表示根目录。此入口要求 Web 登录 Cookie。已获授权的 Web 用户也可通过 `GET /api/fkteams/remote/workspaces/docs/file?path=reports%2Fsummary.txt` 读取工作空间内的文件。响应为附件。每次读取单独验证主机密钥和用户授权，最长 30 秒，每文件最多 1 MiB。远端需要 SFTP 子系统和对文件的读取权限。使用服务器端受限的只读账号隔离工作空间，尤其是其他进程可同时修改目录树的场景。客户端拒绝路径穿越、非规范根、符号链接及特殊文件；服务端隔离承担并发替换路径时的访问边界。
 
 打开工作空间时，如果服务器确认根目录不存在，页面会显示服务器地址和完整目录供你核对。点击 **确认创建** 后，非空小队服务端通过 SSH/SFTP 创建该目录并重新加载文件列表。选择 **取消** 可以稍后再创建。上级目录需要已存在，SSH 登录用户需要在其中创建目录的权限。
 

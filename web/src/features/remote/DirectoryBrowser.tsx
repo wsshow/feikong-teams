@@ -74,8 +74,8 @@ function DirectoryContents({workspace, host, root, connectionRevision, path, nav
       {visible.map(item => {
         const full = path ? path + "/" + item.name : item.name;
         const Icon = item.directory ? Folder : FileText;
-        return <button type="button" key={item.name} aria-label={(item.directory ? "进入目录 " : "选择文件 ") + item.name}
-          aria-pressed={item.directory ? undefined : selected === full}
+        return <button type="button" key={item.name} aria-label={(item.directory ? "进入目录 " : "预览文件 ") + item.name}
+          aria-haspopup={item.directory ? undefined : "dialog"}
           className={cn("flex min-h-11 w-full items-center gap-3 border-b px-3 text-left text-sm last:border-b-0 hover:bg-accent focus-visible:outline-primary", !item.directory && selected === full && "bg-accent text-primary")}
           onClick={() => item.directory ? navigate(full) : select(full)}>
           <Icon aria-hidden="true" className={cn("size-4 shrink-0", item.directory ? "text-primary" : "text-muted-foreground")}/>

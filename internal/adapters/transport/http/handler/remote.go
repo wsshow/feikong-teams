@@ -93,6 +93,8 @@ func (rt *Runtime) RemoteFileHandler() gin.HandlerFunc {
 				Fail(c, http.StatusForbidden, "工作空间不可访问")
 			case errors.Is(err, appremote.ErrInvalidPath):
 				Fail(c, http.StatusBadRequest, "请输入工作空间内的相对文件路径")
+			case errors.Is(err, port.ErrFileTooLarge):
+				Fail(c, http.StatusRequestEntityTooLarge, "文件超过远程读取大小限制")
 			case errors.Is(err, appremote.ErrReadCapacity):
 				Fail(c, http.StatusTooManyRequests, "并发读取已满，请稍后重试")
 			case errors.Is(err, context.DeadlineExceeded):
