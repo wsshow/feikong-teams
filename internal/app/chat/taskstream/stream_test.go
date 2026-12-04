@@ -795,3 +795,18 @@ func TestExternalQueueDisabledStillConsumesInternalResults(t *testing.T) {
 		t.Fatal("sealed run consumed a late result")
 	}
 }
+
+func TestQueueTextEditClearsTerminalAuthorization(t *testing.T) {
+	stream := newTestStream()
+	item, err := stream.EnqueueMessage(QueuedMessage{Text: "original", TerminalID: "shell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated, ok := stream.SetQueuedMessageKind(item.ID, QueueSteering); !ok || updated.TerminalID != "shell" {
+		t.Fatal("moving the same message lost the terminal binding")
+	}
+	updated, err := stream.UpdateQueuedMessage(item.ID, "changed", nil, "")
+	if err != nil || updated.TerminalID != "" || updated.Text != "changed" {
+		t.Fatalf("new text retained the original terminal binding: %#v, %v", updated, err)
+	}
+}

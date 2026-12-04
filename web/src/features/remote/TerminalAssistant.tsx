@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ConversationItems } from "@/features/chat/MessageList";
-import { sendSteering, startStream, stopStream } from "@/api/chat";
-import { streamSnapshot } from "@/api/stream";
-import { ArrowUp, Bot, PanelRightClose, Square, Terminal } from "lucide-react";
+import { startStream, stopStream, type StartStreamResponse } from "@/api/chat";
+import { changeQueueKind, deleteQueueItem, streamSnapshot } from "@/api/stream";
+import { ArrowUp, Bot, MessageSquare, PanelRightClose, Route, Square, Terminal, Trash2 } from "lucide-react";
 import { errorMessage } from "@/lib/errors";
 import type { MessageRenderPart, TimelineItem } from "@/types/presentation";
 import { post } from "@/api/client";
+import { Button } from "@/components/ui/button";
+import { decodeQueueItems, type QueueItem } from "@/types/events";
 import { terminalPath, type TerminalInfo } from "./terminal-api";
 
 function waitingForAnswer(parts: MessageRenderPart[]): boolean {
@@ -35,17 +37,22 @@ export function TerminalAssistant({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ task: string; items: TimelineItem[] }>();
-  const [submitted, setSubmitted] = useState("");
-  const activeTask = info.task || (submitted !== info.last_task ? submitted : "");
+  const [submitted, setSubmitted] = useState<{ task: string; previousTask?: string }>();
+  const activeTask = info.task || submitted?.task || "";
   const task = activeTask || info.last_task || "";
   const [stopping, setStopping] = useState("");
   const [composerError, setComposerError] = useState("");
-  const [steeredTask, setSteeredTask] = useState("");
+  const [queueState, setQueueState] = useState<{ task: string; items: QueueItem[] }>();
+  const queue = queueState?.task === task ? queueState.items : [];
+  const queueRevision = useRef(0);
   const sending = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (submitted === info.last_task) setSubmitted("");
-  }, [info.last_task, submitted]);
+    if (submitted && (info.task === submitted.task ||
+        (info.last_task === submitted.task && info.last_task !== submitted.previousTask))) {
+      setSubmitted(undefined);
+    }
+  }, [info.task, info.last_task, submitted]);
   useEffect(() => {
     const field = input.current;
     if (field && !document.activeElement?.closest("[data-terminal-tab]") &&
@@ -78,7 +85,7 @@ export function TerminalAssistant({
   useEffect(() => {
     const el = viewport.current;
     if (el && following.current && !collapsed) el.scrollTop = el.scrollHeight;
-  }, [result, collapsed]);
+  }, [result, collapsed, queue.length]);
   const pending = useRef(onPending);
   pending.current = onPending;
   useEffect(() => {
@@ -86,10 +93,14 @@ export function TerminalAssistant({
     const controller = new AbortController();
     let timer = 0;
     const update = async () => {
+      const revision = queueRevision.current;
       try {
         const snapshot = await streamSnapshot(task, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setError("");
+        if (revision === queueRevision.current && !sending.current) {
+          setQueueState({ task, items: snapshot.queue });
+        }
         setResult({
           task,
           items: snapshot.view.items.map((item) => {
@@ -124,11 +135,14 @@ export function TerminalAssistant({
               (item.kind === "message" && waitingForAnswer(item.node.parts)),
           ),
         );
-        if (snapshot.status !== "processing") return;
+        if (snapshot.status !== "processing" && !info.task) {
+          setSubmitted((current) => current?.task === task ? undefined : current);
+          if (revision === queueRevision.current && !sending.current) return;
+        }
       } catch (cause) {
         if (controller.signal.aborted) return;
         setError(errorMessage(cause));
-        if (!info.task) return;
+        if (!activeTask) return;
       }
       timer = window.setTimeout(update, 1000);
     };
@@ -138,39 +152,61 @@ export function TerminalAssistant({
       clearTimeout(timer);
       pending.current(false);
     };
-  }, [task, info.task]);
+  }, [task, activeTask, info.task]);
   const canSend = Boolean(
     info.control && !info.ended && goal.trim() && !busy &&
     (activeTask ? stopping !== activeTask : info.ready),
   );
-  async function submit() {
-    if (sending.current || !canSend) return;
+  const shellNotice = info.control && !info.ended && !info.ready && !proposal
+    ? activeTask
+      ? "终端命令执行中，仍可将消息加入队列。"
+      : "终端命令执行中，回到 Shell 提示符后可发送。"
+    : "";
+  async function mutateQueue(target: string, action: () => Promise<{ queue?: unknown }>) {
+    if (sending.current) return;
     sending.current = true;
+    queueRevision.current++;
     setBusy(true);
     setComposerError("");
-    const message = goal.trim();
     try {
-      if (activeTask) {
-        await sendSteering(activeTask, message);
-        setSteeredTask(activeTask);
-      } else {
-        const response = await startStream({
-          message,
-          terminal: { host: info.host, id: info.id, control: info.control, screen: readScreen.current() },
-        });
-        setSubmitted(response.session_id);
+      const response = await action();
+      if (response.queue !== undefined) {
+        setQueueState({ task: target, items: decodeQueueItems(response.queue) });
       }
-      following.current = true;
-      setGoal((draft) => draft === goal ? "" : draft);
     } catch (cause) {
       setComposerError(errorMessage(cause));
     } finally {
+      queueRevision.current++;
       sending.current = false;
       setBusy(false);
     }
   }
+
+  async function submit() {
+    if (!canSend) return;
+    const message = goal.trim();
+    await mutateQueue(task, async () => {
+      let response: StartStreamResponse;
+      if (activeTask) {
+        response = await post<StartStreamResponse>(terminalPath(info.host, info.id) + "/follow-up", {
+          session_id: activeTask, control: info.control, message,
+        });
+      } else {
+        response = await startStream({
+          session_id: queue.length || queueState?.task !== task ? info.last_task : undefined,
+          message,
+          terminal: { host: info.host, id: info.id, control: info.control, screen: readScreen.current() },
+        });
+        setStopping("");
+        setSubmitted({ task: response.session_id, previousTask: info.last_task });
+      }
+      following.current = true;
+      setGoal((draft) => draft === goal ? "" : draft);
+      return activeTask ? response : {};
+    });
+  }
   async function stop() {
-    if (!activeTask || stopping === activeTask) return;
+    if (!activeTask || stopping === activeTask || sending.current) return;
     setStopping(activeTask);
     setComposerError("");
     try {
@@ -236,6 +272,49 @@ export function TerminalAssistant({
           {reviewError && <p role="alert">{reviewError}</p>}
         </section>
       )}
+      {info.control && !info.ended && queue.length > 0 && (
+        <div className="terminal-message-queue">
+          <div className="mb-1 px-1 text-xs text-muted-foreground">
+            {activeTask ? "消息队列" : "消息队列 · 发送新指令后继续"} · {queue.length}
+          </div>
+          <ul aria-label="消息队列" className="max-h-24 space-y-0.5 overflow-auto overscroll-contain">
+            {queue.map((item) => {
+              const message = item.display_text || item.text || "";
+              const steering = item.kind === "steering";
+              return (
+                <li key={item.queue_id} className="flex min-h-8 items-center gap-2 rounded px-1">
+                  <MessageSquare size={14} className="shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-sm" title={message}>{message}</span>
+                  {activeTask && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className={`h-7 shrink-0 gap-1 px-2 text-xs ${steering ? "disabled:opacity-100" : ""}`}
+                      disabled={busy || stopping === activeTask || steering}
+                      onClick={() => void mutateQueue(task, () => changeQueueKind(task, item.queue_id, "steering"))}
+                      title={steering ? "将在下一次模型调用前发送" : "在下一次模型调用前发送"}
+                    >
+                      <Route size={14} />
+                      {steering ? "待转向" : "立即发送"}
+                    </Button>
+                  )}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                    aria-label={`从队列删除 ${message}`}
+                    title="从队列删除"
+                    disabled={busy}
+                    onClick={() => void mutateQueue(task, () => deleteQueueItem(task, item.queue_id))}
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       {info.control && !info.ended && (
         <form
           className="terminal-composer"
@@ -267,7 +346,8 @@ export function TerminalAssistant({
               event.preventDefault();
               void submit();
             }}
-            placeholder={activeTask ? "补充或纠正当前指令…" : "向助手发送指令…"}
+            placeholder={activeTask ? "输入消息加入队列…" : "向助手发送指令…"}
+            aria-describedby={shellNotice && !(activeTask && stopping === activeTask) ? "shell-notice-" + info.id : undefined}
             className="max-h-28 min-h-8 min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-1.5 text-sm text-white outline-none placeholder:text-slate-400 [field-sizing:content]"
           />
           {activeTask && (
@@ -275,7 +355,7 @@ export function TerminalAssistant({
               type="button"
               aria-label="停止助手"
               title="停止当前助手任务"
-              disabled={stopping === activeTask}
+              disabled={busy || stopping === activeTask}
               onClick={() => void stop()}
               className="flex size-8 shrink-0 items-center justify-center rounded bg-muted hover:bg-accent disabled:opacity-40"
             >
@@ -284,8 +364,8 @@ export function TerminalAssistant({
           )}
           <button
             type="submit"
-            aria-label="发送指令"
-            title="回车发送，Shift+回车换行"
+            aria-label={activeTask ? "加入队列" : "发送指令"}
+            title={activeTask ? "回车加入队列，Shift+回车换行" : "回车发送，Shift+回车换行"}
             disabled={!canSend}
             className="flex size-8 shrink-0 items-center justify-center rounded-md bg-[#9de1d0] text-[#101820] disabled:opacity-40"
           >
@@ -293,9 +373,11 @@ export function TerminalAssistant({
           </button>
         </form>
       )}
-      {activeTask && (stopping === activeTask || steeredTask === activeTask) && (
-        <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">
-          {stopping === activeTask ? "正在停止助手…" : "补充指令已发送，助手会在下一次模型调用前读取。"}
+      {activeTask && stopping === activeTask ? (
+        <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">正在停止助手…</p>
+      ) : shellNotice && (
+        <p id={"shell-notice-" + info.id} role="status" className="px-3 pb-2 text-xs text-muted-foreground">
+          {shellNotice}
         </p>
       )}
       {(composerError || error) && (

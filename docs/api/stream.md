@@ -33,6 +33,8 @@
 
 同一会话已有运行任务时，新输入进入 follow-up，返回 `status: queued`、`queue_kind: follow_up` 和最新队列。当前任务收尾中则返回 409，消息未入队，稍后可重试。
 
+管理员终端通过 `terminal` 参数开启独立会话。停止后，携带原 `session_id` 和当前终端控制权可继续同一会话并恢复待处理队列。运行中的终端通过 `POST /api/fkteams/remote/admin/hosts/:id/terminals/:terminal/follow-up` 提交 `{session_id, control, message}`。该入口验证浏览器租约、控制权和任务，并沿用 follow-up 的入队响应。
+
 ## POST /api/fkteams/stream/steer
 
 ```json

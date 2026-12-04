@@ -41,6 +41,7 @@ describe("event protocol boundary", () => {
       { type: "queue_updated", queue: [{ queue_id: "q", kind: "unknown" }] },
       { type: "queue_updated", queue: [{ queue_id: "q", kind: "steering", parts: [false] }] },
       { type: "queue_updated", queue: "invalid" },
+      { type: "queue_updated", queue: [{ queue_id: "q", kind: "follow_up", terminal_id: 42 }] },
       { type: "ask_requested", ask_id: "a", question: "choose", options: [42] },
       { type: "ask_answered", ask_id: "a", ask_selected: [42] },
       { type: "approval_requested", detail: "a", approval: { decision: 1 } },

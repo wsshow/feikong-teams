@@ -62,7 +62,7 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 				Fail(c, 400, "终端画面最多为 4 KiB")
 				return
 			}
-			if req.SessionID != "" || req.Terminal.Host == "" || req.Terminal.ID == "" || rt.RemoteCatalog == nil {
+			if req.Terminal.Host == "" || req.Terminal.ID == "" || rt.RemoteCatalog == nil {
 				Fail(c, 400, "终端任务需要独立会话和已连接的主机")
 				return
 			}
@@ -80,12 +80,17 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 		unlockSession := rt.lockSessionOperation(sessionID)
 		defer unlockSession()
 
-		if existing := rt.Streams.Get(sessionID); existing != nil && existing.Status() == "processing" {
-			if queued, queueErr := rt.enqueueTaskMessage(existing, sessionID, taskstream.QueueFollowUp, req.Message, req.Contents); queueErr == nil {
-				writeStreamQueuedResponse(c, sessionID, existing, queued)
+		if existing := rt.Streams.Get(sessionID); existing != nil {
+			if req.Terminal != nil && !existing.IsDone() {
+				Fail(c, http.StatusConflict, "终端助手仍在收尾，请稍后重试")
 				return
-			} else {
-				writeTaskQueueError(c, queueErr)
+			}
+			if existing.Status() == "processing" {
+				if queued, queueErr := rt.enqueueTaskMessage(existing, sessionID, taskstream.QueueFollowUp, req.Message, req.Contents); queueErr == nil {
+					writeStreamQueuedResponse(c, sessionID, existing, queued)
+				} else {
+					writeTaskQueueError(c, queueErr)
+				}
 				return
 			}
 		}
@@ -117,8 +122,14 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 		// 创建任务并交给当前 HTTP runtime 的 stream hub 管理。
 		taskCtx, taskCancel := rt.newTaskContext(rt.withBrowserRemoteCaller(ctx, c, req.AgentName))
 		var releaseTerminal func()
+		var terminalID string
 		if req.Terminal != nil {
-			taskCtx, releaseTerminal, err = rt.RemoteCatalog.BindTerminalTask(taskCtx, req.Terminal.Host, req.Terminal.ID, req.Terminal.Control, sessionID, taskCancel)
+			terminalID = req.Terminal.ID
+			bind := rt.RemoteCatalog.BindTerminalTask
+			if req.SessionID != "" {
+				bind = rt.RemoteCatalog.ResumeTerminalTask
+			}
+			taskCtx, releaseTerminal, err = bind(taskCtx, req.Terminal.Host, terminalID, req.Terminal.Control, sessionID, taskCancel)
 			if err != nil {
 				taskCancel()
 				if errors.Is(err, remoteport.ErrTerminalBusy) {
@@ -140,6 +151,7 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 			CleanupTTL: 5 * time.Minute,
 			Mode:       mode,
 			AgentName:  req.AgentName,
+			TerminalID: terminalID,
 		})
 		if queueErr != nil {
 			taskCancel()
@@ -148,6 +160,10 @@ func (rt *Runtime) StreamStartHandlerWithState(state *appstate.State) gin.Handle
 		}
 		if !created {
 			taskCancel()
+			if req.Terminal != nil {
+				Fail(c, http.StatusConflict, "终端助手仍在收尾，请稍后重试")
+				return
+			}
 			if queued, queueErr := rt.enqueueTaskMessage(stream, sessionID, taskstream.QueueFollowUp, req.Message, req.Contents); queueErr == nil {
 				writeStreamQueuedResponse(c, sessionID, stream, queued)
 				return
@@ -511,7 +527,9 @@ func (rt *Runtime) runStreamTask(ctx context.Context, stream *taskstream.Stream,
 			}
 			publishQueuedExecutionStart(stream, sessionID, queued, currentRunID)
 			next := request(buildQueuedChatInput(recorder, queued, manager))
-			next.ContextHooks = append(next.ContextHooks, appremote.WithoutBrowserConnections)
+			if queued.TerminalID == "" || queued.TerminalID != stream.TerminalID() {
+				next.ContextHooks = append(next.ContextHooks, appremote.WithoutBrowserConnections)
+			}
 			return next, nil
 		},
 		Finish: func(runErr error) error {

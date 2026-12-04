@@ -109,7 +109,7 @@ func normalizeQueuedMessage(msg QueuedMessage) QueuedMessage {
 }
 
 func queuedMessageSize(msg QueuedMessage) int {
-	size := len(msg.ID) + len(msg.Kind) + len(msg.Text) + len(msg.DisplayText) + 32
+	size := len(msg.ID) + len(msg.TerminalID) + len(msg.Kind) + len(msg.Text) + len(msg.DisplayText) + 32
 	for _, part := range msg.Parts {
 		size += len(part.Type) + len(part.Name) + len(part.Text) + len(part.URL) + len(part.Base64Data) + len(part.MIMEType) + len(part.Detail)
 	}
@@ -230,6 +230,7 @@ func (s *Queue) UpdateQueuedMessage(id, text string, parts []domainmessage.Conte
 	}
 	msg.UpdatedAt = time.Now()
 	oldSize := queuedMessageSize((*queue)[index])
+	msg.TerminalID = ""
 	newSize := queuedMessageSize(msg)
 	if s.config.MaxQueuedMessageBytes > 0 && (newSize > s.config.MaxQueuedMessageBytes || s.queuedBytes-oldSize+newSize > s.config.MaxQueuedMessageBytes) {
 		if newSize > s.config.MaxQueuedMessageBytes {

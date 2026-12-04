@@ -39,15 +39,16 @@ type TerminalInfo struct {
 
 // Terminal 持有单个远端 Shell 及断线续接使用的有界输出。
 type Terminal struct {
-	mu         sync.Mutex
-	input      sync.Mutex
-	info       TerminalInfo
-	shell      port.Shell
-	changed    chan struct{}
-	data       []byte
-	end        int64
-	decision   chan bool
-	cancelTask context.CancelFunc
+	mu             sync.Mutex
+	input          sync.Mutex
+	info           TerminalInfo
+	shell          port.Shell
+	changed        chan struct{}
+	data           []byte
+	end            int64
+	decision       chan bool
+	cancelTask     context.CancelFunc
+	taskGeneration uint64
 }
 
 func (t *Terminal) notify() { close(t.changed); t.changed = make(chan struct{}) }
@@ -286,6 +287,15 @@ func (c *Catalog) RemoveTerminal(ctx context.Context, host, id string) error {
 
 // BindTerminalTask 将一次远程助手任务固定到该终端的原始主机租约。
 func (c *Catalog) BindTerminalTask(ctx context.Context, host, id, control, task string, cancel context.CancelFunc) (context.Context, func(), error) {
+	return c.bindTerminalTask(ctx, host, id, control, task, cancel, false)
+}
+
+// ResumeTerminalTask 只在原终端、原控制权和会话匹配时恢复之前的任务。
+func (c *Catalog) ResumeTerminalTask(ctx context.Context, host, id, control, task string, cancel context.CancelFunc) (context.Context, func(), error) {
+	return c.bindTerminalTask(ctx, host, id, control, task, cancel, true)
+}
+
+func (c *Catalog) bindTerminalTask(ctx context.Context, host, id, control, task string, cancel context.CancelFunc, resume bool) (context.Context, func(), error) {
 	a, ok := ctx.Value(callerKey{}).(callerAccess)
 	scope, _ := ctx.Value(browserScopeKey{}).(string)
 	key := browserKey{scope, host}
@@ -309,12 +319,17 @@ func (c *Catalog) BindTerminalTask(ctx context.Context, host, id, control, task 
 	if t.info.Ended || t.shell == nil || t.info.Control != control || t.info.Task != "" || ctx.Err() != nil {
 		return ctx, nil, port.ErrDenied
 	}
+	if resume && (control == "" || task == "" || t.info.LastTask != task) {
+		return ctx, nil, port.ErrDenied
+	}
 	if !t.shell.Ready() {
 		return ctx, nil, port.ErrTerminalBusy
 	}
 	t.info.Task = task
 	t.info.LastTask = task
 	t.cancelTask = cancel
+	t.taskGeneration++
+	generation := t.taskGeneration
 	t.notify()
 	a.connections = map[browserKey]*browserLease{key: lease}
 	a.terminal = t
@@ -325,7 +340,7 @@ func (c *Catalog) BindTerminalTask(ctx context.Context, host, id, control, task 
 	release := func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if t.info.Task == task {
+		if t.info.Task == task && t.taskGeneration == generation {
 			t.clearProposalLocked()
 			t.info.Task = ""
 			t.cancelTask = nil

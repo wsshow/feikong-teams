@@ -86,6 +86,7 @@ func TestReadKeysAreIsolatedAndCannotEnterOtherRoutes(t *testing.T) {
 		}
 		request("PUT", list+"/alice/read-grants", key, 403)
 		request("POST", "/api/fkteams/remote/admin/hosts/server/terminals", key, 403)
+		request("POST", "/api/fkteams/remote/admin/hosts/server/terminals/shell/follow-up", key, 403)
 		request("GET", "/api/fkteams/config", key, 403)
 		request("POST", "/api/fkteams/stream/start", key, 403)
 	}

@@ -424,7 +424,7 @@ func TestFrontendEventContractFixture(t *testing.T) {
 		}
 		payload := standardEventPayload("session", e, nil)
 		if typ == domainevent.TypeQueueUpdated {
-			payload["queue"] = []taskstream.QueuedMessage{{ID: "queued", Kind: taskstream.QueueSteering, Text: "next", CreatedAt: at}}
+			payload["queue"] = []taskstream.QueuedMessage{{ID: "queued", Kind: taskstream.QueueSteering, Text: "next", CreatedAt: at, TerminalID: "shell"}}
 			payload["queued_count"] = 1
 		}
 		live = append(live, payload)

@@ -85,6 +85,7 @@ func registerAPIRoutesWithRuntime(r *gin.Engine, _ bool, state *appstate.State, 
 		apiV1.PUT("/remote/workspaces/:workspaceID/text", contentJSONBody, runtime.RemoteTextHandler())
 		runtime.RegisterWorkspaceJobRoutes(apiV1.Group("/remote/jobs", standardJSONBody))
 		runtime.RegisterRemoteOwnerRoutes(apiV1.Group("/remote/admin", controlBody))
+		apiV1.POST("/remote/admin/hosts/:id/terminals/:terminal/follow-up", standardJSONBody, runtime.RequireRemoteOwner, runtime.TerminalFollowUpHandler())
 		runtime.RegisterRemoteVaultRoutes(apiV1.Group("/remote/admin/vault", smallJSONBody))
 		apiV1.GET("/remote/grant-management", runtime.RemoteGrantInventoryHandler())
 		apiV1.PUT("/remote/workspaces/:workspaceID/read-grants", controlBody, runtime.RemoteGrantHandler())

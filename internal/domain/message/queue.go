@@ -19,6 +19,7 @@ type QueuedMessage struct {
 	DisplayText string        `json:"display_text,omitempty"`
 	CreatedAt   time.Time     `json:"created_at"`
 	UpdatedAt   time.Time     `json:"updated_at,omitempty"`
+	TerminalID  string        `json:"terminal_id,omitempty"` // 由终端入口验证并绑定，通用会话不能授予。
 }
 
 func (m QueuedMessage) Message() Message {

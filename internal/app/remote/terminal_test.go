@@ -191,3 +191,35 @@ func TestTerminalCommandExplicitAutoApproval(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeTerminalTaskRequiresOriginalSessionAndControl(t *testing.T) {
+	c := NewCatalog(nil, nil)
+	key := browserKey{"browser", "host"}
+	term := &Terminal{info: TerminalInfo{ID: "id", Control: "current"}, shell: &memoryShell{}, changed: make(chan struct{})}
+	c.browsers[key] = &browserLease{touched: time.Now(), terminals: map[string]*Terminal{"id": term}}
+	base := WithBrowserScope(context.Background(), key.scope)
+	caller := WithBrowserEditOwner(WithDirectAccess(base, c, "owner", "remote", func() bool { return true }), nil)
+	first, cancelFirst := context.WithCancel(caller)
+	defer cancelFirst()
+	_, releaseFirst, err := c.BindTerminalTask(first, key.host, "id", "current", "original", cancelFirst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseFirst()
+	ctx, cancel := context.WithCancel(caller)
+	defer cancel()
+	for _, pair := range [][2]string{{"current", "other-session"}, {"old", "original"}, {"", "original"}} {
+		if _, _, err := c.ResumeTerminalTask(ctx, key.host, "id", pair[0], pair[1], cancel); !errors.Is(err, port.ErrDenied) {
+			t.Fatalf("resumed with mismatched terminal ownership: %v", err)
+		}
+	}
+	_, release, err := c.ResumeTerminalTask(ctx, key.host, "id", "current", "original", cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	releaseFirst()
+	if got := term.Info().Task; got != "original" {
+		t.Fatalf("old release cleared the resumed task: %q", got)
+	}
+}

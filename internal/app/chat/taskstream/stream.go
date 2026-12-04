@@ -181,10 +181,11 @@ type StreamConfig struct {
 	MaxQueuedMessageBytes int // 未消费输入的最大总字节数
 
 	// 元数据（可选）
-	Mode      string // 协作模式
-	AgentName string // 智能体名称
-	runID     string
-	turnID    string
+	Mode       string // 协作模式
+	AgentName  string // 智能体名称
+	TerminalID string // 已绑定的交互终端
+	runID      string
+	turnID     string
 }
 
 // Stream 代表单个任务的事件流，是事件投递的核心抽象。
@@ -909,6 +910,9 @@ func (s *Stream) Mode() string {
 func (s *Stream) AgentName() string {
 	return s.config.AgentName
 }
+
+// TerminalID 返回本次流式任务绑定的交互终端。
+func (s *Stream) TerminalID() string { return s.config.TerminalID }
 
 // CreatedAt 返回流创建时间
 func (s *Stream) CreatedAt() time.Time {

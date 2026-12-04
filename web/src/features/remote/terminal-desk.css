@@ -284,6 +284,17 @@
     monospace;
   color: hsl(var(--muted-foreground));
 }
+.terminal-message-queue {
+  flex-shrink: 0;
+  margin: 0.5rem 0.75rem 0;
+  padding: 0.5rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.6rem;
+  background: hsl(var(--card));
+}
+.terminal-message-queue + .terminal-composer {
+  margin-top: 0.35rem;
+}
 .terminal-composer {
   display: flex;
   align-items: end;

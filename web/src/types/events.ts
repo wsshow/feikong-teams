@@ -20,6 +20,7 @@ export interface ToolCallDTO {
 
 export interface QueueItem {
   queue_id: string;
+  terminal_id?: string;
   kind: "steering" | "follow_up";
   text?: string;
   display_text?: string;
@@ -79,7 +80,7 @@ function isToolCall(value: unknown): value is ToolCallDTO {
 function isQueueItem(value: unknown): value is QueueItem {
   return isRecord(value) && hasString(value, "queue_id") && isQueueKind(value.kind) && fieldsMatch(value, {
     text: isString, display_text: isString, content: isString, message: isString,
-    created_at: isString, updated_at: isString, parts: isContentParts,
+    created_at: isString, updated_at: isString, terminal_id: isString, parts: isContentParts,
   });
 }
 const isQueue: Validator = (value) => Array.isArray(value) && value.every(isQueueItem);

@@ -6,15 +6,58 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"fkteams/internal/adapters/transport/http/origin"
+	"fkteams/internal/app/chat/taskstream"
 	"fkteams/internal/app/config"
 	appremote "fkteams/internal/app/remote"
 	port "fkteams/internal/ports/remote"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
+
+// TerminalFollowUpHandler 只向当前浏览器控制的终端任务追加后续消息。
+func (rt *Runtime) TerminalFollowUpHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body struct {
+			Task    string `json:"session_id"`
+			Control string `json:"control"`
+			Message string `json:"message"`
+		}
+		if c.ShouldBindJSON(&body) != nil || !validateSessionID(body.Task) || body.Control == "" || strings.TrimSpace(body.Message) == "" {
+			Fail(c, http.StatusBadRequest, "invalid terminal follow-up")
+			return
+		}
+		t, err := rt.RemoteCatalog.BrowserTerminal(terminalContext(c), c.Param("id"), c.Param("terminal"), true)
+		if err != nil {
+			remoteDirectoryError(c, err, "无法访问原终端")
+			return
+		}
+		info := t.Info()
+		if info.Ended || info.Task != body.Task || info.Control != body.Control {
+			Fail(c, http.StatusConflict, "终端任务已变更，请重新发送")
+			return
+		}
+		stream := rt.streamForQueueRequest(c, body.Task)
+		if stream == nil {
+			return
+		}
+		if stream.TerminalID() != info.ID {
+			Fail(c, http.StatusConflict, "终端任务已变更，请重新发送")
+			return
+		}
+		message := queuedChatMessage(taskstream.QueueFollowUp, body.Message, nil)
+		message.TerminalID = info.ID
+		queued, err := rt.Queues.Enqueue(stream, message)
+		if err != nil {
+			writeTaskQueueError(c, err)
+			return
+		}
+		writeStreamQueuedResponse(c, body.Task, stream, queued)
+	}
+}
 
 func terminalContext(c *gin.Context) context.Context {
 	return appremote.WithBrowserScope(c.Request.Context(), browserScope(c))

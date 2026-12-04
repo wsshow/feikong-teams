@@ -486,7 +486,8 @@
           "kind": "steering",
           "text": "next",
           "created_at": "2026-01-01T00:00:00Z",
-          "updated_at": "0001-01-01T00:00:00Z"
+          "updated_at": "0001-01-01T00:00:00Z",
+          "terminal_id": "shell"
         }
       ],
       "queued_count": 1,
